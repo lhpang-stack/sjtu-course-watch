@@ -9,6 +9,13 @@ MAX_COURSES = 10000
 MAX_CATEGORIES = 100
 
 
+def class_id(value):
+    """Preserve opaque school identifiers; older UUID-like IDs stay canonical."""
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value):
+        raise ValueError("缺少有效教学班标识")
+    return value.lower() if re.fullmatch(r"[A-Fa-f0-9]{32}", value) else value
+
+
 def text(value, limit=500, required=False):
     if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
         raise ValueError("课程目录字段不完整或过长，请重新读取目录")
@@ -39,9 +46,9 @@ def context(value):
 
 
 def course(value):
-    if not isinstance(value, dict) or not re.fullmatch(r"[a-fA-F0-9]{32}", value.get("id", "")):
+    if not isinstance(value, dict):
         raise ValueError("缺少有效教学班标识")
-    result = {"id": value["id"].lower()}
+    result = {"id": class_id(value.get("id"))}
     limits = {"code": 40, "className": 200, "name": 300, "teachers": 1000, "schedule": 3000,
               "location": 2000, "campus": 200, "department": 500, "credits": 100,
               "teachingLanguage": 200, "courseType": 300, "notes": 6000}

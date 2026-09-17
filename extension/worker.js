@@ -1,8 +1,8 @@
 'use strict';
 
 const BRIDGE = 'ws://127.0.0.1:17321/bridge';
-const VERSION = '2.0.0';
-const PROTOCOL = 'catalog_monitor_v1';
+const VERSION = '2.0.1';
+const PROTOCOL = 'catalog_monitor_v2';
 const PAGES = Object.freeze({
   selection: 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default'
 });
@@ -86,7 +86,8 @@ function validScanStatus(status) {
   return status && typeof status.category === 'string' && status.category.length <= 120 &&
     ['category', 'reset', 'query', 'more', 'details', 'publish', 'finish'].includes(status.step);
 }
-const ID = /^[A-Fa-f0-9]{32}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const classId = value => typeof value === 'string' && ID.test(value) ? (/^[A-Fa-f0-9]{32}$/.test(value) ? value.toLowerCase() : value) : null;
 const CODE = /^[A-Za-z0-9]{2,20}$/;
 const boundedString = (value, max = 4000) => typeof value === 'string' && value.length <= max;
 function idList(values, pattern = null, max = 10000) {
@@ -101,7 +102,7 @@ function validateConfig(config) {
     if (!boundedString(config.monitorRunId, 150) || !config.monitorRunId) throw failure('dom', '监测任务缺少本轮标识。');
     if (!idList(config.targets?.categoryIds) || !idList(config.targets?.classIds, ID) ||
         !Array.isArray(config.targetCourses) || config.targetCourses.length > 10000 ||
-        !config.targetCourses.every(course => course && ID.test(course.id) && CODE.test(course.code) && idList(course.categoryIds) && course.categoryIds.length)) throw failure('dom', '监测目标配置不正确。');
+        !config.targetCourses.every(course => course && classId(course.id) && CODE.test(course.code) && idList(course.categoryIds) && course.categoryIds.length)) throw failure('dom', '监测目标配置不正确。');
     if (!config.expectedContextKey) throw failure('context', '开始监测前需要同步个人课程目录。');
   }
 }
@@ -114,13 +115,13 @@ function validContext(value) {
 function validObservations(values) {
   if (!Array.isArray(values) || values.length > 5000) throw failure('dom', '批量读数格式不正确。');
   return values.map(row => {
-    if (!row || !ID.test(row.id) || !CODE.test(row.code) || !boundedString(row.className, 150) ||
+    if (!row || !classId(row.id) || !CODE.test(row.code) || !boundedString(row.className, 150) ||
         !boundedString(row.categoryId, 250) || !row.categoryId || !Number.isFinite(row.selectionAt) ||
         !['full', 'numeric', 'unknown'].includes(row.displayState) ||
         !(row.selection === null || Number.isSafeInteger(row.selection) && row.selection >= 0 && row.selection <= 1000000) ||
         !(row.capacity === null || Number.isSafeInteger(row.capacity) && row.capacity > 0 && row.capacity <= 1000000)) throw failure('dom', '部分批量读数格式不正确。');
     if (row.displayState === 'numeric' && !(Number.isSafeInteger(row.selection) && Number.isSafeInteger(row.capacity) && row.selection < row.capacity)) throw failure('dom', '未满读数缺少有效人数和容量。');
-    return {id: row.id, code: row.code, className: row.className, name: String(row.name || row.code).slice(0, 150),
+    return {id: classId(row.id), code: row.code, className: row.className, name: String(row.name || row.code).slice(0, 150),
       selection: row.selection, capacity: row.capacity, selectionAt: row.selectionAt, category: String(row.category || '').slice(0, 120),
       categoryId: row.categoryId, displayState: row.displayState};
   });
@@ -133,7 +134,7 @@ function validCatalog(value) {
   if (categoryIds.size !== value.categories.length || value.completedCategoryIds.some(id => !categoryIds.has(id)) ||
       value.complete && value.completedCategoryIds.length !== categoryIds.size) throw failure('dom', '课程目录完整性状态不正确。');
   const courses = value.courses.map(course => {
-    if (!course || !ID.test(course.id) || !CODE.test(course.code) || !boundedString(course.className, 150) ||
+    if (!course || !classId(course.id) || !CODE.test(course.code) || !boundedString(course.className, 150) ||
         !idList(course.categoryIds) || !course.categoryIds.length || course.categoryIds.some(id => !categoryIds.has(id)) ||
         !Array.isArray(course.categoryLabels) || course.categoryLabels.length !== course.categoryIds.length ||
         !course.categoryLabels.every(label => boundedString(label, 120)) || !Number.isFinite(course.observedAt) ||
@@ -144,7 +145,7 @@ function validCatalog(value) {
     for (const key of ['selection', 'capacity']) if (!(course[key] === null || Number.isSafeInteger(course[key]) && course[key] >= 0 && course[key] <= 1000000)) throw failure('dom', '目录人数格式不正确。');
     if (!(course.credits === null || typeof course.credits === 'number' && Number.isFinite(course.credits) && course.credits >= 0 && course.credits <= 1000) ||
         !['full', 'numeric', 'unknown'].includes(course.displayState)) throw failure('dom', '目录课程状态格式不正确。');
-    return {id: course.id, code: course.code, className: course.className, ...Object.fromEntries(strings.map(key => [key, course[key]])),
+    return {id: classId(course.id), code: course.code, className: course.className, ...Object.fromEntries(strings.map(key => [key, course[key]])),
       categoryIds: [...course.categoryIds], categoryLabels: [...course.categoryLabels], credits: course.credits,
       selection: course.selection, capacity: course.capacity, displayState: course.displayState, detailsComplete: course.detailsComplete,
       detailFields: {...course.detailFields}, observedAt: course.observedAt};
@@ -374,7 +375,7 @@ async function runSample(message, sourceSocket) {
     if (config.expectedContextKey && response.context.key !== config.expectedContextKey || sample.context && response.context.key !== sample.context.key) throw failure('context', '学校账号、学期或轮次发生变化。');
     if (config.mode === 'catalog' && (!response.catalog || response.observations.length) || config.mode === 'availability' && response.catalog) throw failure('dom', '完成消息类型与当前任务不匹配。');
     if (config.mode === 'availability') {
-      const ids = new Set(config.targets.classIds), categories = new Set(config.targets.categoryIds);
+      const ids = new Set(config.targets.classIds.map(classId)), categories = new Set(config.targets.categoryIds);
       if (response.observations.some(row => !ids.has(row.id) && !categories.has(row.categoryId))) throw failure('dom', '拒绝不属于当前监测范围的完成读数。');
     }
     if (validScanStatus(batch.scanStatus)) response.scanStatus = batch.scanStatus;
@@ -473,7 +474,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         const catalog = message.catalog ? validCatalog(message.catalog) : undefined;
         if (sample.config.mode === 'catalog' && (!catalog || observations.length) || sample.config.mode === 'availability' && catalog) throw failure('dom', '读取结果类型与当前任务不匹配。');
         if (sample.config.mode === 'availability') {
-          const ids = new Set(sample.config.targets.classIds), categories = new Set(sample.config.targets.categoryIds);
+          const ids = new Set(sample.config.targets.classIds.map(classId)), categories = new Set(sample.config.targets.categoryIds);
           if (observations.some(row => !ids.has(row.id) && !categories.has(row.categoryId))) throw failure('dom', '拒绝不属于当前监测范围的读数。');
         }
         sample.context = context;

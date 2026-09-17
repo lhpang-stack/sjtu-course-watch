@@ -53,6 +53,28 @@ class CatalogTests(unittest.TestCase):
         self.catalog.merge(directory(), 1000)
         self.assertEqual(len(self.catalog.courses), 2)
 
+    def test_composite_school_identifiers_preserve_case_and_support_selection_and_restore(self):
+        item = row()
+        item["id"] = "2026202701DEMO100101"
+        second = row(2)
+        second["id"] = "2026202701demo100101"
+        self.catalog.merge(directory([item, second]), 1000)
+        restored = Catalog()
+        restored.load(self.catalog.snapshot())
+        self.assertEqual(set(restored.courses), {item["id"], second["id"]})
+        chosen, resolved = restored.resolve({"categoryIds": [], "classIds": [item["id"]]})
+        self.assertEqual(resolved, {item["id"]})
+        self.assertEqual(chosen["resolvedCount"], 1)
+
+    def test_unsafe_or_unbounded_identifiers_are_rejected(self):
+        for invalid in (None, [], "", "a" * 129, "id with spaces", "../course", '<script>', "中文", "-leading"):
+            with self.subTest(identifier=invalid):
+                item = row()
+                item["id"] = invalid
+                with self.assertRaises(ValueError):
+                    self.catalog.merge(directory([item]), 1000)
+        self.assertEqual(self.catalog.courses, {})
+
     def test_partial_details_cannot_be_called_complete(self):
         with self.assertRaises(ValueError):
             self.catalog.merge(directory([row(complete=False)]), 1000)
@@ -181,6 +203,20 @@ class ProductTests(unittest.TestCase):
         self.controller.tick()
         self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
         self.assertEqual(self.controller.alarm["kind"], "availability")
+
+    def test_composite_class_id_round_trips_through_target_command_and_alert(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        item = row()
+        item["id"] = "2026202701DEMO100101"
+        self.controller.receive_result(self.peer, self.message(catalog=directory([item])))
+        self.controller.set_targets({"categoryIds": [], "classIds": [item["id"]]})
+        self.controller.start()
+        self.controller.tick()
+        self.assertEqual(self.peer.samples()[-1]["config"]["targetCourses"][0]["id"], item["id"])
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation(id=item["id"])]))
+        self.assertEqual(self.controller.alarm["kind"], "availability")
+        self.assertEqual(self.controller.alarm["courses"][0]["id"], item["id"])
 
     def test_unselected_available_class_never_alerts(self):
         self.start()

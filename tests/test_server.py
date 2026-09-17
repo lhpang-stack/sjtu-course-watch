@@ -611,8 +611,8 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual("dom", self.controller.last_error["kind"])
 
     def test_product_protocol_and_version_are_reported_and_legacy_is_rejected(self):
-        self.assertEqual("2.0.0", VERSION)
-        self.assertEqual("catalog_monitor_v1", BRIDGE_PROTOCOL)
+        self.assertEqual("2.0.1", VERSION)
+        self.assertEqual("catalog_monitor_v2", BRIDGE_PROTOCOL)
         self.controller.connect(self.peer, "a" * 32, "selection_drop_v1")
         self.assertFalse(self.controller.state()["compatible"])
         with self.assertRaises(ValueError):

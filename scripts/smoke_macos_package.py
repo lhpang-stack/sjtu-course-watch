@@ -12,8 +12,8 @@ import tempfile
 import time
 import urllib.request
 
-VERSION = "2.0.0"
-PROTOCOL = "catalog_monitor_v1"
+VERSION = "2.0.1"
+PROTOCOL = "catalog_monitor_v2"
 
 
 def require(condition, message):

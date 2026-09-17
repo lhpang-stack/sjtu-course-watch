@@ -18,7 +18,7 @@ const chrome = {
     create: async options => { const tab = {id: 100 + created.length, status: 'complete', ...options}; created.push(tab); tabData.set(tab.id, tab); return tab; },
     get: async id => { if (!tabData.has(id)) throw Error('No tab'); return tabData.get(id); },
     update: async (id, changes) => Object.assign(tabData.get(id), changes),
-    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'}), onRemoved: event('removed')
+    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'}), onRemoved: event('removed')
   },
   action: {setBadgeText: () => {}, setBadgeBackgroundColor: () => {}},
   webRequest: {onBeforeRequest: event('before'), onCompleted: event('complete'), onErrorOccurred: event('error'), onBeforeRedirect: event('redirect')},
@@ -79,6 +79,27 @@ const evaluate = code => vm.runInContext(code, context);
   context.mockSocket = {readyState: 1, send: raw => sent.push(JSON.parse(raw))};
   evaluate('socket = mockSocket; connected = true');
   context.config = {mode: 'availability', monitorRunId:'synthetic-monitor-run', expectedContextKey: 'a'.repeat(64), targets: {categoryIds: ['cat'], classIds: []}, targetCourses: [], sampleTimeoutSeconds: 180};
+  context.idObservation = {id:'2027202801ED120201',code:'TEST1000',className:'(2026-2027-1)-TEST1000-01',name:'合成课程',
+    selection:12,capacity:20,selectionAt:Date.now()/1000,category:'测试类别',categoryId:'cat',displayState:'numeric'};
+  context.idCatalog = {categories:[{id:'cat',label:'测试类别'}],completedCategoryIds:['cat'],complete:true,courses:[{
+    ...context.idObservation, categoryIds:['cat'],categoryLabels:['测试类别'],teachers:'测试教师',schedule:'星期一',location:'教室',campus:'校区',department:'学院',
+    teachingLanguage:'中文',courseType:'任选',notes:'',credits:2,detailsComplete:true,detailFields:{教师:'测试教师'},observedAt:Date.now()/1000,
+  }]};
+  for (const id of ['2027202801ED120201', 'legacy_ID-01', 'A'.repeat(32), 'Z'.repeat(128)]) {
+    context.idObservation.id = id;
+    context.idCatalog.courses[0].id = id;
+    const expected = id === 'A'.repeat(32) ? id.toLowerCase() : id;
+    assert.equal(evaluate('validObservations([idObservation])[0].id'), expected);
+    assert.equal(evaluate('validCatalog(idCatalog).courses[0].id'), expected);
+    context.idConfig = {...context.config,targets:{categoryIds:[],classIds:[id]},targetCourses:[{id,code:'TEST1000',categoryIds:['cat']}]};
+    assert.doesNotThrow(() => evaluate('validateConfig(idConfig)'));
+  }
+  for (const id of [undefined,null,12,'','bad/id','-bad','x'.repeat(129)]) {
+    context.idObservation.id = id;
+    context.idCatalog.courses[0].id = id;
+    assert.throws(() => evaluate('validObservations([idObservation])'), error => error.kind === 'dom');
+    assert.throws(() => evaluate('validCatalog(idCatalog)'), error => error.kind === 'dom');
+  }
   async function waitUntil(check) {
     for (let i = 0; i < 100; i++) { if (check()) return; await new Promise(resolve => setImmediate(resolve)); }
     throw new Error('Condition did not occur');
@@ -86,7 +107,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
+    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
   };
   const firstRun = evaluate("runSample({id:'first',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
@@ -138,13 +159,28 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 20, enrolledExcluded: 0, partial: false}}};
-    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
+    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
   };
   await evaluate("runSample({id:'restart',config}, socket)");
   assert.equal(sent.at(-1).scope.rowsSeen, 20, 'A fresh batch succeeds immediately after cancellation');
   assert.equal(sent.at(-1).observations.length, 0, 'Final response does not repeat progress rows');
   assert.equal(messages.filter(message => message.type === 'watch_scan').length, 1);
   assert.equal(created.length, 1, 'Only one selection tab is used');
+
+  for (const id of ['2027202801ED120201','A'.repeat(32)]) {
+    context.pointConfig = {...context.config,targets:{categoryIds:[],classIds:[id]},targetCourses:[{id,code:'TEST1000',categoryIds:['cat']}]};
+    chrome.tabs.sendMessage = async (tabId, message) => {
+      messages.push(message);
+      if (message.type === 'watch_scan') return {ok:true,value:{context:batch.context,errors:[],
+        observations:[{...context.idObservation,id,selectionAt:Date.now()/1000}],
+        scope:{categories:['测试类别'],rowsSeen:1,enrolledExcluded:0,partial:false}}};
+      return {ok:true,version:evaluate('VERSION'),protocol:'catalog_monitor_v2'};
+    };
+    await evaluate("runSample({id:'point-identity',config:pointConfig}, socket)");
+    assert.equal(sent.at(-1).errors.length, 0);
+    assert.equal(sent.at(-1).observations[0].id, id === 'A'.repeat(32) ? id.toLowerCase() : id,
+      'The point-target boundary agrees with normalized observations and preserves opaque-ID case');
+  }
 
   messages.length = 0;
   chrome.tabs.sendMessage = async (id, message) => { messages.push(message); return {ok: true}; };
@@ -158,7 +194,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_probe') return new Promise(() => {});
-    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
+    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
   };
   const waitingRun = evaluate("runSample({id:'waiting',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_probe'));
@@ -178,13 +214,13 @@ const evaluate = code => vm.runInContext(code, context);
   await evaluate('connect()');
   evaluate("socket.readyState = 1; socket.onopen(); socket.onmessage({data: JSON.stringify({type:'hello_ack'})})");
   const hello = sent.findLast(item => item.type === 'hello');
-  assert.equal(hello.protocol, 'catalog_monitor_v1');
-  assert.equal(hello.version, '2.0.0');
+  assert.equal(hello.protocol, 'catalog_monitor_v2');
+  assert.equal(hello.version, '2.0.1');
   messages.length = 0;
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
+    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
   };
   const disconnectedRun = evaluate("runSample({id:'disconnect',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));

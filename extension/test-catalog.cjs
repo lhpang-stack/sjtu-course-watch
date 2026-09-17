@@ -58,6 +58,13 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
   const row = makeRow();
   const course = courseRow(row, categories[0]);
   assert.equal(course.id, A);
+  row.id = 'tr_2027202801ED120201';
+  assert.equal(courseRow(row, categories[0]).id, '2027202801ED120201');
+  for (const bad of ['bad/id', '-invalid', 'x'.repeat(129), '']) {
+    row.id = 'tr_' + bad;
+    assert.throws(() => courseRow(row, categories[0]), error => error.kind === 'dom' && /测试课程.*标识不受支持/.test(error.message));
+  }
+  row.id = 'tr_' + A;
   assert.equal(course.detailsComplete, true);
   assert.equal(course.teachers, '甲老师');
   assert.equal(course.schedule, '星期一第1-2节');

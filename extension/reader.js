@@ -2,8 +2,8 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.0.0';
-  const PROTOCOL = 'catalog_monitor_v1';
+  const VERSION = '2.0.1';
+  const PROTOCOL = 'catalog_monitor_v2';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
   const fail = (kind, message) => Object.assign(new Error(message), {kind});
@@ -181,7 +181,23 @@
       .map(tab => ({id: tab.id, label: text(tab)}));
   }
   function activeCategory(id) { return document.getElementById(id)?.parentElement?.classList.contains('active'); }
-  function currentRows() { return Array.from(document.querySelectorAll('tr.body_tr')).filter(row => /^tr_[A-Fa-f0-9]{32}$/.test(row.id)); }
+  function classId(value) {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) return null;
+    return /^[A-Fa-f0-9]{32}$/.test(value) ? value.toLowerCase() : value;
+  }
+  function courseTitle(panel) { return text(panel?.querySelector('.kcmc a')).slice(0, 90) || '当前课程'; }
+  function rowId(row) {
+    const id = typeof row.id === 'string' && row.id.startsWith('tr_') ? classId(row.id.slice(3)) : null;
+    if (!id) throw fail('dom', `课程“${courseTitle(row.closest('.panel'))}”的教学班标识不受支持：应为 1–128 位字母、数字、下划线或连字符，且以字母或数字开头。`);
+    return id;
+  }
+  function rowsIn(container) {
+    const rows = Array.from(container.querySelectorAll('tr.body_tr'));
+    // Do not silently drop an unfamiliar ID and claim that this course has no classes.
+    for (const row of rows) rowId(row);
+    return rows;
+  }
+  function currentRows() { return rowsIn(document); }
   function moreButton() { return Array.from(document.querySelectorAll('#more a')).find(element => visible(element) && clean(element.textContent) === '点此查看更多' && !element.disabled && element.getAttribute('aria-disabled') !== 'true'); }
   function freshTracker(appendOnly) {
     const previous = new Set(currentRows());
@@ -230,7 +246,7 @@
     return match ? Number(match[2]) : null;
   }
   function observedRow(row, category) {
-    const id = row.id.replace(/^tr_/, '').toLowerCase();
+    const id = rowId(row);
     const className = text(row.querySelector('td.jxbmc'));
     const code = classIdentity(className);
     const selection = count(row.querySelector('font.jxbrs'));
@@ -326,7 +342,7 @@
   function currentPanels() {
     return Array.from(document.querySelectorAll('.kc_head')).map(header => header.closest('.panel')).filter(Boolean);
   }
-  function panelRows(panel) { return Array.from(panel.querySelectorAll('tr.body_tr')).filter(row => /^tr_[A-Fa-f0-9]{32}$/.test(row.id)); }
+  function panelRows(panel) { return rowsIn(panel); }
   function panelKey(panel) { return panel.querySelector('.kcmc')?.id || panelRows(panel)[0]?.id || ''; }
   async function expandDetails(operation, panel, category) {
     await setStep(operation, category, 'details');
@@ -337,12 +353,12 @@
     if (!link?.classList.contains('close1')) {
       const marker = await networkMark(operation);
       safeClick(link, 'details', operation);
-      await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, '课程详情查询未完成。');
+      await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, `课程“${courseTitle(panel)}”的详情查询未完成。`);
     }
     return waitFor(operation, () => {
       const fresh = panelRows(panel);
       return fresh.length && fresh.every(row => visible(row) && courseRow(row, category).detailsComplete) ? fresh : null;
-    }, '课程详情没有完整显示。');
+    }, `课程“${courseTitle(panel)}”的详情没有完整显示，请检查教学班行、教师及时间字段。`);
   }
   async function startCategory(operation, category, keyword = '') {
     await setStep(operation, category, 'category');
@@ -387,18 +403,19 @@
   function buildTasks(config, choices) {
     if (config.mode === 'catalog') return choices.map(category => ({category, keyword: '', targetIds: null, key: category.id}));
     const selectedCategories = new Set(config.targets?.categoryIds || []);
-    const selectedClasses = new Set(config.targets?.classIds || []);
+    const selectedClasses = new Set((config.targets?.classIds || []).map(classId));
     const available = new Map(choices.map(category => [category.id, category]));
     if ([...selectedCategories].some(id => !available.has(id))) throw fail('context', '目标课程分类已变化，请重新同步目录。');
     const tasks = choices.filter(category => selectedCategories.has(category.id)).map(category => ({category, keyword: '', targetIds: null, key: category.id}));
     const groups = new Map();
     for (const course of config.targetCourses || []) {
-      if (!selectedClasses.has(course.id) || course.categoryIds.some(id => selectedCategories.has(id))) continue;
+      const id = classId(course.id);
+      if (!id || !selectedClasses.has(id) || course.categoryIds.some(id => selectedCategories.has(id))) continue;
       const category = course.categoryIds.map(id => available.get(id)).find(Boolean);
       if (!category) throw fail('context', '目标教学班所属分类已不可见，请重新同步目录。');
       const key = category.id + ':' + course.code;
       if (!groups.has(key)) groups.set(key, {category, keyword: course.code, targetIds: new Set(), key});
-      groups.get(key).targetIds.add(course.id);
+      groups.get(key).targetIds.add(id);
     }
     tasks.push(...groups.values());
     if (!tasks.length) throw fail('dom', '请先选择需要监测的课程类别或教学班。');
@@ -431,17 +448,20 @@
         if (key !== monitorPlanKey) { monitorPlanKey = key; monitorCompletedTasks = new Set(); continuation = null; categoryCursor = 0; }
       }
       if (tasks.length) categoryCursor %= tasks.length;
+      const cycleStart = categoryCursor;
       for (let visited = 0; visited < tasks.length; visited++) {
         checkPage(operation);
-        const index = (categoryCursor + visited) % tasks.length;
+        const index = (cycleStart + visited) % tasks.length;
         const task = tasks[index], category = task.category;
         operation.targetIds = task.targetIds;
         try {
-          const resume = continuation?.key === task.key && activeCategory(category.id) && currentRows().some(row => row === continuation.anchor);
+          // Expansion replaces provisional table rows. The containing course card is
+          // stable until a fresh list query, so it is the continuation identity.
+          const resume = continuation?.key === task.key && activeCategory(category.id) && currentPanels().includes(continuation.anchor);
           if (!resume) {
             continuation = null;
             await startCategory(operation, category, task.keyword);
-            continuation = {key: task.key, anchor: currentRows()[0], done: new Set()};
+            continuation = {key: task.key, anchor: currentPanels()[0], done: new Set()};
           }
           while (true) {
             const panels = currentPanels();
@@ -449,13 +469,13 @@
             for (const panel of panels) {
               const key = panelKey(panel);
               if (!key) throw fail('dom', '课程卡片缺少稳定标识，目录完整性无法核验。');
-              if (continuation.done.has(key)) continue;
+              if (continuation.done.has(panel)) continue;
               // Point targets may share a course query; expand and publish only cards with those class IDs.
               if (task.targetIds && !panelRows(panel).some(row => classIdentity(text(row.querySelector('td.jxbmc'))) === task.keyword) &&
-                  !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
+                  !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(panel); continue; }
               const rows = await expandDetails(operation, panel, category);
               await publishRows(operation, rows, category, tally, batchScope);
-              continuation.done.add(key);
+              continuation.done.add(panel);
             }
             if (!moreButton()) break;
             await appendCategory(operation, category);
@@ -480,8 +500,10 @@
           tally.partial = true;
           tally.errors.push({id: category.id, kind: error.kind || 'dom', message: String(error.message).slice(0, 250)});
           continuation = null;
-          // Retry this category next cycle; never mark an unread category complete.
+          // A malformed course must not prevent other catalog categories from being read.
+          // It stays incomplete and is retried after this sweep; session/network failures stop here.
           categoryCursor = index;
+          if (config.mode === 'catalog' && (!error.kind || error.kind === 'dom')) continue;
           break;
         }
         if (visited === tasks.length - 1) { exhausted = true; categoryCursor = 0; }

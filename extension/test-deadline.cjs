@@ -83,6 +83,7 @@ function makeHarness(options = {}) {
   const calls = [], clicks = [], batches = [], events = [], observers = new Set();
   const pages = options.pages || [[classDefinition(1)], [classDefinition(2)]];
   let rows = [], nextPage = 0, marker = 0, activeId = 'tab_kklx_test', listener;
+  const categoryPages = () => options.pagesByCategory?.[activeId] || pages;
   let sendHandler = options.sendHandler;
   class Element {
     constructor(selector, textContent = '') {
@@ -105,8 +106,8 @@ function makeHarness(options = {}) {
       clicks.push({kind, at: clock.now});
       const applyDefault = () => {
         if (kind === 'category') { activeId = this.id; rows = []; nextPage = 0; }
-        if (kind === 'query') { rows = (pages[0] || []).map(makeRow); nextPage = 1; }
-        if (kind === 'more') { rows.push(...(pages[nextPage] || []).map(makeRow)); nextPage++; }
+        if (kind === 'query') { rows = (categoryPages()[0] || []).map(makeRow); nextPage = 1; }
+        if (kind === 'more') { rows.push(...(categoryPages()[nextPage] || []).map(makeRow)); nextPage++; }
         if (options.singlePanel && rows.length) {
           const title = rows[0].closest('.panel').querySelector('.kcmc a');
           const header = {closest: () => panel};
@@ -138,13 +139,31 @@ function makeHarness(options = {}) {
     const numeric = new Element('td.rsxx', definition.selection + '/100');
     const full = new Element('td.full', '已满'); full.style.display = 'none';
     const className = new Element('td.jxbmc', '(2026-2027-1)-TEST1000-' + definition.id.slice(-4));
-    const title = new Element('.kcmc a', '测试课程');
-    const header = {closest: () => panel};
-    const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : null, querySelectorAll: () => [row]};
+    const title = new Element('.kcmc a', definition.title || '测试课程');
+    const capacity = new Element('font.jxbrl', definition.expandedId ? '0' : '100');
+    const header = {closest: () => panel, getAttribute: () => 'loadJxbxxZzxk(this)'};
+    let expanded = !definition.expandedId;
+    const link = new Element('.kc_head a.expand_close', '展开关闭');
+    link.classList = {contains: value => value === 'close1' && expanded};
+    link.closest = () => header;
+    const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : selector === '.kc_head a.expand_close' ? link : null,
+      querySelectorAll: () => panelContents};
     const row = {
-      id: 'tr_' + definition.id, isConnected: true, style: {display: 'block', visibility: 'visible'}, getClientRects: () => [{}], header,
-      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': new Element('font.jxbrl', '100'), 'td.jsxmzc': new Element('td.jsxmzc', 'Teacher'), 'td.sksj': new Element('td.sksj', 'Monday')})[selector] || null,
+      id: 'tr_' + definition.id, isConnected: true, style: {display: expanded ? 'block' : 'none', visibility: 'visible'}, getClientRects() { return this.style.display === 'none' ? [] : [{}]; }, header,
+      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': capacity, 'td.jsxmzc': new Element('td.jsxmzc', 'Teacher'), 'td.sksj': new Element('td.sksj', 'Monday')})[selector] || null,
       closest: selector => selector === '.panel' ? panel : null,
+    };
+    let panelContents = [row];
+    link.click = () => {
+      clicks.push({kind: 'details', at: clock.now});
+      expanded = true;
+      capacity.textContent = '100';
+      // The website replaces its provisional hash row with the actual class ID on expansion.
+      const replacement = {...row, id: 'tr_' + definition.expandedId, style: {display: 'block', visibility: 'visible'}};
+      row.isConnected = false;
+      rows = rows.map(existing => existing === row ? replacement : existing);
+      panelContents = [replacement];
+      notify();
     };
     count.closest = selector => selector === 'font.jxbrs' ? count : selector === 'tr.body_tr' ? row : null;
     return row;
@@ -170,7 +189,7 @@ function makeHarness(options = {}) {
       'input[name="searchInput"]': [input],
       'input': [input],
       'tr.body_tr': rows, '.kc_head': options.hidePanels ? [] : [...new Set(rows.map(row => row.header))],
-      '#more a': nextPage > 0 && nextPage < pages.length ? [more] : [],
+      '#more a': nextPage > 0 && nextPage < categoryPages().length ? [more] : [],
     })[selector] || [],
     getElementById: id => tabs.find(tab => tab.id === id) || (id === 'xh' ? {value: 'fixture-account'} : null),
   };
@@ -185,6 +204,7 @@ function makeHarness(options = {}) {
     clock, calls, clicks, batches, events, observers, document, tab, reset, query, input, more,
     get rows() { return rows; },
     get nextPage() { return nextPage; },
+    get activeId() { return activeId; },
     get activeObservers() { return [...observers].filter(observer => observer.active).length; },
     setSendHandler(handler) { sendHandler = handler; },
     notify,
@@ -549,6 +569,96 @@ test('A new catalog run refreshes the list instead of borrowing an earlier compl
   assert.equal(second.value.value.catalog.complete, true);
   assert.equal(harness.clickCount('query'), 2);
 });
+
+test('Catalog accepts an opaque class ID replacing its provisional hash after expansion', async () => {
+  const actualId = '2027202801ED120201';
+  const harness = makeHarness({pages: [[{...classDefinition(1), expandedId: actualId, title: '交叉类别合成课程'}]]});
+  const result = harness.scan('opaque-catalog', {mode:'catalog', catalogRunId:'opaque-catalog-run'});
+  await harness.clock.flush();
+  assert.equal(result.value.ok, true);
+  assert.equal(result.value.value.catalog.complete, true);
+  assert.equal(harness.clickCount('details'), 1);
+  const courses = harness.batches.flatMap(batch => batch.catalog.courses);
+  assert.deepEqual(courses.map(course => course.id), [actualId], 'Only the expanded actual ID is stored, preserving uppercase letters');
+  assert.equal(courses[0].detailsComplete, true);
+  const monitor = harness.scan('opaque-monitor', {targets:{categoryIds:[],classIds:[actualId]},
+    targetCourses:[{id:actualId,code:'TEST1000',categoryIds:['tab_kklx_test']}]});
+  await harness.clock.flush();
+  assert.equal(monitor.value.ok, true);
+  assert.equal(monitor.value.value.scope.partial, false);
+  const readings = harness.batches.filter(batch => batch.opId === 'opaque-monitor').flatMap(batch => batch.observations);
+  assert.deepEqual(readings.map(row => row.id), [actualId], 'Point targets match the same opaque identity after a fresh expansion');
+});
+
+test('Budget continuation survives replacement of the first placeholder row without republishing cached counts', async () => {
+  let cutOff = true;
+  const harness = makeHarness({pages: [[{...classDefinition(1),expandedId:'2027202801ED120201'}], [classDefinition(2)]],
+    sendHandler(message, current, fallback) {
+      if (cutOff && message.type === 'watch_scan_status' && message.scanStatus.step === 'more' && current.batches.length === 1) {
+        cutOff = false;
+        current.clock.jump(20_000);
+      }
+      return fallback(message);
+    }});
+  const config = {mode:'catalog',catalogRunId:'replaced-row-continuation'};
+  const first = harness.scan('before-budget', config);
+  await harness.clock.flush();
+  assertBudget(first, 'more');
+  const firstCourse = harness.batches[0].catalog.courses[0];
+  assert.equal(firstCourse.id, '2027202801ED120201');
+  const second = harness.scan('after-budget', config);
+  await harness.clock.flush();
+  assert.equal(second.value.value.catalog.complete, true);
+  assert.equal(harness.clickCount('query'), 1, 'Stable course-card anchor allows continuation after its table row was replaced');
+  const resumedCourses = harness.batches.filter(batch => batch.opId === 'after-budget').flatMap(batch => batch.catalog.courses);
+  assert.equal(resumedCourses.length, 1);
+  assert.notEqual(resumedCourses[0].id, firstCourse.id, 'Acknowledged cached rows cannot receive a new observation timestamp');
+});
+
+test('A malformed catalog category stays incomplete while later categories finish, then only it is retried', async () => {
+  const pagesByCategory = {
+    tab_kklx_test: [[classDefinition(1)]],
+    tab_kklx_test_1: [[{...classDefinition(2), expandedId:'not/a/class', title:'故障详情合成课程'}]],
+    tab_kklx_test_2: [[classDefinition(3)]],
+  };
+  const harness = makeHarness({categoryLabels:['主修课程','交叉课程','任选课程'], pagesByCategory});
+  const config = {mode:'catalog', catalogRunId:'recoverable-category-run'};
+  const first = harness.scan('catalog-with-bad-category', config, 60_000);
+  await harness.clock.advance(6000);
+  assert.equal(first.value.ok, true);
+  assert.equal(first.value.value.catalog.complete, false);
+  assert.equal(first.value.value.scope.partial, true);
+  assert.deepEqual([...first.value.value.catalog.completedCategoryIds], ['tab_kklx_test','tab_kklx_test_2']);
+  assert.equal(first.value.value.errors.length, 1);
+  assert.match(first.value.value.errors[0].message, /故障详情合成课程.*标识不受支持/);
+  assert.equal(first.value.value.errors[0].message.includes('not/a/class'), false, 'Untrusted raw identifiers are not echoed into diagnostics');
+  assert.deepEqual(harness.batches.flatMap(batch => batch.catalog.courses).map(course => course.categoryLabels[0]), ['主修课程','任选课程']);
+  pagesByCategory.tab_kklx_test_1 = [[{...classDefinition(2), expandedId:'2027202801ED120201'}]];
+  const queriesBefore = harness.clickCount('query');
+  const second = harness.scan('catalog-retry-only-missing', config, 60_000);
+  await harness.clock.advance(6000);
+  assert.equal(second.value.value.catalog.complete, true);
+  assert.equal(second.value.value.errors.length, 0);
+  assert.equal(harness.clickCount('query') - queriesBefore, 1);
+  assert.equal(second.value.value.catalog.completedCategoryIds.length, 3);
+});
+
+for (const kind of ['auth','network','rate_limit','busy']) {
+  test(`Catalog ${kind} failures stop the sweep before later categories`, async () => {
+    const harness = makeHarness({categoryLabels:['交叉课程','任选课程'], pages:[[classDefinition(1)]],
+      sendHandler(message, current, fallback) {
+        if (message.type === 'watch_scan_status' && message.scanStatus.step === 'details') return {ok:false,kind,message:'Synthetic stop'};
+        return fallback(message);
+      }});
+    const result = harness.scan('stop-'+kind, {mode:'catalog',catalogRunId:'stop-run-'+kind});
+    await harness.clock.flush();
+    assert.equal(result.value.ok, true);
+    assert.equal(result.value.value.catalog.complete, false);
+    assert.equal(result.value.value.errors[0].kind, kind);
+    assert.equal(result.value.value.catalog.completedCategoryIds.length, 0);
+    assert.equal(harness.clickCount('category'), 0, 'A session/transport failure cannot be bypassed by changing category');
+  });
+}
 
 (async () => {
   let passed = 0;
