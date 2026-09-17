@@ -611,7 +611,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual("dom", self.controller.last_error["kind"])
 
     def test_product_protocol_and_version_are_reported_and_legacy_is_rejected(self):
-        self.assertEqual("2.0.1", VERSION)
+        self.assertEqual("2.0.2", VERSION)
         self.assertEqual("catalog_monitor_v2", BRIDGE_PROTOCOL)
         self.controller.connect(self.peer, "a" * 32, "selection_drop_v1")
         self.assertFalse(self.controller.state()["compatible"])
@@ -965,8 +965,8 @@ class WebSocketClient:
             length = struct.unpack("!Q", self.stream.read(8))[0]
         return first & 15, self.stream.read(length)
 
-    def hello(self, token, protocol=BRIDGE_PROTOCOL):
-        self.send({"type": "hello", "token": token, "protocol": protocol})
+    def hello(self, token, protocol=BRIDGE_PROTOCOL, version=VERSION):
+        self.send({"type": "hello", "token": token, "protocol": protocol, "version": version})
         opcode, body = self.receive()
         return opcode, json.loads(body) if opcode == 1 else body
 
@@ -1138,6 +1138,14 @@ class HTTPAndBridgeTests(unittest.TestCase):
         self.assertFalse(state["compatible"])
         self.assertEqual(400, self.request("POST", "/api/start")[0])
         self.assertFalse(self.controller.running)
+
+    def test_state_reports_browser_component_version_from_authenticated_hello(self):
+        client = self.websocket()
+        client.hello(self.controller.token, version="2.0.1")
+        state = self.request("GET", "/api/state")[2]
+        self.assertEqual("2.0.1", state["extensionVersion"])
+        self.assertEqual(VERSION, state["version"])
+        self.assertTrue(state["compatible"], "Version diagnostics must not change wire protocol compatibility")
 
     def test_websocket_progress_updates_pending_without_finishing_cycle(self):
         client = self.websocket()

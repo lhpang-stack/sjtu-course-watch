@@ -141,11 +141,11 @@ class ProductController(Controller):
             # Keep the old persisted configuration schema for safe migration.
             super().configure(patch)
 
-    def connect(self, peer, extension_id, protocol=None):
+    def connect(self, peer, extension_id, protocol=None, version=None):
         with self.lock:
             if self.peer and self.peer is not peer and self.activity == "catalog":
                 self._invalidate_catalog_run("浏览器连接被替换，部分批次无法确认，请重新读取目录。")
-            super().connect(peer, extension_id, protocol)
+            super().connect(peer, extension_id, protocol, version)
             if not self.compatible:
                 self.activity = "idle"
                 if self.catalog.status == "syncing":

@@ -18,7 +18,7 @@ const chrome = {
     create: async options => { const tab = {id: 100 + created.length, status: 'complete', ...options}; created.push(tab); tabData.set(tab.id, tab); return tab; },
     get: async id => { if (!tabData.has(id)) throw Error('No tab'); return tabData.get(id); },
     update: async (id, changes) => Object.assign(tabData.get(id), changes),
-    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'}), onRemoved: event('removed')
+    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: '2.0.2', protocol: 'catalog_monitor_v2'}), onRemoved: event('removed')
   },
   action: {setBadgeText: () => {}, setBadgeBackgroundColor: () => {}},
   webRequest: {onBeforeRequest: event('before'), onCompleted: event('complete'), onErrorOccurred: event('error'), onBeforeRedirect: event('redirect')},
@@ -107,7 +107,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
+    return {ok: true, version: '2.0.2', protocol: 'catalog_monitor_v2'};
   };
   const firstRun = evaluate("runSample({id:'first',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
@@ -159,7 +159,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 20, enrolledExcluded: 0, partial: false}}};
-    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
+    return {ok: true, version: '2.0.2', protocol: 'catalog_monitor_v2'};
   };
   await evaluate("runSample({id:'restart',config}, socket)");
   assert.equal(sent.at(-1).scope.rowsSeen, 20, 'A fresh batch succeeds immediately after cancellation');
@@ -194,7 +194,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_probe') return new Promise(() => {});
-    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
+    return {ok: true, version: '2.0.2', protocol: 'catalog_monitor_v2'};
   };
   const waitingRun = evaluate("runSample({id:'waiting',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_probe'));
@@ -215,12 +215,12 @@ const evaluate = code => vm.runInContext(code, context);
   evaluate("socket.readyState = 1; socket.onopen(); socket.onmessage({data: JSON.stringify({type:'hello_ack'})})");
   const hello = sent.findLast(item => item.type === 'hello');
   assert.equal(hello.protocol, 'catalog_monitor_v2');
-  assert.equal(hello.version, '2.0.1');
+  assert.equal(hello.version, '2.0.2');
   messages.length = 0;
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '2.0.1', protocol: 'catalog_monitor_v2'};
+    return {ok: true, version: '2.0.2', protocol: 'catalog_monitor_v2'};
   };
   const disconnectedRun = evaluate("runSample({id:'disconnect',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));

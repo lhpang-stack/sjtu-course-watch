@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 BRIDGE_PROTOCOL = "catalog_monitor_v2"
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {
@@ -286,6 +286,7 @@ class Controller:
         self.peer = None
         self.extension_id = None
         self.extension_protocol = None
+        self.extension_version = None
         self.compatible = False
         self.running = False
         self.auth_paused = False
@@ -433,7 +434,7 @@ class Controller:
         self.failures = 0
         self.seen_alerts = {item for item in self.seen_alerts if item[0] == "global_refresh"}
 
-    def connect(self, peer, extension_id, protocol=None):
+    def connect(self, peer, extension_id, protocol=None, version=None):
         with self.lock:
             old = self.peer
             if old and old is not peer:
@@ -441,6 +442,7 @@ class Controller:
             self.peer = peer
             self.extension_id = extension_id
             self.extension_protocol = protocol if isinstance(protocol, str) else None
+            self.extension_version = version if isinstance(version, str) and re.fullmatch(r"\d{1,4}(?:\.\d{1,4}){1,3}", version) else None
             self.compatible = self.extension_protocol == BRIDGE_PROTOCOL
             self.last_pong = self.monotonic()
             self.next_ping = self.last_pong + 20
@@ -619,6 +621,7 @@ class Controller:
                 "running": self.running, "connected": self.peer is not None,
                 "compatible": self.compatible, "protocol": BRIDGE_PROTOCOL,
                 "extensionProtocol": self.extension_protocol, "configMigrated": self.config_migrated,
+                "extensionVersion": self.extension_version,
                 "authPaused": self.auth_paused, "lastSuccess": self.last_success,
                 "lastError": self.last_error, "config": self.config, "detector": self.detector_state,
                 "lastCycle": self.last_cycle, "recovery": self.recovery,
@@ -1117,7 +1120,7 @@ class Handler(BaseHTTPRequestHandler):
                 peer.close(1008, "authentication failed")
                 return
             self.connection.settimeout(None)
-            controller.connect(peer, extension.group(1), hello.get("protocol"))
+            controller.connect(peer, extension.group(1), hello.get("protocol"), hello.get("version"))
             registered = True
             peer.send_json({"type": "hello_ack", "connected": True, "compatible": controller.compatible,
                             "protocol": BRIDGE_PROTOCOL, "version": VERSION,

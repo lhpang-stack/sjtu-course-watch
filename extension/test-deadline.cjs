@@ -146,11 +146,11 @@ function makeHarness(options = {}) {
     const link = new Element('.kc_head a.expand_close', '展开关闭');
     link.classList = {contains: value => value === 'close1' && expanded};
     link.closest = () => header;
-    const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : selector === '.kc_head a.expand_close' ? link : null,
+    const panel = {isConnected: true, querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : selector === '.kc_head a.expand_close' ? link : null,
       querySelectorAll: () => panelContents};
     const row = {
       id: 'tr_' + definition.id, isConnected: true, style: {display: expanded ? 'block' : 'none', visibility: 'visible'}, getClientRects() { return this.style.display === 'none' ? [] : [{}]; }, header,
-      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': capacity, 'td.jsxmzc': new Element('td.jsxmzc', 'Teacher'), 'td.sksj': new Element('td.sksj', 'Monday')})[selector] || null,
+      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': capacity, 'td.jsxmzc': new Element('td.jsxmzc', definition.teachers ?? 'Teacher'), 'td.sksj': new Element('td.sksj', definition.schedule ?? 'Monday')})[selector] || null,
       closest: selector => selector === '.panel' ? panel : null,
     };
     let panelContents = [row];
@@ -163,6 +163,14 @@ function makeHarness(options = {}) {
       row.isConnected = false;
       rows = rows.map(existing => existing === row ? replacement : existing);
       panelContents = [replacement];
+      if (options.replacePanelOnExpand) {
+        const freshPanel = {...panel, querySelectorAll: () => [replacement]};
+        replacement.closest = selector => selector === '.panel' ? freshPanel : null;
+        replacement.header = {closest: () => freshPanel};
+        panel.isConnected = false;
+        panelContents = [];
+      }
+      if (options.changeCategoryOnExpand) activeId = 'tab_kklx_test_1';
       notify();
     };
     count.closest = selector => selector === 'font.jxbrs' ? count : selector === 'tr.body_tr' ? row : null;
@@ -613,6 +621,84 @@ test('Budget continuation survives replacement of the first placeholder row with
   const resumedCourses = harness.batches.filter(batch => batch.opId === 'after-budget').flatMap(batch => batch.catalog.courses);
   assert.equal(resumedCourses.length, 1);
   assert.notEqual(resumedCourses[0].id, firstCourse.id, 'Acknowledged cached rows cannot receive a new observation timestamp');
+});
+
+test('Whole-card replacement is resolved by stable identity and resumes after budget without duplicate publication', async () => {
+  let cutOff = true;
+  const harness = makeHarness({replacePanelOnExpand:true,
+    pages:[[{...classDefinition(1),expandedId:'2027202801ED120201'}],[classDefinition(2)]],
+    sendHandler(message, current, fallback) {
+      if (cutOff && message.type === 'watch_scan_status' && message.scanStatus.step === 'more' && current.batches.length === 1) {
+        cutOff = false;
+        current.clock.jump(20_000);
+      }
+      return fallback(message);
+    }});
+  const config = {mode:'catalog',catalogRunId:'whole-card-run'};
+  const first = harness.scan('whole-card-before-budget', config);
+  await harness.clock.flush();
+  assertBudget(first, 'more');
+  assert.equal(harness.batches[0].catalog.courses[0].id, '2027202801ED120201');
+  const second = harness.scan('whole-card-after-budget', config);
+  await harness.clock.flush();
+  assert.equal(second.value.value.catalog.complete, true);
+  assert.equal(harness.clickCount('query'), 1);
+  const courses = harness.batches.flatMap(batch => batch.catalog.courses);
+  assert.equal(courses.length, 2);
+  assert.equal(new Set(courses.map(course => course.id)).size, 2, 'Old acknowledged cards are not published with fresh timestamps after replacement');
+});
+
+test('A category change during expansion rejects the otherwise complete replacement card', async () => {
+  const harness = makeHarness({replacePanelOnExpand:true,changeCategoryOnExpand:true,categoryLabels:['类别甲','类别乙'],
+    pages:[[{...classDefinition(1),expandedId:'2027202801ED120201'}]]});
+  const result = harness.scan('category-changed-details');
+  await harness.clock.flush();
+  assert.equal(result.value.value.scope.partial, true);
+  assert.match(result.value.value.errors[0].message, /课程分类已改变/);
+  assert.equal(harness.batches.length, 0, 'A complete-looking card in the wrong category cannot enter a target reading');
+});
+
+test('Duplicate course-card identities fail closed before details or publication', async () => {
+  const harness = makeHarness({pages:[[classDefinition(1),classDefinition(1)]]});
+  const result = harness.scan('ambiguous-card', {mode:'catalog',catalogRunId:'ambiguous-card-run'});
+  await harness.clock.flush();
+  assert.equal(result.value.value.catalog.complete, false);
+  assert.match(result.value.value.errors[0].message, /重复课程标识/);
+  assert.equal(harness.batches.length, 0);
+});
+
+test('An unfinished detail timeout identifies the missing field and actual row count', async () => {
+  const harness = makeHarness({pages:[[{...classDefinition(1),title:'教师缺项合成课程',teachers:'undefined'}]]});
+  const result = harness.scan('detail-diagnostic', {mode:'catalog',catalogRunId:'detail-diagnostic-run'});
+  await harness.clock.advance(18000);
+  assert.equal(result.value.value.catalog.complete, false);
+  assert.match(result.value.value.errors[0].message, /教师缺项合成课程.*1 个教学班行.*教师字段未加载/);
+});
+
+test('Catalog failures cannot starve later categories across budgets after completed tasks are removed', async () => {
+  const labels = Array.from({length:11}, (_, index) => '合成类别'+index);
+  const harness = makeHarness({categoryLabels:labels,pages:[[classDefinition(1)]],
+    sendHandler(message, current, fallback) {
+      if (message.type === 'watch_scan_status' && message.scanStatus.step === 'details' &&
+          !['合成类别0','合成类别10'].includes(message.scanStatus.category)) {
+        current.clock.jump(18000);
+        return {ok:false,kind:'dom',message:'合成详情等待失败'};
+      }
+      return fallback(message);
+    }});
+  const config = {mode:'catalog',catalogRunId:'fair-catalog-run'};
+  const first = harness.scan('fair-catalog-first',config,150000);
+  await harness.clock.flush();
+  assert.equal(first.value.value.completionReason, 'budget');
+  assert.deepEqual([...first.value.value.catalog.completedCategoryIds], ['tab_kklx_test']);
+  assert.equal(harness.calls.some(call => call.message.scanStatus?.category === '合成类别10'), false);
+  const second = harness.scan('fair-catalog-next',config,150000);
+  await harness.clock.flush();
+  harness.clock.jump(6000); // Deliver the category-switch cooldown after the later successful category.
+  await harness.clock.flush();
+  assert.ok(second.value.value.catalog.completedCategoryIds.includes('tab_kklx_test_10'), 'The remaining task key survives filtering out earlier completed categories');
+  assert.equal(second.value.value.catalog.complete, false, 'Previously failed categories remain incomplete');
+  assert.ok(harness.batches.flatMap(batch => batch.catalog.courses).some(course => course.categoryLabels.includes('合成类别10')));
 });
 
 test('A malformed catalog category stays incomplete while later categories finish, then only it is retried', async () => {

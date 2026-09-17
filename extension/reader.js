@@ -2,7 +2,7 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.0.1';
+  const VERSION = '2.0.2';
   const PROTOCOL = 'catalog_monitor_v2';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
@@ -135,6 +135,7 @@
   }
   function waitFor(operation, getter, message, duration = 18000) {
     const until = Math.min(operation.deadlineAt ?? Infinity, Date.now() + duration);
+    const timeoutMessage = () => typeof message === 'function' ? message() : message;
     return new Promise((resolve, reject) => {
       let settled = false, checking = false, rerun = false;
       let timeout, poll;
@@ -148,7 +149,7 @@
         if (settled) return;
         try {
           checkPage(operation);
-          if (Date.now() >= until) throw fail('dom', message);
+          if (Date.now() >= until) throw fail('dom', timeoutMessage());
         } catch (error) { finish(error); return; }
         if (checking) { rerun = true; return; }
         checking = true;
@@ -156,7 +157,7 @@
           checkPage(operation);
           const result = await getter();
           checkPage(operation);
-          if (Date.now() >= until) throw fail('dom', message);
+          if (Date.now() >= until) throw fail('dom', timeoutMessage());
           if (result) finish(null, result);
         } catch (error) { finish(error); }
         finally {
@@ -340,12 +341,42 @@
     operation.uiPending = false;
   }
   function currentPanels() {
-    return Array.from(document.querySelectorAll('.kc_head')).map(header => header.closest('.panel')).filter(Boolean);
+    return [...new Set(Array.from(document.querySelectorAll('.kc_head')).map(header => header.closest('.panel')).filter(Boolean))];
   }
   function panelRows(panel) { return rowsIn(panel); }
-  function panelKey(panel) { return panel.querySelector('.kcmc')?.id || panelRows(panel)[0]?.id || ''; }
+  function panelKey(panel) { return panel.querySelector('.kcmc')?.id || ''; }
+  function currentPanel(category, key, allowMissing = false) {
+    if (!activeCategory(category.id)) throw fail('dom', '读取期间课程分类已改变，本次详情不会采用。');
+    if (!key) throw fail('dom', '课程卡片缺少稳定课程标识，无法确认详情归属。');
+    const matches = currentPanels().filter(panel => panelKey(panel) === key);
+    if (matches.length > 1) throw fail('dom', '同一课程标识对应多张卡片，无法确认详情归属。');
+    if (!matches.length && !allowMissing) throw fail('dom', '当前分类中找不到对应课程卡片，需重新查询。');
+    return matches[0] || null;
+  }
+  function detailDiagnostic(category, key, title, originalPanel) {
+    let panel;
+    try { panel = currentPanel(category, key, true); }
+    catch (error) { return `课程“${title}”详情未就绪：${error.message}`; }
+    if (!panel) return `课程“${title}”详情未就绪：${originalPanel.isConnected === false ? '原卡片已被替换，' : ''}当前分类中尚无对应卡片。`;
+    const rows = Array.from(panel.querySelectorAll('tr.body_tr'));
+    if (!rows.length) return `课程“${title}”详情未就绪：当前课程卡片有 0 个教学班行。`;
+    const problems = new Set();
+    for (const row of rows) {
+      if (!visible(row)) problems.add(row.isConnected === false ? '教学班行已脱离页面' : '教学班行不可见');
+      if (!classIdentity(text(row.querySelector('td.jxbmc')))) problems.add('教学班名称格式未识别');
+      for (const [selector, label] of [['jsxmzc', '教师'], ['sksj', '时间']]) {
+        const cell = row.querySelector('td.' + selector);
+        if (!cell) problems.add(`缺少${label}字段`);
+        else if (['undefined', 'null'].includes(String(cell.innerText ?? cell.textContent ?? '').trim())) problems.add(`${label}字段未加载`);
+      }
+    }
+    return `课程“${title}”详情未就绪：当前有 ${rows.length} 个教学班行；${[...problems].join('、') || '本次查询未在时限内完成确认'}。`;
+  }
   async function expandDetails(operation, panel, category) {
     await setStep(operation, category, 'details');
+    const key = panelKey(panel), title = courseTitle(panel);
+    const originalPanel = panel;
+    panel = currentPanel(category, key);
     const rows = panelRows(panel);
     if (rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete && count(row.querySelector('font.jxbrl'), true) !== null)) return rows;
     const link = panel.querySelector('.kc_head a.expand_close');
@@ -353,12 +384,16 @@
     if (!link?.classList.contains('close1')) {
       const marker = await networkMark(operation);
       safeClick(link, 'details', operation);
-      await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, `课程“${courseTitle(panel)}”的详情查询未完成。`);
+      await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, `课程“${title}”的详情查询未完成。`);
     }
     return waitFor(operation, () => {
-      const fresh = panelRows(panel);
+      // The school's details response can replace the entire card, not just its rows.
+      // Resolve the same course within the active category on every observation.
+      const current = currentPanel(category, key, true);
+      if (!current) return null;
+      const fresh = panelRows(current);
       return fresh.length && fresh.every(row => visible(row) && courseRow(row, category).detailsComplete) ? fresh : null;
-    }, `课程“${courseTitle(panel)}”的详情没有完整显示，请检查教学班行、教师及时间字段。`);
+    }, () => detailDiagnostic(category, key, title, originalPanel));
   }
   async function startCategory(operation, category, keyword = '') {
     await setStep(operation, category, 'category');
@@ -436,13 +471,15 @@
       if (config.mode === 'catalog') {
         if (!config.catalogRunId) throw fail('dom', '目录同步缺少本次任务标识。');
         if (!catalogRun || catalogRun.id !== config.catalogRunId || catalogRun.contextKey !== operation.context.key) {
-          catalogRun = {id: config.catalogRunId, contextKey: operation.context.key, categories: choices, completed: new Set()};
+          catalogRun = {id: config.catalogRunId, contextKey: operation.context.key, categories: choices, completed: new Set(), nextTaskKey: null};
           continuation = null; categoryCursor = 0;
         } else if (JSON.stringify(catalogRun.categories) !== JSON.stringify(choices)) {
           throw fail('context', '同步期间课程分类发生变化，请重新读取目录。');
         }
         tasks = tasks.filter(task => !catalogRun.completed.has(task.category.id));
-        categoryCursor = 0;
+        // Completed categories are removed between samples, so an array index is
+        // not a durable cursor. Resume the interrupted/next task by category key.
+        categoryCursor = Math.max(0, tasks.findIndex(task => task.key === catalogRun.nextTaskKey));
       } else {
         const key = JSON.stringify([operation.context.key, config.monitorRunId || '', tasks.map(task => [task.key, task.targetIds ? [...task.targetIds] : null])]);
         if (key !== monitorPlanKey) { monitorPlanKey = key; monitorCompletedTasks = new Set(); continuation = null; categoryCursor = 0; }
@@ -453,29 +490,34 @@
         checkPage(operation);
         const index = (cycleStart + visited) % tasks.length;
         const task = tasks[index], category = task.category;
+        if (config.mode === 'catalog') catalogRun.nextTaskKey = task.key;
         operation.targetIds = task.targetIds;
         try {
-          // Expansion replaces provisional table rows. The containing course card is
-          // stable until a fresh list query, so it is the continuation identity.
+          // A fresh list query invalidates continuation. Only our acknowledged
+          // detail reads may rebind the anchor after replacing a course card.
           const resume = continuation?.key === task.key && activeCategory(category.id) && currentPanels().includes(continuation.anchor);
           if (!resume) {
             continuation = null;
             await startCategory(operation, category, task.keyword);
-            continuation = {key: task.key, anchor: currentPanels()[0], done: new Set()};
+            const anchor = currentPanels()[0];
+            continuation = {key: task.key, anchor, anchorKey: anchor ? panelKey(anchor) : null, done: new Set()};
           }
           while (true) {
             const panels = currentPanels();
             if (currentRows().some(row => !panels.includes(row.closest('.panel')))) throw fail('dom', '课程列表与详情卡片结构不匹配，不能确认目录完整。');
-            for (const panel of panels) {
-              const key = panelKey(panel);
+            const keys = panels.map(panelKey);
+            if (new Set(keys).size !== keys.length) throw fail('dom', '课程列表中有重复课程标识，无法确认详情归属。');
+            for (const key of keys) {
               if (!key) throw fail('dom', '课程卡片缺少稳定标识，目录完整性无法核验。');
-              if (continuation.done.has(panel)) continue;
+              if (continuation.done.has(key)) continue;
+              const panel = currentPanel(category, key);
               // Point targets may share a course query; expand and publish only cards with those class IDs.
               if (task.targetIds && !panelRows(panel).some(row => classIdentity(text(row.querySelector('td.jxbmc'))) === task.keyword) &&
-                  !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(panel); continue; }
+                  !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
               const rows = await expandDetails(operation, panel, category);
               await publishRows(operation, rows, category, tally, batchScope);
-              continuation.done.add(panel);
+              continuation.done.add(key);
+              continuation.anchor = currentPanel(category, continuation.anchorKey);
             }
             if (!moreButton()) break;
             await appendCategory(operation, category);
@@ -483,6 +525,7 @@
           if (config.mode === 'catalog') {
             catalogRun.completed.add(category.id);
             await publishRows(operation, [], category, tally, batchScope);
+            catalogRun.nextTaskKey = tasks[(index + 1) % tasks.length].key;
           } else {
             monitorCompletedTasks.add(task.key);
           }
@@ -503,7 +546,10 @@
           // A malformed course must not prevent other catalog categories from being read.
           // It stays incomplete and is retried after this sweep; session/network failures stop here.
           categoryCursor = index;
-          if (config.mode === 'catalog' && (!error.kind || error.kind === 'dom')) continue;
+          if (config.mode === 'catalog' && (!error.kind || error.kind === 'dom')) {
+            catalogRun.nextTaskKey = tasks[(index + 1) % tasks.length].key;
+            continue;
+          }
           break;
         }
         if (visited === tasks.length - 1) { exhausted = true; categoryCursor = 0; }
