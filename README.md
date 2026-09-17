@@ -65,6 +65,8 @@ node tests/test_dashboard.cjs
 
 请从 `main` 创建功能分支，通过 Pull Request 合并。参见 [开发约定](CONTRIBUTING.md)、[架构](docs/ARCHITECTURE.md)、[路线图与已知问题](docs/ROADMAP.md)。
 
+网站适配依据：[首页、课程查询与选课页解析](docs/SITE_RECON.md) · [监测适配契约](docs/ADAPTER_CONTRACT.md)。当前优先完善 Mac 上的功能、界面与持续运行体验，设备及系统迁移留待后续阶段。
+
 ## 项目归属
 
 非学校官方项目。仓库暂按私有开发管理，尚未选择开源许可证；对外公开或分发前再确定授权方式和支持范围。

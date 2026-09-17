@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "observedOn": "2026-09-17",
+  "timezone": "Asia/Shanghai",
+  "codeBaseline": "a71e79ce7fb2a86891ee80aa5ab471c39ac0ea9e",
+  "source": "Live DOM reads and normal navigation/query/expand/pagination; local source review recorded separately.",
+  "redaction": "No account identifiers, tokens, enrolled-course list, teacher identifiers or raw HTML. Course samples use anonymous labels.",
+  "scope": {
+    "schoolHost": "i.sjtu.edu.cn",
+    "enrollmentMutations": false,
+    "monitorSettingsChanged": false,
+    "serverResponseBodiesRead": false,
+    "serverImplementationRead": false
+  },
+  "routes": {
+    "home": {
+      "path": "/xtgl/index_initMenu.html",
+      "role": "xs"
+    },
+    "query": {
+      "path": "/design/viewFunc_cxDesignFuncPageIndex.html",
+      "module": "N2199113"
+    },
+    "selection": {
+      "path": "/xsxk/zzxkyzb_cxZzxkYzbIndex.html",
+      "module": "N253512"
+    }
+  },
+  "query": {
+    "filters": [
+      "xnm",
+      "xqm",
+      "kkbm_id",
+      "kcdm",
+      "sftsk",
+      "nj",
+      "jxbmc"
+    ],
+    "observedYear": {
+      "label": "2026-2027",
+      "value": "2026"
+    },
+    "semesterCodes": {
+      "1": "3",
+      "2": "12",
+      "3": "16"
+    },
+    "columns": [
+      "kcdm",
+      "kcmc",
+      "xs",
+      "jsxx",
+      "rkjs",
+      "jxb_id",
+      "kkbm",
+      "kcap",
+      "jxbmc",
+      "xkrs",
+      "xf",
+      "js",
+      "skyy",
+      "sftsk",
+      "kzmc",
+      "nj",
+      "xkbz"
+    ],
+    "hiddenColumns": [
+      "jxb_id",
+      "xkbz"
+    ],
+    "capacityColumnObserved": false,
+    "uninitializedMessage": "请选择筛选条件!",
+    "emptyResultMessage": "没有符合条件记录!",
+    "pagination": {
+      "pageSize": 15,
+      "matchingRecordsAtObservation": 4497,
+      "reportedPages": 300,
+      "page1Rows": 15,
+      "page2Rows": 15,
+      "sharedRowIds": 0,
+      "behavior": "replace"
+    },
+    "sampleB": {
+      "xkrs": 16,
+      "nj": "0",
+      "hiddenNote": "仅限大一、大二、大三学生选课",
+      "sftsk": "否"
+    }
+  },
+  "selection": {
+    "categoryCountForCurrentAccount": 12,
+    "visibleTerm": "2026-2027-1",
+    "round": "第三轮",
+    "displayedWindow": {
+      "start": "2026-09-14T13:00:00+08:00",
+      "end": "2026-09-21T09:00:00+08:00"
+    },
+    "advancedFilters": [
+      "开课学院",
+      "校区",
+      "课程性质",
+      "课程归属",
+      "上课星期",
+      "上课节次",
+      "教学班",
+      "是否重修",
+      "有无余量"
+    ],
+    "pagination": {
+      "initialCourseCards": 10,
+      "initialClassRows": 19,
+      "afterOneMoreCourseCards": 20,
+      "afterOneMoreClassRows": 30,
+      "behavior": "append",
+      "fixedPageContractProven": false
+    },
+    "sampleA": {
+      "collapsed": {
+        "jxbrs": 101,
+        "jxbrl": 0,
+        "rowVisible": false
+      },
+      "expanded": {
+        "jxbrs": 101,
+        "jxbrl": 101,
+        "jxbzrl": 101,
+        "fullVisible": true,
+        "numericVisible": false,
+        "numericText": "101/101",
+        "enrollButtonDisabled": false
+      }
+    },
+    "sampleB": {
+      "jxbrs": 16,
+      "jxbrl": 18,
+      "jxbzrl": 18,
+      "fullVisible": false,
+      "numericVisible": true,
+      "numericText": "16/18",
+      "hiddenFullText": "已满"
+    },
+    "presentButEmptyReleaseFields": [
+      "txbsfrl",
+      "txbsfrl_1",
+      "jsfrlsj",
+      "tktjrs",
+      "dsfrlxskg",
+      "rlzlkz",
+      "rlkz",
+      "sxrlkzlx",
+      "rlmsbsfrlkg"
+    ]
+  },
+  "crossPageCheck": {
+    "sample": "B",
+    "termMatched": true,
+    "queryJxbIdEqualsSelectionRowIdWithoutPrefix": true,
+    "queryCount": 16,
+    "selectionCount": 16,
+    "simultaneousServerSnapshot": false
+  },
+  "notVerified": [
+    "Long-running monitoring in this inspection",
+    "Login expiry timing",
+    "Refresh schedule or server capacity rules",
+    "Maximum page size or exports",
+    "Current account eligibility to enroll in inspected courses",
+    "Automatic push updates on query page"
+  ]
+}
