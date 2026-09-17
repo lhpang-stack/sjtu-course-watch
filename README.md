@@ -67,6 +67,8 @@ node tests/test_dashboard.cjs
 
 网站适配依据：[首页、课程查询与选课页解析](docs/SITE_RECON.md) · [监测适配契约](docs/ADAPTER_CONTRACT.md)。当前优先完善 Mac 上的功能、界面与持续运行体验，设备及系统迁移留待后续阶段。
 
+后续产品定义：[个人选课机会监测器需求](docs/PRODUCT_REQUIREMENTS.md) · [个人课程目录方案](docs/PERSONAL_CATALOG.md)。每位学生从自己的可见课程中选择监测范围；这些目录与目标选择功能尚待开发。
+
 ## 项目归属
 
 非学校官方项目。仓库暂按私有开发管理，尚未选择开源许可证；对外公开或分发前再确定授权方式和支持范围。
