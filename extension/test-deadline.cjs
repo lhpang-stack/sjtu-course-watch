@@ -156,6 +156,12 @@ function makeHarness(options = {}) {
     let panelContents = [row];
     link.click = () => {
       clicks.push({kind: 'details', at: clock.now});
+      if (expanded) {
+        expanded = false;
+        for (const existing of panelContents) existing.style.display = 'none';
+        notify();
+        return;
+      }
       expanded = true;
       capacity.textContent = '100';
       // The website replaces its provisional hash row with the actual class ID on expansion.
@@ -184,9 +190,9 @@ function makeHarness(options = {}) {
   });
   const tab = tabs[0];
   const reset = new Element('button[name="reset"]', '重置条件');
-  const query = new Element('button[name="query"]', '查询');
-  const input = new Input();
-  const more = new Element('#more a', '点此查看更多');
+  let query = new Element('button[name="query"]', '查询');
+  let input = new Input();
+  let more = new Element('#more a', '点此查看更多');
   const document = {
     documentElement: {}, title: '自主选课', body: {innerText: '2026-2027 学年 1 学期 第三轮 （选课时间：fixture）'},
     querySelector: selector => selector === 'tr.body_tr' ? rows[0] || null : null,
@@ -215,6 +221,17 @@ function makeHarness(options = {}) {
     get activeId() { return activeId; },
     get activeObservers() { return [...observers].filter(observer => observer.active).length; },
     setSendHandler(handler) { sendHandler = handler; },
+    replaceControl(kind, id) {
+      const index = kind === 'category' ? tabs.findIndex(tab => tab.id === id) : -1;
+      const original = kind === 'query' ? query : kind === 'more' ? more : kind === 'input' ? input : tabs[index];
+      const replacement = kind === 'input' ? new Input() : new Element(original.selector, original.textContent);
+      if (kind === 'category') { replacement.id = original.id; replacement.parentElement = original.parentElement; tabs[index] = replacement; }
+      else if (kind === 'query') { query = replacement; this.query = replacement; }
+      else if (kind === 'input') { input = replacement; this.input = replacement; }
+      else { more = replacement; this.more = replacement; }
+      original.isConnected = false;
+      return {original, replacement};
+    },
     notify,
     dispatch(message) {
       return tracked(new Promise(resolve => listener(message, {id: 'deadline-test'}, resolve)));
@@ -646,6 +663,101 @@ test('Whole-card replacement is resolved by stable identity and resumes after bu
   const courses = harness.batches.flatMap(batch => batch.catalog.courses);
   assert.equal(courses.length, 2);
   assert.equal(new Set(courses.map(course => course.id)).size, 2, 'Old acknowledged cards are not published with fresh timestamps after replacement');
+});
+
+for (const replacePanelOnExpand of [false,true]) {
+  test(`Automatic expansion during network wait cannot be clicked again (card replaced: ${replacePanelOnExpand})`, async () => {
+    let automatic = false;
+    const harness = makeHarness({replacePanelOnExpand,pages:[[{...classDefinition(1),expandedId:'2027202801ED120201'}]],
+      sendHandler(message,current,fallback) {
+        const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+        if (!automatic && message.type === 'watch_network_mark' && phase === 'details') {
+          automatic = true;
+          const oldLink = current.rows[0].closest('.panel').querySelector('.kc_head a.expand_close');
+          oldLink.click(); // Simulate the website's own first-card expansion while the reader is waiting.
+          if (replacePanelOnExpand) oldLink.isConnected = false;
+        }
+        return fallback(message);
+      }});
+    const result = harness.scan('auto-expanded-card', {mode:'catalog',catalogRunId:'auto-expanded-card-run'});
+    await harness.clock.flush();
+    assert.equal(result.value.value.catalog.complete, true);
+    assert.equal(harness.clickCount('details'), 1, 'Only the simulated website expansion occurs; the reader does not collapse it');
+    assert.equal(harness.batches[0].catalog.courses[0].id, '2027202801ED120201');
+  });
+}
+
+test('An automatically opened card with unfinished fields is awaited without closing it', async () => {
+  let automatic = false;
+  const definition = {...classDefinition(1),expandedId:'2027202801ED120201',teachers:'undefined'};
+  const harness = makeHarness({pages:[[definition]],sendHandler(message,current,fallback) {
+    const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+    if (!automatic && message.type === 'watch_network_mark' && phase === 'details') {
+      automatic = true;
+      current.rows[0].closest('.panel').querySelector('.kc_head a.expand_close').click();
+      current.clock.setTimeout(() => { definition.teachers = 'Teacher'; current.notify(); },1000);
+    }
+    return fallback(message);
+  }});
+  const result = harness.scan('auto-expanded-partial', {mode:'catalog',catalogRunId:'auto-expanded-partial-run'});
+  await harness.clock.advance(1000);
+  assert.equal(result.value.value.catalog.complete, true);
+  assert.equal(harness.clickCount('details'), 1);
+});
+
+for (const intent of ['category','query','more']) {
+  test(`A ${intent} control replaced during network wait is resolved again before its single click`, async () => {
+    let replaced = false;
+    const harness = makeHarness({categoryLabels:intent === 'category' ? ['类别甲','类别乙'] : ['类别甲'],
+      pages:intent === 'more' ? [[classDefinition(1)],[classDefinition(2)]] : [[classDefinition(1)]],
+      sendHandler(message,current,fallback) {
+        const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+        if (!replaced && message.type === 'watch_network_mark' && phase === intent) {
+          replaced = true;
+          current.replaceControl(intent,'tab_kklx_test_1');
+        }
+        return fallback(message);
+      }});
+    const result = harness.scan('replaced-'+intent,{mode:'catalog',catalogRunId:'replacement-'+intent});
+    await harness.clock.flush();
+    assert.equal(replaced,true);
+    assert.equal(result.value.value.catalog.complete,true);
+    assert.equal(harness.clickCount(intent),1, 'No stale click or replayed read action is permitted');
+  });
+}
+
+test('A fresh query button still cooling after the network wait is awaited without replay', async () => {
+  let replaced = false;
+  const harness = makeHarness({pages:[[classDefinition(1)]],sendHandler(message,current,fallback) {
+    const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+    if (!replaced && message.type === 'watch_network_mark' && phase === 'query') {
+      replaced = true;
+      const {replacement} = current.replaceControl('query');
+      replacement.disabled = true;
+      current.clock.setTimeout(() => { replacement.disabled = false; current.notify(); },1000);
+    }
+    return fallback(message);
+  }});
+  const result = harness.scan('new-query-cooldown',{mode:'catalog',catalogRunId:'new-query-cooldown-run'});
+  await harness.clock.advance(1000);
+  assert.equal(result.value.value.catalog.complete,true);
+  assert.equal(harness.clickCount('query'),1);
+});
+
+test('A replaced keyword input is restored immediately before the point-target query', async () => {
+  let replaced = false;
+  const harness = makeHarness({pages:[[classDefinition(1)]],sendHandler(message,current,fallback) {
+    const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+    if (!replaced && message.type === 'watch_network_mark' && phase === 'query') { replaced = true; current.replaceControl('input'); }
+    return fallback(message);
+  }});
+  const id = classDefinition(1).id;
+  const result = harness.scan('point-input-replaced',{targets:{categoryIds:[],classIds:[id]},
+    targetCourses:[{id,code:'TEST1000',categoryIds:['tab_kklx_test']}]});
+  await harness.clock.flush();
+  assert.equal(result.value.value.scope.partial,false);
+  assert.equal(harness.input.value,'TEST1000');
+  assert.equal(harness.clickCount('query'),1);
 });
 
 test('A category change during expansion rejects the otherwise complete replacement card', async () => {

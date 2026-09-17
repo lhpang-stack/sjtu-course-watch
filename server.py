@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 BRIDGE_PROTOCOL = "catalog_monitor_v2"
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {

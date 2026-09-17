@@ -9,6 +9,12 @@
 - Intel Mac、较旧 macOS 和 Windows 尚未验证；跨平台路径接口已经分离，但这不代表 Windows 部署包已经完成。
 - 本轮使用本机临时签名（ad-hoc），无 Apple Developer ID 和公证。从网络下载后的 Gatekeeper 体验尚不符合免额外安全确认的公开正式发布标准。
 
+## 2.0.3 升级说明
+
+本轮针对进一步复现的详情读取时序冲突：等待学校查询结束时，页面可能已经自动展开首门课程并替换卡片内容，原先取得的“展开”入口和需点击判断随之失效。本版在执行前重新读取当前卡片与展开状态，避免继续点击过期入口。协议保持 `catalog_monitor_v2`；合成回归通过不代表学校全目录已实测完成，实际验证范围以 [验证记录](VALIDATION.md) 为准。
+
+升级 App 后，在 Chrome 扩展管理页重新加载连接组件，确认其版本为 **2.0.3**，再刷新专用选课页并重新读取目录。现有配对与用户数据保留。只看到“已连接”不足以确认组件已升级，应同时核对版本。
+
 ## 2.0.2 升级说明
 
 本轮继续处理实机详情读取卡住的问题：学校展开课程详情时可能替换整张课程卡片，读取器需要重新定位当前卡片；大目录在一轮查询时间耗尽后需要保留已经确认的进度，再继续补读。浏览器协议仍为 `catalog_monitor_v2`。实际回归、部署包及学校页面验证结果见 [验证记录](VALIDATION.md)。
@@ -38,13 +44,13 @@
 python3 scripts/build_macos.py
 ```
 
-脚本在 `.venv-build` 建立独立环境，安装固定依赖，收集明确允许的应用资源，生成 App、安装说明、源文件摘要及 SHA-256 校验文件。个人运行目录、日志和课程数据不参与打包。默认产物：`dist/releases/SJTU-Course-Watch-2.0.2-macOS-arm64.zip`。
+脚本在 `.venv-build` 建立独立环境，安装固定依赖，收集明确允许的应用资源，生成 App、安装说明、源文件摘要及 SHA-256 校验文件。个人运行目录、日志和课程数据不参与打包。默认产物：`dist/releases/SJTU-Course-Watch-2.0.3-macOS-arm64.zip`。
 
 脚本随后解压**刚生成的 ZIP**至全新临时目录：从已打包的可执行文件启动本机服务，检查产品版本、空白初始状态、页面/声音资源、稳定扩展导出、重复启动、退出、后台重新启动及配对数据保留。测试移除 Python 开发环境变量，PATH 只含系统目录；使用独立本机端口与临时数据，禁用本机声音，不连接学校、不开浏览器、不影响正在使用的监测器。
 
 ```sh
 python3 -m unittest discover -s tests -p test_packaging.py
-python3 scripts/smoke_macos_package.py dist/releases/SJTU-Course-Watch-2.0.2-macOS-arm64.zip
+python3 scripts/smoke_macos_package.py dist/releases/SJTU-Course-Watch-2.0.3-macOS-arm64.zip
 ```
 
 本机集成测试需要允许绑定和访问临时 loopback 端口。`--skip-smoke` 只用于调试，使用该选项的构建不能标作已验证部署包。构建输出中 `build-info.json` 记录实际 Python/系统、版本和源文件 SHA-256；更改任何代码后必须重新构建并测试 ZIP。

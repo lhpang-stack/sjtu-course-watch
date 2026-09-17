@@ -2,7 +2,7 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.0.2';
+  const VERSION = '2.0.3';
   const PROTOCOL = 'catalog_monitor_v2';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
@@ -107,7 +107,12 @@
   }
   function safeClick(element, intent, operation) {
     checkPage(operation);
-    if (!element || !visible(element) || element.disabled || element.getAttribute('aria-disabled') === 'true') throw fail('dom', '查询控件尚未恢复可操作状态。');
+    const action = {query: '查询', reset: '重置条件', category: '切换类别', more: '加载更多', details: '展开详情'}[intent] || '未知操作';
+    const category = operation?.scanStatus?.category;
+    const prefix = `${category ? category + ' · ' : ''}${action}控件`;
+    const reason = !element ? '不存在' : !element.isConnected ? '已脱离当前页面' : !visible(element) ? '当前不可见'
+      : element.disabled ? '已被页面禁用' : element.getAttribute('aria-disabled') === 'true' ? '被页面标为不可操作' : null;
+    if (reason) throw fail('dom', `${prefix}${reason}，本次未点击。`);
     const label = clean(element.textContent);
     const allowed = intent === 'query' ? element.matches('button[name="query"]') && label === '查询'
       : intent === 'reset' ? element.matches('button[name="reset"]') && label === '重置条件'
@@ -116,7 +121,7 @@
       : intent === 'details' ? element.matches('.kc_head a.expand_close') && label === '展开关闭' &&
         element.closest('.kc_head')?.getAttribute('onclick')?.replace(/\s+/g, '') === 'loadJxbxxZzxk(this)'
       : false;
-    if (!allowed) throw fail('dom', '查询控件不在允许范围内。');
+    if (!allowed) throw fail('dom', `${prefix}不在允许范围内，本次未点击。`);
     if (operation) operation.uiPending = true;
     element.click();
   }
@@ -377,14 +382,23 @@
     const key = panelKey(panel), title = courseTitle(panel);
     const originalPanel = panel;
     panel = currentPanel(category, key);
-    const rows = panelRows(panel);
+    let rows = panelRows(panel);
     if (rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete && count(row.querySelector('font.jxbrl'), true) !== null)) return rows;
-    const link = panel.querySelector('.kc_head a.expand_close');
+    let link = panel.querySelector('.kc_head a.expand_close');
     // close1 is the school's expanded marker. Do not collapse an already expanded, incomplete card.
     if (!link?.classList.contains('close1')) {
       const marker = await networkMark(operation);
-      safeClick(link, 'details', operation);
-      await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, `课程“${title}”的详情查询未完成。`);
+      // The first card can auto-expand while the network becomes idle. Recheck
+      // the live card and its state after that await; an earlier decision could
+      // click a detached link or collapse the newly expanded card.
+      panel = currentPanel(category, key);
+      rows = panelRows(panel);
+      if (rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete && count(row.querySelector('font.jxbrl'), true) !== null)) return rows;
+      link = panel.querySelector('.kc_head a.expand_close');
+      if (!link?.classList.contains('close1')) {
+        safeClick(link, 'details', operation);
+        await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, `课程“${title}”的详情查询未完成。`);
+      }
     }
     return waitFor(operation, () => {
       // The school's details response can replace the entire card, not just its rows.
@@ -397,14 +411,15 @@
   }
   async function startCategory(operation, category, keyword = '') {
     await setStep(operation, category, 'category');
-    let tab = document.getElementById(category.id);
     if (!activeCategory(category.id)) {
       const readyAt = lastCategorySwitch + 5100;
       if (Date.now() < readyAt) await bounded(operation, () => new Promise(resolve => setTimeout(resolve, Math.max(1, readyAt - Date.now()))));
       const marker = await networkMark(operation);
-      safeClick(tab, 'category', operation);
-      lastCategorySwitch = Date.now();
-      await waitFor(operation, async () => activeCategory(category.id) && (await networkStatus(operation, marker)).complete, '课程分类未完成切换。');
+      if (!activeCategory(category.id)) {
+        safeClick(document.getElementById(category.id), 'category', operation);
+        lastCategorySwitch = Date.now();
+        await waitFor(operation, async () => activeCategory(category.id) && (await networkStatus(operation, marker)).complete, '课程分类未完成切换。');
+      }
     }
     await setStep(operation, category, 'reset');
     await networkMark(operation);
@@ -414,8 +429,15 @@
     checkPage(operation);
     setInput(input, keyword);
     await setStep(operation, category, 'query');
-    const query = await waitFor(operation, () => Array.from(document.querySelectorAll('button[name="query"]')).find(queryReady), '查询按钮仍在冷却，暂未恢复可操作状态。');
+    await waitFor(operation, () => Array.from(document.querySelectorAll('button[name="query"]')).some(queryReady), '查询按钮仍在冷却，暂未恢复可操作状态。');
     const marker = await networkMark(operation);
+    await waitFor(operation, () => Array.from(document.querySelectorAll('button[name="query"]')).some(queryReady) &&
+      Array.from(document.querySelectorAll('input[name="searchInput"]')).some(inputReady), '查询控件在等待页面请求后仍未恢复可操作状态。');
+    const currentInput = Array.from(document.querySelectorAll('input[name="searchInput"]')).find(inputReady);
+    if (!currentInput) throw fail('dom', '查询前未找到可操作的课程关键词输入框，本次未点击。');
+    if (currentInput.value !== keyword) setInput(currentInput, keyword);
+    const queryControls = Array.from(document.querySelectorAll('button[name="query"]'));
+    const query = queryControls.find(queryReady) || queryControls.find(visible) || queryControls[0];
     const tracker = freshTracker(false);
     try {
       safeClick(query, 'query', operation);
@@ -425,9 +447,9 @@
   }
   async function appendCategory(operation, category) {
     await setStep(operation, category, 'more');
-    const more = moreButton();
-    if (!more) return null;
+    if (!moreButton()) return null;
     const marker = await networkMark(operation);
+    const more = moreButton() || Array.from(document.querySelectorAll('#more a')).find(element => clean(element.textContent) === '点此查看更多');
     const tracker = freshTracker(true);
     try {
       safeClick(more, 'more', operation);

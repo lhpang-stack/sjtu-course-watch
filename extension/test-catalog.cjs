@@ -89,5 +89,17 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
   control.textContent='选课';
   assert.throws(()=>safeClick(control,'details',operation),error=>error.kind==='dom');
   assert.equal(clicks, 1, 'Enrollment and unexpected handlers cannot be clicked');
+  control.textContent = '展开关闭';
+  control.closest = () => ({getAttribute:()=> 'loadJxbxxZzxk(this)'});
+  operation.scanStatus = {category:'合成类别',step:'details'};
+  const assertClickReason = (element, reason) => assert.throws(() => safeClick(element,'details',operation),
+    error => error.kind === 'dom' && error.message.includes('合成类别 · 展开详情控件') && error.message.includes(reason));
+  assertClickReason(null,'不存在');
+  control.isConnected = false; assertClickReason(control,'已脱离当前页面'); control.isConnected = true;
+  control.style.display = 'none'; assertClickReason(control,'当前不可见'); control.style.display = 'block';
+  control.disabled = true; assertClickReason(control,'已被页面禁用'); control.disabled = false;
+  control.getAttribute = name => name === 'aria-disabled' ? 'true' : null;
+  assertClickReason(control,'被页面标为不可操作');
+  assert.equal(clicks,1,'Precise diagnostics never attempt an unavailable control');
   console.log('PASS: account/term/round context, no raw account/token export, category/class union planning, same-code category isolation, details completeness, unknown capacity, strict read-only detail clicks.');
 })().catch(error => {console.error(error); process.exitCode=1;});
