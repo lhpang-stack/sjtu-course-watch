@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "交大选课助手 · 浏览器连接器",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "连接本机选课助手，只读同步个人课程目录并观察目标教学班余量。",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "tabs", "webRequest", "alarms"],

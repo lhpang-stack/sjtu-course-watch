@@ -969,6 +969,76 @@ test('Catalog failures cannot starve later categories across budgets after compl
   assert.ok(harness.batches.flatMap(batch => batch.catalog.courses).some(course => course.categoryLabels.includes('合成类别10')));
 });
 
+test('Catalog retries skip previously published cards but still read later cards and changed rosters', async () => {
+  const pages = [[{...classDefinition(1),expandedId:'2026202701TEST100001'}, {...classDefinition(2), teachers:'undefined'}, classDefinition(3)]];
+  const harness = makeHarness({pages});
+  const config = {mode:'catalog',catalogRunId:'card-checkpoints'};
+  const first = harness.scan('checkpoint-first',config,60000);
+  await harness.clock.advance(18000);
+  assert.equal(first.value.value.catalog.complete,false);
+  assert.equal(harness.batches.flatMap(b=>b.catalog.courses).length,1);
+  assert.equal(harness.clickCount('details'),1);
+  const second = harness.scan('checkpoint-retry',config,60000);
+  await harness.clock.advance(18000);
+  assert.equal(second.value.value.catalog.complete,false);
+  assert.equal(harness.batches.flatMap(b=>b.catalog.courses).length,1,'Successful earlier card is not republished on retry');
+  assert.equal(harness.clickCount('details'),1,'Successful card is not expanded again after the fresh retry query');
+  pages[0][1] = classDefinition(2);
+  const third = harness.scan('checkpoint-finish',config,60000);
+  await harness.clock.flush();
+  assert.equal(third.value.value.catalog.complete,true);
+  assert.equal(harness.batches.flatMap(b=>b.catalog.courses).length,3);
+  const fresh = harness.scan('checkpoint-new-run',{mode:'catalog',catalogRunId:'new-card-checkpoints'},60000);
+  await harness.clock.flush();
+  assert.equal(fresh.value.value.catalog.complete,true);
+  assert.equal(harness.batches.flatMap(b=>b.catalog.courses).length,6,'New run cannot borrow old directory checkpoints');
+  assert.equal(harness.clickCount('details'),2);
+});
+
+test('Catalog card checkpoints never cross category boundaries', async () => {
+  const harness = makeHarness({categoryLabels:['类别甲','类别乙'],pages:[[{...classDefinition(1),expandedId:'2026202701TEST100001'}]]});
+  const result = harness.scan('separate-category-checkpoints',{mode:'catalog',catalogRunId:'separate-categories'},60000);
+  await harness.clock.advance(6000);
+  assert.equal(result.value.value.catalog.complete,true);
+  assert.equal(harness.clickCount('details'),2);
+  assert.deepEqual(harness.batches.flatMap(b=>b.catalog.courses).map(c=>c.categoryLabels[0]),['类别甲','类别乙']);
+});
+
+test('A changed teaching-class roster invalidates a catalog card checkpoint', async () => {
+  const pages = [[classDefinition(1), {...classDefinition(2), teachers:'undefined'}]];
+  const harness = makeHarness({pages,onClick(kind,current,apply) {
+    apply();
+    if (kind === 'query' && current.clickCount('query') > 1) {
+      current.rows[0].querySelector('td.jxbmc').textContent = '(2026-2027-1)-TEST1000-NEW';
+    }
+  }});
+  const config = {mode:'catalog',catalogRunId:'changed-roster'};
+  const first = harness.scan('roster-first',config,60000);
+  await harness.clock.advance(18000);
+  assert.equal(first.value.value.catalog.complete,false);
+  pages[0][1] = classDefinition(2);
+  const second = harness.scan('roster-second',config,60000);
+  await harness.clock.flush();
+  assert.equal(second.value.value.catalog.complete,true);
+  assert.equal(harness.batches.flatMap(b=>b.catalog.courses).length,3,'Changed roster must publish the card again');
+});
+
+test('A rejected catalog card batch cannot create a reusable checkpoint', async () => {
+  let reject = true;
+  const harness = makeHarness({pages:[[classDefinition(1)]],sendHandler(message,current,fallback) {
+    if (reject && message.type === 'watch_batch') { reject = false; return {ok:false,kind:'dom',message:'Synthetic rejected batch'}; }
+    return fallback(message);
+  }});
+  const config = {mode:'catalog',catalogRunId:'rejected-checkpoint'};
+  const first = harness.scan('reject-first',config);
+  await harness.clock.flush();
+  assert.equal(first.value.value.catalog.complete,false);
+  const second = harness.scan('reject-retry',config);
+  await harness.clock.flush();
+  assert.equal(second.value.value.catalog.complete,true);
+  assert.equal(harness.batches.flatMap(b=>b.catalog.courses).length,1);
+});
+
 test('A malformed catalog category stays incomplete while later categories finish, then only it is retried', async () => {
   const pagesByCategory = {
     tab_kklx_test: [[classDefinition(1)]],

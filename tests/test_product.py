@@ -37,6 +37,32 @@ class CatalogTests(unittest.TestCase):
         self.catalog = Catalog()
         self.catalog.context = CONTEXT
 
+    def test_failed_merge_preserves_nested_records_and_completion(self):
+        self.catalog.merge(directory([row()], False), 1000)
+        before = self.catalog.snapshot()
+        batch = directory([row(categories=['tab-b'])], False)
+        batch['completedCategoryIds'] = ['tab-a', 'missing-category']
+        with self.assertRaises(ValueError):
+            self.catalog.merge(batch, 1001)
+        self.assertEqual(self.catalog.snapshot(), before)
+
+    def test_public_snapshot_and_input_do_not_alias_stored_details(self):
+        batch = directory()
+        self.catalog.merge(batch, 1000)
+        batch['courses'][0]['detailFields']['选课备注'] = 'input changed'
+        view = self.catalog.snapshot()
+        view['courses'][0]['detailFields']['选课备注'] = 'view changed'
+        view['courses'][0]['categoryIds'].append('missing')
+        self.assertEqual(self.catalog.courses[row()['id']]['detailFields']['选课备注'], '测试备注')
+        self.assertEqual(self.catalog.courses[row()['id']]['categoryIds'], ['tab-a'])
+
+    def test_unchanged_metadata_batch_does_not_require_disk_rewrite(self):
+        self.assertTrue(self.catalog.merge(directory([row()], False), 1000))
+        self.assertFalse(self.catalog.merge({'categories': CATEGORIES, 'courses': []}, 1001))
+        self.assertTrue(self.catalog.merge({'completedCategoryIds': ['tab-a']}, 1002))
+        changed = row(); changed['selection'] = 19
+        self.assertTrue(self.catalog.merge({'courses': [changed]}, 1003))
+
     def test_multiple_categories_and_explicit_classes_form_union(self):
         self.catalog.merge(directory(), 1000)
         chosen, resolved = self.catalog.resolve({"categoryIds": ["tab-a"], "classIds": [row()["id"], row(2)["id"]]})

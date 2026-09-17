@@ -94,10 +94,13 @@ class Catalog:
         self.updated_at = None
         self.error = None
 
-    def snapshot(self):
-        return copy.deepcopy({"status": self.status, "context": self.context, "updatedAt": self.updated_at,
+    def snapshot(self, *, detached=True):
+        value = {"status": self.status, "context": self.context, "updatedAt": self.updated_at,
                               "categories": list(self.categories.values()), "courses": list(self.courses.values()),
-                              "error": self.error})
+                              "error": self.error}
+        # The persistence caller holds the controller lock for serialization.
+        # Public snapshots remain detached so UI/test callers cannot mutate storage.
+        return copy.deepcopy(value) if detached else value
 
     def load(self, value):
         if not isinstance(value, dict):
@@ -120,7 +123,9 @@ class Catalog:
             raise ValueError("目录批次过大或格式无效")
         # Validate everything before committing a batch, including completion.
         categories = copy.deepcopy(self.categories)
-        courses = copy.deepcopy(self.courses)
+        # Copy the index, not every nested course. Incoming records are normalized
+        # into new objects; retained records are never mutated before commit.
+        courses = self.courses.copy()
         for item in incoming:
             if not isinstance(item, dict):
                 raise ValueError("课程分类格式无效")
@@ -150,10 +155,14 @@ class Catalog:
         if complete and (not categories or not all(c["complete"] for c in categories.values()) or
                          not all(c["detailsComplete"] for c in courses.values())):
             raise ValueError("分类、分页或教学班详情尚未全部读取，不能标记为完整目录")
+        status = "complete" if complete else "syncing"
+        changed = (categories != self.categories or status != self.status or self.error is not None or
+                   any(courses[key] != self.courses.get(key) for key in {class_id(v.get("id")) for v in incoming_courses}))
         self.categories, self.courses = categories, courses
         self.updated_at = now
-        self.status = "complete" if complete else "syncing"
+        self.status = status
         self.error = None
+        return changed
 
     def resolve(self, value):
         if self.status != "complete":

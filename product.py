@@ -34,7 +34,7 @@ class ProductController(Controller):
 
     def _persist_catalog(self):
         if self.runtime:
-            atomic_json(self.runtime / "catalog.json", self.catalog.snapshot())
+            atomic_json(self.runtime / "catalog.json", self.catalog.snapshot(detached=False), compact=True)
 
     def _write_event(self, event):
         try:
@@ -208,8 +208,8 @@ class ProductController(Controller):
             raise ValueError("监测轮次不能写入课程目录")
         if "context" not in message:
             raise ValueError("目录批次缺少账号上下文")
-        self.catalog.merge(batch, self.clock())
-        self._persist_catalog()
+        if self.catalog.merge(batch, self.clock()):
+            self._persist_catalog()
         count = len(batch.get("courses", []))
         self.pending["catalogBatches"] += 1
         self.pending["accepted_rows"] += count

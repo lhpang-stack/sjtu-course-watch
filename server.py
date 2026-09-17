@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
-VERSION = "2.0.4"
+VERSION = "2.0.5"
 BRIDGE_PROTOCOL = "catalog_monitor_v2"
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {
@@ -110,12 +110,13 @@ def normalize_scan_status(value):
     return {"category": category[:100], "step": value["step"]}
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, compact=False):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = path.with_suffix(path.suffix + ".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as output:
-        json.dump(value, output, ensure_ascii=False, indent=2)
+        json.dump(value, output, ensure_ascii=False, indent=None if compact else 2,
+                  separators=(",", ":") if compact else None)
     os.chmod(temporary, 0o600)
     os.replace(temporary, path)
 

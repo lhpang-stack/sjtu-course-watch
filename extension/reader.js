@@ -2,7 +2,7 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.0.4';
+  const VERSION = '2.0.5';
   const PROTOCOL = 'catalog_monitor_v2';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
@@ -349,6 +349,15 @@
     return [...new Set(Array.from(document.querySelectorAll('.kc_head')).map(header => header.closest('.panel')).filter(Boolean))];
   }
   function panelRows(panel) { return rowsIn(panel); }
+  function panelRoster(panel) {
+    return rowsRoster(panelRows(panel));
+  }
+  function rowsRoster(rows) {
+    const names = rows.map(row => text(row.querySelector('td.jxbmc')));
+    // Only reuse within this catalog run, and only with a complete, unchanged
+    // visible-list roster. Provisional/ambiguous rosters must be expanded again.
+    return names.length && names.every(classIdentity) && new Set(names).size === names.length ? JSON.stringify(names.sort()) : null;
+  }
   function panelKey(panel) { return panel.querySelector('.kcmc')?.id || ''; }
   function currentPanel(category, key, allowMissing = false) {
     if (!activeCategory(category.id)) throw fail('dom', '读取期间课程分类已改变，本次详情不会采用。');
@@ -542,7 +551,7 @@
       if (config.mode === 'catalog') {
         if (!config.catalogRunId) throw fail('dom', '目录同步缺少本次任务标识。');
         if (!catalogRun || catalogRun.id !== config.catalogRunId || catalogRun.contextKey !== operation.context.key) {
-          catalogRun = {id: config.catalogRunId, contextKey: operation.context.key, categories: choices, completed: new Set(), nextTaskKey: null};
+          catalogRun = {id: config.catalogRunId, contextKey: operation.context.key, categories: choices, completed: new Set(), readCards: new Map(), nextTaskKey: null};
           continuation = null; categoryCursor = 0;
         } else if (JSON.stringify(catalogRun.categories) !== JSON.stringify(choices)) {
           throw fail('context', '同步期间课程分类发生变化，请重新读取目录。');
@@ -562,6 +571,8 @@
         const index = (cycleStart + visited) % tasks.length;
         const task = tasks[index], category = task.category;
         if (config.mode === 'catalog') catalogRun.nextTaskKey = task.key;
+        if (config.mode === 'catalog' && !catalogRun.readCards.has(task.key)) catalogRun.readCards.set(task.key, new Map());
+        const readCards = config.mode === 'catalog' ? catalogRun.readCards.get(task.key) : null;
         operation.targetIds = task.targetIds;
         try {
           // A fresh list query invalidates continuation. Only our acknowledged
@@ -582,12 +593,19 @@
               if (!key) throw fail('dom', '课程卡片缺少稳定标识，目录完整性无法核验。');
               if (continuation.done.has(key)) continue;
               const panel = currentPanel(category, key);
+              const roster = readCards ? panelRoster(panel) : null;
+              if (roster && readCards.get(key) === roster) {
+                continuation.done.add(key);
+                continue;
+              }
               // Point targets may share a course query; expand and publish only cards with those class IDs.
               if (task.targetIds && !panelRows(panel).some(row => classIdentity(text(row.querySelector('td.jxbmc'))) === task.keyword) &&
                   !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
               const rows = await expandDetails(operation, panel, category);
+              const verifiedRoster = readCards ? rowsRoster(rows) : null;
               await publishRows(operation, rows, category, tally, batchScope);
               continuation.done.add(key);
+              if (verifiedRoster) readCards.set(key, verifiedRoster);
               continuation.anchor = currentPanel(category, continuation.anchorKey);
             }
             if (!moreButton()) break;
