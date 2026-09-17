@@ -1,0 +1,447 @@
+"""Synthetic product tests: no school requests, no sound, no real user data."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+
+from catalog import Catalog
+from product import ProductController
+from server import BRIDGE_PROTOCOL, WatchServer
+from test_server import Clock, Peer, SilentNotifier
+import test_server
+
+
+CONTEXT = {"key": "1" * 64, "term": "2026-2027-1", "round": "测试轮次", "accountLabel": "测试用户"}
+CATEGORIES = [{"id": "tab-a", "label": "公共选修课"}, {"id": "tab-b", "label": "主修课程"}]
+
+
+def row(index=1, categories=None, complete=True):
+    return {"id": f"{index:032x}", "code": f"TEST{index}", "name": f"测试课程{index}",
+            "className": f"(2026-2027-1)-TEST{index}-01", "categoryIds": categories or ["tab-a"],
+            "teachers": "张老师", "schedule": "周一 1-2 节", "location": "测试楼", "campus": "校区",
+            "department": "测试学院", "credits": "2", "teachingLanguage": "中文", "courseType": "选修",
+            "notes": "仅测试", "detailFields": {"选课备注": "测试备注"}, "selection": 20, "capacity": 20,
+            "displayState": "full", "detailsComplete": complete, "observedAt": 1000}
+
+
+def directory(courses=None, complete=True):
+    return {"categories": CATEGORIES, "courses": courses if courses is not None else [row(), row(2, ["tab-b"])],
+            "completedCategoryIds": ["tab-a", "tab-b"] if complete else [], "complete": complete}
+
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.catalog = Catalog()
+        self.catalog.context = CONTEXT
+
+    def test_multiple_categories_and_explicit_classes_form_union(self):
+        self.catalog.merge(directory(), 1000)
+        chosen, resolved = self.catalog.resolve({"categoryIds": ["tab-a"], "classIds": [row()["id"], row(2)["id"]]})
+        self.assertEqual(chosen["resolvedCount"], 2)
+        self.assertEqual(resolved, {row()["id"], row(2)["id"]})
+
+    def test_class_repeated_in_categories_keeps_both_relationships(self):
+        self.catalog.merge(directory([row()], False), 1000)
+        self.catalog.merge(directory([row(categories=["tab-b"])], True), 1001)
+        self.assertEqual(len(self.catalog.courses), 1)
+        self.assertEqual(self.catalog.courses[row()["id"]]["categoryIds"], ["tab-a", "tab-b"])
+
+    def test_same_teacher_and_time_different_classes_are_not_collapsed(self):
+        self.catalog.merge(directory(), 1000)
+        self.assertEqual(len(self.catalog.courses), 2)
+
+    def test_partial_details_cannot_be_called_complete(self):
+        with self.assertRaises(ValueError):
+            self.catalog.merge(directory([row(complete=False)]), 1000)
+        self.assertEqual(self.catalog.courses, {})
+
+    def test_missing_category_completion_is_not_complete(self):
+        value = directory()
+        value["completedCategoryIds"] = ["tab-a"]
+        with self.assertRaises(ValueError):
+            self.catalog.merge(value, 1000)
+
+    def test_valid_empty_category_catalog_is_complete(self):
+        self.catalog.merge(directory([]), 1000)
+        self.assertEqual(self.catalog.status, "complete")
+        self.assertEqual(len(self.catalog.courses), 0)
+
+    def test_partial_directory_not_selectable(self):
+        self.catalog.merge(directory(complete=False), 1000)
+        with self.assertRaises(ValueError):
+            self.catalog.resolve({"categoryIds": ["tab-a"], "classIds": []})
+
+    def test_unknown_class_or_category_rejected(self):
+        self.catalog.merge(directory(), 1000)
+        for value in ({"categoryIds": ["other"], "classIds": []}, {"categoryIds": [], "classIds": ["f" * 32]}):
+            with self.assertRaises(ValueError):
+                self.catalog.resolve(value)
+
+    def test_unknown_count_is_preserved_not_zero(self):
+        value = row()
+        value.update(selection=None, capacity=None, displayState="unknown")
+        self.catalog.merge(directory([value]), 1000)
+        self.assertIsNone(self.catalog.courses[value["id"]]["selection"])
+
+    def test_action_tokens_never_persist(self):
+        value = row()
+        value.update(do_jxb_id="do-not-store", csrf="do-not-store")
+        value["detailFields"].update(password="do-not-store", do_jxb_id="do-not-store", sessionToken="do-not-store")
+        self.catalog.merge(directory([value]), 1000)
+        self.assertNotIn("do-not-store", json.dumps(self.catalog.snapshot()))
+
+    def test_restore_validates_partial_data_and_complete_data(self):
+        self.catalog.merge(directory(), 1000)
+        restored = Catalog()
+        restored.load(self.catalog.snapshot())
+        self.assertEqual(restored.snapshot(), self.catalog.snapshot())
+
+
+class ProductTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.notifier = SilentNotifier()
+        self.controller = ProductController(notifier=self.notifier, clock=self.clock, monotonic=self.clock)
+        self.peer = Peer()
+        self.controller.connect(self.peer, "a" * 32, BRIDGE_PROTOCOL)
+
+    def tearDown(self):
+        self.controller.close()
+
+    def message(self, **values):
+        result = {"id": self.controller.pending["id"], "context": CONTEXT, "errors": [], "observations": [],
+                  "scope": {"categories": ["公共选修课", "主修课程"], "rowsSeen": 2, "partial": False},
+                  "completionReason": "complete"}
+        result.update(values)
+        return result
+
+    def sync(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        self.controller.receive_result(self.peer, self.message(catalog=directory()))
+
+    def start(self, categories=None, classes=None):
+        self.sync()
+        self.controller.set_targets({"categoryIds": categories if categories is not None else ["tab-a"], "classIds": classes or []})
+        self.controller.start()
+        self.controller.tick()
+
+    def observation(self, index=1, **updates):
+        value = {"id": row(index)["id"], "categoryId": "tab-a" if index == 1 else "tab-b",
+                 "selection": 19, "capacity": 20, "displayState": "numeric", "selectionAt": self.clock()}
+        value.update(updates)
+        return value
+
+    def test_no_activity_on_connect_and_requires_catalog_and_selection(self):
+        self.controller.tick()
+        self.assertEqual(self.peer.samples(), [])
+        with self.assertRaises(ValueError):
+            self.controller.start()
+        self.sync()
+        with self.assertRaises(ValueError):
+            self.controller.start()
+
+    def test_catalog_complete_updates_session_without_alarm(self):
+        self.sync()
+        state = self.controller.state()
+        self.assertEqual(state["catalog"]["status"], "complete")
+        self.assertEqual(state["session"]["status"], "valid")
+        self.assertEqual(state["activity"], "idle")
+        self.assertFalse(state["alarm"]["active"])
+
+    def test_initially_available_target_rings_then_ack_stops_and_clears(self):
+        self.start()
+        stale = self.message(observations=[self.observation()])
+        self.controller.receive_progress(self.peer, stale)
+        self.assertTrue(self.controller.alarm["active"])
+        self.assertEqual(self.controller.activity, "alert")
+        self.assertFalse(self.controller.running)
+        self.assertIsNone(self.controller.pending)
+        self.assertEqual(self.peer.sent[-1]["type"], "cancel")
+        event_id = self.controller.alarm["eventId"]
+        self.controller.acknowledge(event_id)
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertEqual(self.controller.targets["resolvedCount"], 0)
+        self.assertEqual(self.controller.activity, "idle")
+        self.assertFalse(self.controller.receive_progress(self.peer, stale))
+        self.clock.advance(30)
+        self.controller.tick()
+        self.assertEqual(len(self.peer.samples()), 2)
+        with self.assertRaises(ValueError):
+            self.controller.start()
+
+    def test_full_to_numeric_alert_after_valid_full_sample(self):
+        self.start()
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation(selection=20, displayState="full")]))
+        self.assertFalse(self.controller.alarm["active"])
+        self.clock.advance(15)
+        self.controller.tick()
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
+        self.assertEqual(self.controller.alarm["kind"], "availability")
+
+    def test_unselected_available_class_never_alerts(self):
+        self.start()
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation(2), self.observation(selection=20, displayState="full")]))
+        self.assertFalse(self.controller.alarm["active"])
+
+    def test_unknown_invalid_capacity_and_stale_reads_never_alert(self):
+        for changes in ({"displayState": "unknown", "selection": None}, {"capacity": 0}, {"capacity": None},
+                        {"selectionAt": self.clock() - 30}, {"selection": 21}, {"categoryId": "other"}):
+            with self.subTest(changes=changes):
+                self.start()
+                self.controller.receive_result(self.peer, self.message(observations=[self.observation(**changes)]))
+                self.assertFalse(self.controller.alarm["active"])
+                self.controller.stop()
+
+    def test_context_change_discards_catalog_and_stops(self):
+        self.start()
+        self.controller.receive_progress(self.peer, self.message(context={**CONTEXT, "key": "2" * 64}, observations=[self.observation()]))
+        self.assertEqual(self.controller.session["status"], "context_changed")
+        self.assertEqual(len(self.controller.catalog.courses), 0)
+        self.assertFalse(self.controller.running)
+        self.assertEqual(self.controller.targets["resolvedCount"], 0)
+        self.assertNotEqual(self.controller.alarm["kind"], "availability")
+
+    def test_auth_error_takes_priority_over_numeric_data(self):
+        self.start()
+        self.controller.receive_result(self.peer, self.message(errors=[{"kind": "auth", "message": "登录过期"}], observations=[self.observation()]))
+        self.assertEqual(self.controller.session["status"], "expired")
+        self.assertEqual(self.controller.alarm["kind"], "auth")
+        self.assertFalse(self.controller.running)
+
+    def test_missing_context_does_not_adopt_old_session(self):
+        self.start()
+        message = self.message(observations=[self.observation()])
+        del message["context"]
+        self.controller.receive_result(self.peer, message)
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertEqual(self.controller.last_error["kind"], "dom")
+
+    def test_old_ack_does_not_close_later_alarm(self):
+        self.start()
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
+        first = self.controller.alarm["eventId"]
+        self.controller.acknowledge(first)
+        self.controller.set_targets({"categoryIds": ["tab-a"], "classIds": []})
+        self.controller.start()
+        self.controller.tick()
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
+        second = self.controller.alarm["eventId"]
+        self.assertNotEqual(first, second)
+        self.controller.acknowledge(first)
+        self.assertTrue(self.controller.alarm["active"])
+        with self.assertRaises(ValueError):
+            self.controller.acknowledge("wrong")
+
+    def test_large_category_command_omits_redundant_class_payload(self):
+        self.start(classes=[row()["id"], row(2)["id"]])
+        config = self.peer.samples()[-1]["config"]
+        self.assertEqual(config["mode"], "availability")
+        self.assertEqual([v["id"] for v in config["targetCourses"]], [row(2)["id"]])
+        self.assertEqual(config["expectedContextKey"], CONTEXT["key"])
+
+    def test_partial_catalog_continues_without_calling_it_complete(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        run_id = self.peer.samples()[-1]["config"]["catalogRunId"]
+        self.controller.receive_result(self.peer, self.message(catalog=directory(complete=False), completionReason="budget"))
+        self.assertNotEqual(self.controller.catalog.status, "complete")
+        self.assertEqual(self.controller.activity, "catalog")
+        self.clock.advance(1)
+        self.controller.tick()
+        self.assertEqual(self.peer.samples()[-1]["config"]["catalogRunId"], run_id)
+        self.controller.receive_result(self.peer, self.message(catalog=directory()))
+        self.assertEqual(self.controller.catalog.status, "complete")
+
+    def test_rejected_catalog_batch_stops_run_and_cannot_complete_with_missing_rows(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        bad = row()
+        bad["teachers"] = "长" * 1001
+        late = self.message(catalog=directory([]))
+        self.controller.receive_progress(self.peer, self.message(catalog=directory([bad], False)))
+        self.assertEqual(self.controller.catalog.status, "error")
+        self.assertIsNone(self.controller.catalog_run_id)
+        self.assertEqual(self.controller.activity, "idle")
+        self.assertFalse(self.controller.receive_result(self.peer, late))
+        self.clock.advance(30)
+        self.controller.tick()
+        self.assertIsNone(self.controller.pending)
+        self.assertNotEqual(self.controller.catalog.status, "complete")
+
+    def test_late_available_progress_after_deadline_before_tick_never_alerts(self):
+        self.start()
+        delayed = self.message(observations=[self.observation()])
+        self.clock.advance(181)
+        self.assertFalse(self.controller.receive_progress(self.peer, delayed))
+        self.assertIsNone(self.controller.pending)
+        self.assertNotEqual(self.controller.alarm["kind"], "availability")
+
+    def test_catalog_disconnect_invalidates_unacknowledged_browser_cursor(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        run_id = self.controller.catalog_run_id
+        late = self.message(catalog=directory([]))
+        self.controller.disconnect(self.peer)
+        self.assertIsNone(self.controller.catalog_run_id)
+        self.assertEqual(self.controller.catalog.status, "error")
+        replacement = Peer()
+        self.controller.connect(replacement, "a" * 32, BRIDGE_PROTOCOL)
+        self.assertFalse(self.controller.receive_result(replacement, late))
+        self.controller.acknowledge()
+        self.controller.sync_catalog()
+        self.assertNotEqual(self.controller.catalog_run_id, run_id)
+
+    def test_catalog_timeout_cannot_resume_unknown_cursor(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        self.clock.advance(181)
+        self.controller.heartbeat(self.peer)
+        self.controller.tick()
+        self.assertIsNone(self.controller.catalog_run_id)
+        self.assertEqual(self.controller.activity, "idle")
+        self.assertEqual(self.controller.catalog.status, "error")
+
+    def test_stale_batch_within_long_cycle_is_not_available_evidence(self):
+        self.start()
+        delayed = self.message(observations=[self.observation()])
+        self.clock.advance(31)
+        self.controller.receive_progress(self.peer, delayed)
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertTrue(self.controller.pending["errors"])
+
+    def test_internal_failure_really_stops_product_scheduler(self):
+        self.start()
+        self.controller.running = False
+        self.controller._cancel_pending("error", "failed")
+        self.controller._failure("internal", "测试内部错误")
+        self.clock.advance(30)
+        self.controller.tick()
+        self.assertEqual(self.controller.activity, "idle")
+        self.assertIsNone(self.controller.pending)
+
+    def test_test_alarm_ack_preserves_running_target_selection(self):
+        self.start()
+        pending_id = self.controller.pending["id"]
+        self.controller.test_alarm()
+        self.controller.acknowledge()
+        self.assertTrue(self.controller.running)
+        self.assertEqual(self.controller.targets["resolvedCount"], 1)
+        self.assertEqual(self.controller.pending["id"], pending_id)
+
+    def test_empty_ack_without_alarm_does_not_cancel_monitoring(self):
+        self.start()
+        pending_id = self.controller.pending["id"]
+        self.controller.acknowledge()
+        self.assertTrue(self.controller.running)
+        self.assertEqual(self.controller.pending["id"], pending_id)
+        self.assertEqual(self.controller.targets["resolvedCount"], 1)
+
+    def test_cancel_catalog_rejects_late_progress(self):
+        self.controller.sync_catalog()
+        self.controller.tick()
+        message = self.message(catalog=directory())
+        self.controller.cancel_catalog()
+        self.assertFalse(self.controller.receive_progress(self.peer, message))
+        self.assertEqual(self.controller.catalog.status, "partial")
+
+    def test_timeout_retries_after_backoff_without_overlap(self):
+        self.start()
+        stale = self.message(observations=[self.observation()])
+        self.clock.advance(180)
+        self.controller.heartbeat(self.peer)
+        self.controller.tick()
+        self.assertIsNone(self.controller.pending)
+        self.assertTrue(self.controller.running)
+        self.assertFalse(self.controller.receive_result(self.peer, stale))
+        self.controller.tick()
+        self.assertIsNone(self.controller.pending)
+        self.clock.advance(31)
+        self.controller.heartbeat(self.peer)
+        self.controller.tick()
+        self.assertIsNotNone(self.controller.pending)
+
+    def test_persisted_catalog_never_restores_live_login_or_monitoring(self):
+        with tempfile.TemporaryDirectory() as temp:
+            controller = ProductController(runtime=temp, notifier=SilentNotifier())
+            controller.catalog.context = CONTEXT
+            controller.catalog.merge(directory(), 1000)
+            controller._persist_catalog()
+            controller.close()
+            restored = ProductController(runtime=temp, notifier=SilentNotifier())
+            try:
+                self.assertEqual(restored.catalog.status, "complete")
+                self.assertEqual(restored.session["status"], "unknown")
+                self.assertFalse(restored.running)
+                self.assertEqual(restored.targets["resolvedCount"], 0)
+                self.assertNotIn("token", json.loads((Path(temp) / "catalog.json").read_text()))
+            finally:
+                restored.close()
+
+
+class ProductHTTPTests(unittest.TestCase):
+    request = test_server.HTTPAndBridgeTests.request
+    websocket = test_server.HTTPAndBridgeTests.websocket
+    tearDown = test_server.HTTPAndBridgeTests.tearDown
+
+    def setUp(self):
+        self.controller = ProductController(notifier=SilentNotifier())
+        self.server = WatchServer(self.controller, port=0)
+        self.port = self.server.server_address[1]
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        self.thread.start()
+        self.clients = []
+
+    def test_health_contains_no_personal_data_and_rejects_cross_origin(self):
+        status, headers, health = self.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(health), {"product", "version", "protocol"})
+        self.assertEqual(self.request("GET", "/api/health", headers={"Origin": "https://other.example"})[0], 403)
+
+    def test_new_mutations_require_authentication_and_valid_scope(self):
+        for path in ("/api/catalog/sync", "/api/catalog/cancel", "/api/targets"):
+            self.assertEqual(self.request("POST", path, headers={"X-Watch-Token": "wrong"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/targets", {"categoryIds": ["unknown"], "classIds": []})[0], 400)
+        self.assertEqual(self.request("POST", "/api/catalog/sync")[0], 400)
+
+    def test_wire_catalog_selection_observation_acknowledgement(self):
+        client = self.websocket()
+        self.assertTrue(client.hello(self.controller.token)[1]["compatible"])
+        self.assertEqual(self.request("POST", "/api/catalog/sync")[0], 200)
+        self.controller.tick()
+        command = json.loads(client.receive()[1])
+        self.assertEqual(command["config"]["mode"], "catalog")
+        client.send({"type": "sample_result", "id": command["id"], "context": CONTEXT,
+                     "catalog": directory(), "observations": [], "errors": [], "completionReason": "complete"})
+        client.send({"type": "ping"})
+        self.assertEqual(json.loads(client.receive()[1])["type"], "pong")
+        state = self.request("GET", "/api/state")[2]
+        self.assertEqual(state["catalog"]["status"], "complete")
+        status, _, state = self.request("POST", "/api/targets", {"categoryIds": ["tab-a"], "classIds": [row(2)["id"]]})
+        self.assertEqual(status, 200)
+        self.assertEqual(state["targets"]["resolvedCount"], 2)
+        self.assertEqual(self.request("POST", "/api/start")[0], 200)
+        self.controller.tick()
+        command = json.loads(client.receive()[1])
+        self.assertEqual(command["config"]["mode"], "availability")
+        client.send({"type": "sample_progress", "id": command["id"], "context": CONTEXT, "observations": [
+            {"id": row()["id"], "categoryId": "tab-a", "selection": 18, "capacity": 20,
+             "displayState": "numeric", "selectionAt": time.time()}]})
+        self.assertEqual(json.loads(client.receive()[1])["type"], "cancel")
+        state = self.request("GET", "/api/state")[2]
+        self.assertEqual(state["activity"], "alert")
+        self.assertEqual(self.request("POST", "/api/ack", {"eventId": "stale"})[0], 400)
+        status, _, state = self.request("POST", "/api/ack", {"eventId": state["alarm"]["eventId"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(state["activity"], "idle")
+        self.assertFalse(state["alarm"]["active"])
+        self.assertEqual(state["targets"]["resolvedCount"], 0)
+        self.assertEqual(self.request("POST", "/api/start")[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

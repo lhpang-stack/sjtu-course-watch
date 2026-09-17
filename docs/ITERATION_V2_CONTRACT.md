@@ -1,0 +1,42 @@
+# 2.0 Mac 产品迭代联调约定
+
+本轮实现的接口约定。版本 `2.0.0`，浏览器协议 `catalog_monitor_v1`。本轮交付 Mac 安装包；Windows 尚未验证。
+
+## 用户流程
+
+连接浏览器 → 手动登录学校 → 读取个人课程目录 → 勾选类别 / 教学班 → 开始。
+类别集合与单班集合取并集。开始时已未满的目标也立即提醒。只有明确、有效的未满数字显示才是可用证据，未知不触发。
+发现目标未满后进入提醒等待状态，停止发出新查询。确认关闭弹窗、停铃、清空本次选择并停止；必须重新选择开始。
+
+## HTTP（沿用本机令牌和同源保护）
+
+- `GET /api/state`：原字段保留，新增 `activity`（idle/catalog/monitor/alert），`session`（status: unknown/valid/expired/context_changed，contextKey，checkedAt，message），`catalog`，`targets`。
+- `catalog`: `{status: empty/syncing/partial/complete/error, context: {key, term, round, accountLabel}, updatedAt, categories:[{id,label,complete}], courses:[Course], error}`。完整同步完成前不允许开始监测；部分资料仍可浏览。
+- Course: `{id, code, className, name, categoryIds:[], categoryLabels:[], teachers, schedule, location, campus, department, credits, teachingLanguage, courseType, notes, selection, capacity, displayState, detailsComplete, detailFields:{label:value}, observedAt}`。
+- `targets`: `{categoryIds:[], classIds:[], resolvedCount}`；按并集解析、以内部教学班 ID 去重，界面主标识老师 + 时间。
+- `POST /api/catalog/sync {}`；`/api/catalog/cancel {}`。
+- `POST /api/targets {categoryIds:[], classIds:[]}`。校验所有 ID 属于当前完整目录。
+- `POST /api/start {}` 开始；`/api/stop {}` 停止；`/api/ack {eventId?}` 关闭当前提醒，真实提醒需要 eventId 并保护迟到重复确认。
+- 保留 `/api/test-alarm`、`/api/alarm-settings`、`/api/config`（intervalSeconds）、`/api/quit`。
+
+## 浏览器桥接
+
+沿用 `sample`、`sample_progress`、`sample_result`、`cancel` 和 id/截止时间校验。
+`sample.config`: `{mode:'catalog'|'availability', selectionUrl, sampleTimeoutSeconds, intervalSeconds, catalogRunId, monitorRunId?, expectedContextKey?, targets?:{categoryIds,classIds}, targetCourses?:[{id,code,categoryIds}]（仅未被类别覆盖的显式点选班）}`。
+每个有效批次 / 完成消息含 `context:{key,term,round,accountLabel}`。key 由页面可验证的账号、学期、轮次信息生成哈希；不能确认时返回 auth/context 错误，不能默认为上次账号。
+`sample_progress` 和 `sample_result` 可含 `catalog:{categories:[{id,label}], courses:[Course], completedCategoryIds:[], complete:boolean}`。目录分页跨轮续读，同一个 catalogRunId 延续；只有所有分类、所有分页及详情均完成才报 complete。
+监测 `observations` 行: `{id,code,className,name,category,categoryId,selection,capacity,displayState:'full'|'numeric'|'unknown',selectionAt}`。
+仅发布选中目标。页面为定位教学班可能返回同课程其他班，读取后只接受目标班。按类别监测时遍历该类别；点选班按课程代码查询并过滤班 ID；不扫描不相关类别。
+reader 点击白名单只允许查询、条件重置、分类、查看更多和经核验的课程详情展开。绝不选退课。
+`scanStatus.step` 加 `details`，`scope` 沿用。
+
+## 分发与数据
+
+资源随 App 打包；用户目录和配对信息在 Application Support；扩展复制到稳定用户目录供加载，禁止从临时解压目录长期加载。服务仍绑定 loopback 17321。遇旧服务版本冲突应明确提示，不擅自替换/终止旧监测。
+构建出的包必须包含 Python 运行时，下载者不需开发工具。源码运行与打包运行都使用产品控制器。运行数据、个人课程目录、账号指纹不入 Git / 分发包。
+
+## 完整性与故障补充
+
+正常读取预算到期、收到有效完成消息时可以同 run 续读；浏览器断线、替换连接、服务总时限到期或目录批次被拒收时，废弃该 run 并要求重新读取，避免浏览器已推进但本机未保存的数据被漏掉后误报完整。监测收包入口同时检查轮次总时限和读数年龄（最多 30 秒），无需等待下一次调度 tick 才拒绝过期数据。
+
+新目录任务与新监测任务先刷新专用页面再核验账号；长期监测在完成一遍目标扫描后、距上次身份页面刷新超过 300 秒时再次刷新。大范围扫描跨预算累积完成状态，避免周期刷新总是重读前部课程。

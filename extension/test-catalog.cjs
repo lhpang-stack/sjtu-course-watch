@@ -1,0 +1,86 @@
+'use strict';
+// Product-level read adapter checks use synthetic DOM only. No school or user data.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const {webcrypto} = require('node:crypto');
+const account = {value: 'synthetic-account-1234'};
+const body = {innerText: '2026-2027 学年 1 学期 第三轮 （选课时间：fixture）'};
+const document = {body, title: '自主选课', documentElement: {}, querySelector: () => null, querySelectorAll: () => [], getElementById: id => id === 'xh' ? account : null};
+const context = vm.createContext({document, location: {hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
+  crypto: webcrypto, TextEncoder, Uint8Array, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
+  getComputedStyle: e => e.style, MutationObserver: class {observe() {} disconnect() {}},
+  chrome: {runtime: {id: 'catalog-test', onMessage: {addListener() {}}, sendMessage: async () => ({ok:true})}}});
+const source = fs.readFileSync(path.join(__dirname, 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
+  '  globalThis.hooks = {readContext, buildTasks, courseRow, observedRow, safeClick};\n  chrome.runtime.onMessage.addListener');
+vm.runInContext(source, context);
+const {readContext, buildTasks, courseRow, observedRow, safeClick} = context.hooks;
+function cell(textContent, visible = true) {
+  return {textContent, isConnected: true, style: {display: visible ? 'block' : 'none', visibility: 'visible'}, getClientRects: () => visible ? [{}] : []};
+}
+function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '甲老师', schedule = '星期一第1-2节', shown = true} = {}) {
+  const fields = {'td.jxbmc': cell('(2026-2027-1)-TEST1000-01'), 'td.jsxmzc': cell(teachers), 'td.sksj': cell(schedule),
+    'td.jxdd': cell('教室'), 'td.kkxymc': cell('学院'), 'td.xqumc': cell('校区'), 'td.xkbz': cell(''),
+    'td.kcxz': cell('任选'), 'td.skfsmc': cell('中文'), 'td.jxbxf': cell('2.5'), 'font.jxbrs': cell(count),
+    'font.jxbrl': cell(capacity), 'td.full': cell('已满', state === 'full'), 'td.rsxx': cell(`${count}/${capacity}`, state === 'numeric'),
+    'td.do_jxb_id': cell('DO_NOT_COPY_OPERATION_TOKEN'), 'td.an': cell('选课')};
+  return {...cell('', shown), id: 'tr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', querySelector: selector => fields[selector] || null,
+    closest: selector => selector === '.panel' ? {querySelector: () => cell('测试课程')} : null};
+}
+(async () => {
+  const operation = {id: 'fixture', deadlineAt: Date.now()+60000};
+  const first = await readContext(operation);
+  assert.match(first.key, /^[a-f0-9]{64}$/);
+  assert.equal(first.term, '2026-2027-1');
+  assert.equal(first.round, '第三轮');
+  assert.equal(first.accountLabel, '账号 ••••1234');
+  assert.equal(JSON.stringify(first).includes(account.value), false, 'Raw student identifier must never cross the bridge');
+  account.value = 'another-synthetic-account-1234';
+  assert.notEqual((await readContext(operation)).key, first.key, 'Names/suffixes are not account identity');
+  account.value = 'synthetic-account-1234'; body.innerText = '2026-2027 学年 1 学期 第四轮 （选课时间：fixture）';
+  assert.notEqual((await readContext(operation)).key, first.key, 'A changed round invalidates old course targets');
+  account.value = '';
+  await assert.rejects(readContext(operation), error => error.kind === 'context');
+  account.value = 'fixture'; body.innerText = '登录';
+  await assert.rejects(readContext(operation), error => error.kind === 'context');
+  body.innerText = '2026-2027 学年 1 学期 第三轮 （选课时间：fixture）';
+  const categories = [{id: 'tab_kklx_06_A', label: '板块甲'}, {id: 'tab_kklx_06_B', label: '板块乙'}, {id: 'tab_kklx_11_C', label: '公选'}];
+  const A = 'a'.repeat(32), B = 'b'.repeat(32), C = 'c'.repeat(32);
+  const tasks = buildTasks({mode:'availability', targets:{categoryIds:['tab_kklx_11_C'], classIds:[A,B,C]},
+    targetCourses:[{id:A,code:'TEST1000',categoryIds:['tab_kklx_06_A']},{id:B,code:'TEST1000',categoryIds:['tab_kklx_06_A']},{id:C,code:'OTHER2000',categoryIds:['tab_kklx_11_C']}]}, categories);
+  assert.equal(tasks.length, 2, 'Union selection avoids scanning unrelated categories or re-querying category-covered point classes');
+  assert.equal(tasks[0].category.id, 'tab_kklx_11_C');
+  assert.equal(tasks[1].keyword, 'TEST1000');
+  assert.deepEqual([...tasks[1].targetIds], [A,B], 'Multiple classes of one course share a read-only keyword query');
+  assert.equal(tasks.some(task => task.category.id === 'tab_kklx_06_B'), false, 'Same category code does not conflate different board tabs');
+  assert.throws(() => buildTasks({mode:'availability', targets:{categoryIds:['missing'],classIds:[]},targetCourses:[]}, categories), error => error.kind === 'context');
+  const row = makeRow();
+  const course = courseRow(row, categories[0]);
+  assert.equal(course.id, A);
+  assert.equal(course.detailsComplete, true);
+  assert.equal(course.teachers, '甲老师');
+  assert.equal(course.schedule, '星期一第1-2节');
+  assert.equal(course.credits, 2.5);
+  assert.equal(course.notes, '');
+  assert.equal(course.capacity, 20);
+  assert.equal(JSON.stringify(course).includes('DO_NOT_COPY'), false, 'Never serialize hidden action tokens');
+  assert.equal(JSON.stringify(course).includes('选课"'), false, 'Action buttons do not enter course metadata');
+  assert.equal(courseRow(makeRow({shown:false}), categories[0]).detailsComplete, false, 'Collapsed placeholders cannot complete the catalog');
+  assert.equal(courseRow(makeRow({teachers:'undefined'}), categories[0]).detailsComplete, false);
+  assert.equal(observedRow(makeRow({capacity:'0'}), categories[0]).displayState, 'unknown');
+  assert.equal(observedRow(makeRow({count:'',capacity:'20'}), categories[0]).selection, null, 'Unknown count stays unknown');
+  assert.equal(observedRow(makeRow({state:'full',count:'',capacity:'0'}), categories[0]).displayState, 'full');
+  let clicks = 0;
+  const control = {...cell('展开关闭'), disabled:false, getAttribute:()=>null,
+    matches: selector => selector === '.kc_head a.expand_close',
+    closest: () => ({getAttribute:()=> 'loadJxbxxZzxk(this)'}), click:()=>{clicks++;}};
+  safeClick(control, 'details', operation);
+  assert.equal(clicks, 1);
+  control.closest = () => ({getAttribute:()=> 'submitEnrollment(this)'});
+  assert.throws(()=>safeClick(control,'details',operation),error=>error.kind==='dom');
+  control.textContent='选课';
+  assert.throws(()=>safeClick(control,'details',operation),error=>error.kind==='dom');
+  assert.equal(clicks, 1, 'Enrollment and unexpected handlers cannot be clicked');
+  console.log('PASS: account/term/round context, no raw account/token export, category/class union planning, same-code category isolation, details completeness, unknown capacity, strict read-only detail clicks.');
+})().catch(error => {console.error(error); process.exitCode=1;});

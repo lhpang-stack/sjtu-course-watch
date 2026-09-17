@@ -26,11 +26,11 @@ from urllib.parse import urlsplit
 from detector import Detector
 
 ROOT = Path(__file__).resolve().parent
-MAX_BODY = 65_536
+MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
-VERSION = "1.1.3"
-BRIDGE_PROTOCOL = "selection_drop_v2"
+VERSION = "2.0.0"
+BRIDGE_PROTOCOL = "catalog_monitor_v1"
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {
     "mode": "selection_drop", "categoriesAll": True,
@@ -102,7 +102,7 @@ def normalize_scope(scope):
 
 def normalize_scan_status(value):
     if (not isinstance(value, dict) or not isinstance(value.get("step"), str)
-            or value["step"] not in {"category", "reset", "query", "more", "publish", "finish"}):
+            or value["step"] not in {"category", "reset", "query", "more", "details", "publish", "finish"}):
         return None
     category = value.get("category", "")
     if not isinstance(category, str):
@@ -340,7 +340,7 @@ class Controller:
                  "snoozedUntil": None, "sounding": False, "nativeSounding": False, "soundError": None}
         if record:
             self._event({**(details or {}), **alert})
-        priorities = {"global_refresh": 100, "auth": 80, "timeout": 70, "disconnected": 60, "test": 0}
+        priorities = {"availability": 100, "global_refresh": 100, "auth": 80, "timeout": 70, "disconnected": 60, "test": 0}
         if self.alarm["active"] and priorities.get(self.alarm["kind"], 50) > priorities.get(kind, 50):
             return
         self.alarm = alert
@@ -992,6 +992,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin():
             self._reply(403, {"error": "same-origin requests only"})
             return
+        if self.path == "/api/health":
+            self._reply(200, {"product": "sjtu-course-watch", "version": VERSION, "protocol": BRIDGE_PROTOCOL})
+            return
         if self.path == "/api/state":
             self._reply(200, self.server.controller.state())
             return
@@ -1033,12 +1036,28 @@ class Handler(BaseHTTPRequestHandler):
                 if payload:
                     raise ValueError("this command does not accept parameters")
                 controller.stop()
-                controller.acknowledge()
+                if hasattr(controller, "activity"):
+                    controller.acknowledge(controller.alarm.get("eventId") if controller.alarm.get("kind") == "availability" else None)
+                else:
+                    controller.acknowledge()
                 self._reply(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             elif self.path == "/api/config":
                 controller.configure(payload.get("config", payload))
+            elif self.path in {"/api/catalog/sync", "/api/catalog/cancel", "/api/targets"} and hasattr(controller, "sync_catalog"):
+                if self.path == "/api/targets":
+                    controller.set_targets(payload)
+                elif payload:
+                    raise ValueError("this command does not accept parameters")
+                elif self.path == "/api/catalog/sync":
+                    controller.sync_catalog()
+                else:
+                    controller.cancel_catalog()
+            elif self.path == "/api/ack" and hasattr(controller, "activity"):
+                if set(payload) - {"eventId"}:
+                    raise ValueError("确认提醒只接受 eventId")
+                controller.acknowledge(payload.get("eventId"))
             elif self.path == "/api/alarm-settings":
                 controller.set_alarm_settings(payload)
             elif self.path == "/api/ack-refresh":
@@ -1172,19 +1191,24 @@ class WatchServer(ThreadingHTTPServer):
             self.slots.release()
 
 
-def main():
+def main(argv=None):
+    from platform_paths import runtime_path, export_extension
+    from product import ProductController
     parser = argparse.ArgumentParser(description="交大课程只读观察服务（仅本机）")
     parser.add_argument("--no-audio", action="store_true", help="禁用重复提示音，保留本地状态及系统通知")
-    args = parser.parse_args()
+    parser.add_argument("--runtime", type=Path, default=runtime_path(), help="本机私有数据目录")
+    parser.add_argument("--port", type=int, default=17321, help="本机端口（默认 17321）")
+    args = parser.parse_args(argv)
+    export_extension(args.runtime)
     def stop_signal(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop_signal)
-    controller = Controller(runtime=ROOT / "runtime", notifier=NativeAlarm(no_audio=args.no_audio))
+    controller = ProductController(runtime=args.runtime, notifier=NativeAlarm(no_audio=args.no_audio))
     server = None
     try:
-        server = WatchServer(controller)
+        server = WatchServer(controller, port=args.port)
         controller.run_scheduler()
-        print("课程观察服务：http://127.0.0.1:17321（连接扩展后，手动点击开始）", flush=True)
+        print(f"课程观察服务：http://127.0.0.1:{args.port}（连接扩展后，先读取目录并选择监测对象）", flush=True)
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         pass

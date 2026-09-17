@@ -30,7 +30,7 @@ class FakeClock {
     assert.ok(ms >= 0, 'Virtual time must move forward');
     this.now += ms;
   }
-  async microtasks(turns = 100) {
+  async microtasks(turns = 1000) {
     for (let index = 0; index < turns; index++) await Promise.resolve();
   }
   async flush() {
@@ -107,6 +107,13 @@ function makeHarness(options = {}) {
         if (kind === 'category') { activeId = this.id; rows = []; nextPage = 0; }
         if (kind === 'query') { rows = (pages[0] || []).map(makeRow); nextPage = 1; }
         if (kind === 'more') { rows.push(...(pages[nextPage] || []).map(makeRow)); nextPage++; }
+        if (options.singlePanel && rows.length) {
+          const title = rows[0].closest('.panel').querySelector('.kcmc a');
+          const header = {closest: () => panel};
+          const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id:'fixture-shared-panel'} : null,
+            querySelectorAll: () => rows};
+          for (const row of rows) { row.header = header; row.closest = selector => selector === '.panel' ? panel : null; }
+        }
         notify();
       };
       if (options.onClick) options.onClick(kind, harness, applyDefault);
@@ -132,35 +139,40 @@ function makeHarness(options = {}) {
     const full = new Element('td.full', '已满'); full.style.display = 'none';
     const className = new Element('td.jxbmc', '(2026-2027-1)-TEST1000-' + definition.id.slice(-4));
     const title = new Element('.kcmc a', '测试课程');
-    const panel = {querySelector: selector => selector === '.kcmc a' ? title : null};
+    const header = {closest: () => panel};
+    const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : null, querySelectorAll: () => [row]};
     const row = {
-      id: 'tr_' + definition.id,
-      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className})[selector] || null,
+      id: 'tr_' + definition.id, isConnected: true, style: {display: 'block', visibility: 'visible'}, getClientRects: () => [{}], header,
+      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': new Element('font.jxbrl', '100'), 'td.jsxmzc': new Element('td.jsxmzc', 'Teacher'), 'td.sksj': new Element('td.sksj', 'Monday')})[selector] || null,
       closest: selector => selector === '.panel' ? panel : null,
     };
     count.closest = selector => selector === 'font.jxbrs' ? count : selector === 'tr.body_tr' ? row : null;
     return row;
   }
-  const tab = new Element('a[role="tab"][id^="tab_kklx_"]', '公共选修课');
-  tab.id = 'tab_kklx_test';
-  tab.parentElement = {classList: {contains: value => value === 'active' && activeId === tab.id}};
+  const tabs = (options.categoryLabels || ['公共选修课']).map((label, index) => {
+    const tab = new Element('a[role="tab"][id^="tab_kklx_"]', label);
+    tab.id = 'tab_kklx_test' + (index ? '_' + index : '');
+    tab.parentElement = {classList: {contains: value => value === 'active' && activeId === tab.id}};
+    return tab;
+  });
+  const tab = tabs[0];
   const reset = new Element('button[name="reset"]', '重置条件');
   const query = new Element('button[name="query"]', '查询');
   const input = new Input();
   const more = new Element('#more a', '点此查看更多');
   const document = {
-    documentElement: {}, title: '自主选课', body: {innerText: ''},
+    documentElement: {}, title: '自主选课', body: {innerText: '2026-2027 学年 1 学期 第三轮 （选课时间：fixture）'},
     querySelector: selector => selector === 'tr.body_tr' ? rows[0] || null : null,
     querySelectorAll: selector => ({
-      'a[role="tab"][id^="tab_kklx_"]': [tab],
+      'a[role="tab"][id^="tab_kklx_"]': tabs,
       'button[name="reset"]': [reset],
       'button[name="query"]': [query],
       'input[name="searchInput"]': [input],
       'input': [input],
-      'tr.body_tr': rows,
+      'tr.body_tr': rows, '.kc_head': options.hidePanels ? [] : [...new Set(rows.map(row => row.header))],
       '#more a': nextPage > 0 && nextPage < pages.length ? [more] : [],
     })[selector] || [],
-    getElementById: id => id === tab.id ? tab : null,
+    getElementById: id => tabs.find(tab => tab.id === id) || (id === 'xh' ? {value: 'fixture-account'} : null),
   };
   function defaultSend(message) {
     if (message.type === 'watch_scan_status') return {ok: true};
@@ -181,14 +193,14 @@ function makeHarness(options = {}) {
     },
     scan(id = 'scan-test', config = {}, deadlineMs = 20_000) {
       return this.dispatch({type: 'watch_scan', role: 'selection', opId: id, deadlineAt: clock.now + deadlineMs,
-        config: {sampleTimeoutSeconds: 180, categoriesAll: true, ...config}});
+        config: {mode: 'availability', expectedContextKey: '0'.repeat(64), targets: {categoryIds: ['tab_kklx_test'], classIds: []}, targetCourses: [], sampleTimeoutSeconds: 180, ...config}});
     },
     abort(id = 'scan-test') { return this.dispatch({type: 'watch_abort', opId: id}); },
     clickCount(kind) { return clicks.filter(click => click.kind === kind).length; },
   };
   const context = vm.createContext({
     document, location: {hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
-    Date: clock.Date, getComputedStyle: element => element.style, HTMLInputElement: Input,
+    Date: clock.Date, TextEncoder, Uint8Array, crypto: {subtle: {digest: async () => new Uint8Array(32).buffer}}, getComputedStyle: element => element.style, HTMLInputElement: Input,
     Event: class { constructor(type) { this.type = type; } }, MutationObserver: Observer,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval, queueMicrotask,
@@ -230,7 +242,7 @@ function assertBudget(result, expectedStep) {
   assert.equal(result.value.value.completionReason, 'budget');
   assert.equal(result.value.value.scope.partial, true);
   assert.equal(result.value.value.errors.length, 0, 'Normal budget completion is not a network/DOM error');
-  assert.ok(['category', 'reset', 'query', 'more', 'publish', 'finish'].includes(result.value.value.scanStatus.step),
+  assert.ok(['category', 'reset', 'query', 'more', 'details', 'publish', 'finish'].includes(result.value.value.scanStatus.step),
     'Budget completion retains the last actual step for diagnostics');
   if (expectedStep) assert.equal(result.value.value.scanStatus.step, expectedStep, 'Diagnostics retain the actual unfinished step');
 }
@@ -439,6 +451,103 @@ test('A timed-out append is re-queried only after the old request finishes', asy
   assert.ok(newReadings.every(row => row.selectionAt === 1_015));
   assert.equal(harness.clock.timers.size, 0);
   assert.equal(harness.activeObservers, 0);
+});
+
+test('A complete target sweep is recognized across separate budget-limited samples', async () => {
+  let cutOff = true;
+  const harness = makeHarness({categoryLabels:['类别甲','类别乙'],pages:[[classDefinition(1)]],
+    sendHandler(message,current,fallback) {
+      if (cutOff && message.type === 'watch_scan_status' && message.scanStatus.category === '类别乙') {
+        cutOff = false;current.clock.jump(20000);
+      }
+      return fallback(message);
+    }});
+  const config = {targets:{categoryIds:['tab_kklx_test','tab_kklx_test_1'],classIds:[]}};
+  const first = harness.scan('sweep-part-a',config);await harness.clock.flush();
+  assertBudget(first,'category');
+  assert.equal(harness.batches.length,1);
+  const second = harness.scan('sweep-part-b',config);await harness.clock.flush();
+  assert.equal(second.value.ok,true);
+  assert.equal(second.value.value.scope.partial,false, 'A sweep ends when every target task has succeeded across cycles');
+  assert.equal(second.value.value.completionReason,'complete');
+  assert.equal(harness.clickCount('query'),2, 'The second sample completes the remaining task without revisiting the first');
+  assert.deepEqual(harness.batches.map(batch => batch.observations[0].category), ['类别甲','类别乙']);
+});
+
+test('An interrupted multi-chunk card forces a fresh query before timestamps can advance', async () => {
+  let cutOff = true;
+  const harness = makeHarness({singlePanel:true, pages:[Array.from({length:25}, (_, index) => classDefinition(index+1))],
+    sendHandler(message, current, fallback) {
+      if (cutOff && message.type === 'watch_batch' && current.batches.length === 1) {
+        cutOff = false; current.clock.jump(20_000); return {ok:true};
+      }
+      return fallback(message);
+    }});
+  const first = harness.scan('partial-card');
+  await harness.clock.flush();
+  assertBudget(first, 'publish');
+  assert.equal(harness.batches.length, 1);
+  assert.equal(harness.batches[0].observations.length, 20);
+  const second = harness.scan('fresh-card');
+  await harness.clock.flush();
+  assert.equal(second.value.ok, true);
+  assert.equal(second.value.value.scope.partial, false);
+  assert.equal(harness.clickCount('query'), 2, 'A card whose last chunk was not acknowledged cannot reuse cached counts');
+  const readings = harness.batches.filter(batch => batch.opId === 'fresh-card').flatMap(batch => batch.observations);
+  assert.equal(readings.length, 25);
+  assert.ok(readings.every(row => row.selectionAt > harness.batches[0].observations[0].selectionAt));
+});
+
+test('Catalog keeps partial detail batches and only completes after every remaining page', async () => {
+  let cutOff = true;
+  const harness = makeHarness({pages: [[classDefinition(1)], [classDefinition(2)], [classDefinition(3)]], sendHandler(message, current, fallback) {
+    if (cutOff && message.type === 'watch_scan_status' && message.scanStatus.step === 'more' && current.batches.length === 1) {
+      cutOff = false; current.clock.jump(20_000);
+    }
+    return fallback(message);
+  }});
+  const config = {mode:'catalog', catalogRunId:'catalog-run-fixture'};
+  const first = harness.scan('catalog-1', config);
+  await harness.clock.flush();
+  assertBudget(first, 'more');
+  assert.equal(first.value.value.catalog.complete, false);
+  assert.equal(first.value.value.catalog.completedCategoryIds.length, 0);
+  assert.equal(harness.batches[0].catalog.courses.length, 1);
+  assert.equal(harness.batches[0].catalog.courses[0].detailsComplete, true);
+  assert.equal(harness.batches[0].observations.length, 0, 'Catalog discovery cannot trigger availability alerts');
+  const second = harness.scan('catalog-2', config);
+  await harness.clock.flush();
+  assert.equal(second.value.ok, true);
+  assert.equal(second.value.value.catalog.complete, true);
+  assert.deepEqual([...second.value.value.catalog.completedCategoryIds], ['tab_kklx_test']);
+  assert.equal(harness.clickCount('query'), 1, 'Catalog continuation retains already acknowledged detail rows');
+  const courses = harness.batches.flatMap(batch => batch.catalog.courses);
+  assert.equal(courses.length, 3);
+  assert.equal(new Set(courses.map(course => course.id)).size, 3);
+  assert.ok(harness.batches.every(batch => batch.context.key === '0'.repeat(64)));
+  assert.ok(harness.batches.every(batch => batch.catalog.complete === false), 'Only the final acknowledged completion declares the whole catalog complete');
+});
+
+test('Unrecognized course-card structure cannot turn real rows into a complete empty catalog', async () => {
+  const harness = makeHarness({hidePanels:true, pages:[[classDefinition(1)]]});
+  const result = harness.scan('changed-card-structure', {mode:'catalog', catalogRunId:'run-unknown-layout'});
+  await harness.clock.flush();
+  assert.equal(result.value.ok, true);
+  assert.equal(result.value.value.catalog.complete, false);
+  assert.equal(result.value.value.catalog.completedCategoryIds.length, 0);
+  assert.equal(result.value.value.errors[0].kind, 'dom');
+  assert.equal(harness.batches.length, 0);
+});
+
+test('A new catalog run refreshes the list instead of borrowing an earlier completed run', async () => {
+  const harness = makeHarness({pages:[[classDefinition(1)]]});
+  const first = harness.scan('catalog-first', {mode:'catalog', catalogRunId:'run-a'});
+  await harness.clock.flush();
+  assert.equal(first.value.value.catalog.complete, true);
+  const second = harness.scan('catalog-second', {mode:'catalog', catalogRunId:'run-b'});
+  await harness.clock.flush();
+  assert.equal(second.value.value.catalog.complete, true);
+  assert.equal(harness.clickCount('query'), 2);
 });
 
 (async () => {

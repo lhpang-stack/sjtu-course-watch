@@ -68,16 +68,16 @@ function tracked(promise) {
 }
 
 const PAGE = 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default';
-const PROBE_OK = {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
-const SCAN_OK = {ok: true, value: {observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 0, enrolledExcluded: 0, partial: false}, completionReason: 'complete'}};
+const PROBE_OK = {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
+const SCAN_OK = {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 0, enrolledExcluded: 0, partial: false}, completionReason: 'complete'}};
 
 async function makeHarness(options = {}) {
   const clock = new FakeClock();
   const listeners = {}, calls = [], sent = [], created = [], updates = [], reloaded = [];
   const tabs = new Map([[100, {id: 100, url: PAGE, status: 'complete', autoDiscardable: false, discarded: false}]]);
   let sendHandler = options.sendHandler, getHandler = options.getHandler;
-  let createHandler = options.createHandler, updateHandler = options.updateHandler, uuid = 0;
-  const event = name => ({addListener(callback) { listeners[name] = callback; }});
+  let createHandler = options.createHandler, updateHandler = options.updateHandler, reloadHandler = options.reloadHandler, uuid = 0;
+  const event = name => ({addListener(callback) { listeners[name] = callback; }, removeListener(callback) { if (listeners[name] === callback) delete listeners[name]; }});
   const chrome = {
     runtime: {id: 'worker-deadline-test', getURL: file => 'chrome-extension://worker-deadline-test/' + file, onMessage: event('message')},
     storage: {local: {get: async () => ({}), set: async () => {}}, session: {get: async () => ({ownedTabs: options.ownedTabs ?? {selection: 100}}), set: async () => {}}},
@@ -98,7 +98,8 @@ async function makeHarness(options = {}) {
         const fallback = () => Object.assign(tabs.get(id), changes);
         return updateHandler ? updateHandler(id, changes, harness, fallback) : fallback();
       },
-      async reload(id) { reloaded.push({id, at: clock.now}); },
+      async reload(id) { reloaded.push({id, at: clock.now}); const fallback = () => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }; return reloadHandler ? reloadHandler(id, harness, fallback) : fallback(); },
+      onUpdated:event('updated'),
       sendMessage(id, message) {
         calls.push({kind: 'message', id, message, at: clock.now});
         const fallback = () => message.type === 'watch_scan' ? SCAN_OK : message.type === 'watch_probe' ? PROBE_OK : {ok: true};
@@ -124,9 +125,12 @@ async function makeHarness(options = {}) {
     setGetHandler(handler) { getHandler = handler; },
     setCreateHandler(handler) { createHandler = handler; },
     setUpdateHandler(handler) { updateHandler = handler; },
+    setReloadHandler(handler) { reloadHandler = handler; },
+    emitTabUpdated(id, change) { listeners.updated?.(id, change); },
+    get observingReload() { return !!listeners.updated; },
     emit(name, details) { return listeners[name](details); },
     run(id = 'sample-test', config = {}) {
-      context.runMessage = {id, config: {mode: 'selection_drop', categoriesAll: true, sampleTimeoutSeconds: 180, ...config}};
+      context.runMessage = {id, config: {mode: 'availability', monitorRunId:'synthetic-monitor-run', expectedContextKey: 'a'.repeat(64), targets: {categoryIds: ['cat'], classIds: []}, targetCourses: [], sampleTimeoutSeconds: 180, ...config}};
       return tracked(evaluate('runSample(runMessage, mockSocket)'));
     },
     cancel(id) { context.cancelId = id; return evaluate('cancelActive(cancelId)'); },
@@ -139,9 +143,9 @@ async function makeHarness(options = {}) {
       return reply;
     },
     batch(opId, rowsSeen = 2) {
-      return {type: 'watch_batch', opId,
+      return {type: 'watch_batch', context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, opId,
         observations: [{id: '4F942399877DC5C8E065F8163EE1DCCC', code: 'TEST1000', className: '(2026-2027-1)-TEST1000-01',
-          name: '测试课程', selection: 35, selectionAt: clock.now / 1000, category: '公共选修课', displayState: 'numeric'}],
+          name: '测试课程', selection: 35, selectionAt: clock.now / 1000, category: '公共选修课', categoryId:'cat', capacity:50, displayState: 'numeric'}],
         scope: {categories: ['公共选修课'], rowsSeen, enrolledExcluded: 0, partial: true}, scanStatus: {category: '公共选修课', step: 'publish'}};
     },
     status(opId) { return {type: 'watch_scan_status', opId, scanStatus: {category: '公共选修课', step: 'more'}}; },
@@ -545,6 +549,86 @@ test('Cancelling before the idle-settle deadline clears the pulse without leakin
   await harness.clock.advance(500);
   assert.equal(harness.messages('watch_pulse').length, pulses, 'A cancelled operation cannot deliver a delayed idle wakeup');
   assert.equal(harness.clock.timers.size, 0);
+});
+
+test('New monitor runs reload only the owned tab before probing; same run keeps its scan position', async () => {
+  const harness = await makeHarness();
+  const first = harness.run('monitor-a', {monitorRunId:'run-a'});
+  await harness.clock.flush();
+  assert.equal(first.settled, true);
+  assert.equal(harness.reloaded.length, 1);
+  assert.equal(harness.reloaded[0].id, 100);
+  const same = harness.run('monitor-a-next', {monitorRunId:'run-a'});
+  await harness.clock.flush();
+  assert.equal(same.settled, true);
+  assert.equal(harness.reloaded.length, 1, 'Normal sampling does not reset the page every cycle');
+  const next = harness.run('monitor-b', {monitorRunId:'run-b'});
+  await harness.clock.flush();
+  assert.equal(next.settled, true);
+  assert.equal(harness.reloaded.length, 2, 'A newly started monitor cannot inherit a prior account DOM');
+  assert.equal(harness.observingReload, false);
+});
+
+test('Catalog only reloads on a new catalogRunId and keeps bounded-cycle continuation', async () => {
+  const harness = await makeHarness({sendHandler(message, current, fallback) {
+    if (message.type === 'watch_scan') return {ok:true, value:{...SCAN_OK.value, scope:{...SCAN_OK.value.scope,partial:true},completionReason:'budget',
+      catalog:{categories:[{id:'cat',label:'测试'}],courses:[],completedCategoryIds:[],complete:false}}};
+    return fallback();
+  }});
+  const config = {mode:'catalog',catalogRunId:'catalog-a'};
+  harness.run('catalog-first', config); await harness.clock.flush();
+  assert.equal(harness.reloaded.length, 1);
+  await harness.clock.advance(360000);
+  harness.run('catalog-later', config); await harness.clock.flush();
+  assert.equal(harness.reloaded.length, 1, 'Long catalogs must not lose pagination progress every five minutes');
+  harness.run('catalog-new',{...config,catalogRunId:'catalog-b'}); await harness.clock.flush();
+  assert.equal(harness.reloaded.length, 2);
+});
+
+test('Periodic identity refresh waits for the entire target sweep to finish', async () => {
+  let partial = true;
+  const harness = await makeHarness({sendHandler(message, current, fallback) {
+    if (message.type === 'watch_scan' && partial) return {ok:true,value:{...SCAN_OK.value,scope:{...SCAN_OK.value.scope,partial:true},completionReason:'budget'}};
+    return fallback();
+  }});
+  harness.run('partial-sweep'); await harness.clock.flush();
+  await harness.clock.advance(300000);
+  partial = false;
+  harness.run('remaining-sweep'); await harness.clock.flush();
+  assert.equal(harness.reloaded.length, 1, 'A large target range must reach its later categories before a page refresh');
+  harness.run('next-sweep'); await harness.clock.flush();
+  assert.equal(harness.reloaded.length, 2, 'Refresh current account before the next full sweep');
+});
+
+test('Reload completion alone cannot probe an old page without a new loading transition', async () => {
+  const harness = await makeHarness({reloadHandler(id, current) { current.emitTabUpdated(id,{status:'complete'}); }});
+  const result = harness.run('navigation-barrier'); await harness.clock.flush();
+  assert.equal(result.settled, false);
+  assert.equal(harness.messages('watch_probe').length, 0);
+  harness.emitTabUpdated(999,{status:'loading'}); harness.emitTabUpdated(999,{status:'complete'});
+  await harness.clock.flush();
+  assert.equal(harness.messages('watch_probe').length, 0, 'Unowned tabs cannot satisfy identity refresh');
+  harness.emitTabUpdated(100,{status:'loading'}); harness.emitTabUpdated(100,{status:'complete'});
+  await harness.clock.flush();
+  assert.equal(result.settled, true);
+  assert.equal(harness.messages('watch_scan').length, 1);
+  assert.equal(harness.observingReload, false);
+});
+
+test('Identity refresh timeout and cancellation remove navigation listeners and block old page reads', async () => {
+  const harness = await makeHarness({reloadHandler() {}});
+  const expired = harness.run('refresh-timeout'); await harness.clock.advance(18000);
+  assert.equal(expired.settled, true);
+  assert.equal(harness.results('refresh-timeout')[0].errors[0].kind, 'network');
+  assert.equal(harness.messages('watch_probe').length, 0);
+  assert.equal(harness.observingReload, false);
+  const cancelled = harness.run('refresh-cancel'); await harness.clock.flush();
+  harness.cancel('refresh-cancel'); await harness.clock.flush();
+  assert.equal(cancelled.settled, true);
+  assert.equal(harness.observingReload, false);
+  harness.emitTabUpdated(100,{status:'loading'}); harness.emitTabUpdated(100,{status:'complete'});
+  await harness.clock.flush();
+  assert.equal(harness.messages('watch_probe').length, 0);
 });
 
 (async () => {

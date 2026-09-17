@@ -7,7 +7,7 @@ const path = require('node:path');
 const listeners = {};
 const created = [];
 const tabData = new Map();
-const event = name => ({addListener: callback => { listeners[name] = callback; }});
+const event = name => ({addListener: callback => { listeners[name] = callback; }, removeListener: callback => { if (listeners[name] === callback) delete listeners[name]; }});
 const chrome = {
   runtime: {id: 'test-extension', getURL: file => 'chrome-extension://test-extension/' + file, onMessage: event('message')},
   storage: {
@@ -18,7 +18,7 @@ const chrome = {
     create: async options => { const tab = {id: 100 + created.length, status: 'complete', ...options}; created.push(tab); tabData.set(tab.id, tab); return tab; },
     get: async id => { if (!tabData.has(id)) throw Error('No tab'); return tabData.get(id); },
     update: async (id, changes) => Object.assign(tabData.get(id), changes),
-    reload: async () => {}, sendMessage: async () => ({ok: true, version: '1.1.3', protocol: 'selection_drop_v2'}), onRemoved: event('removed')
+    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'}), onRemoved: event('removed')
   },
   action: {setBadgeText: () => {}, setBadgeBackgroundColor: () => {}},
   webRequest: {onBeforeRequest: event('before'), onCompleted: event('complete'), onErrorOccurred: event('error'), onBeforeRedirect: event('redirect')},
@@ -78,7 +78,7 @@ const evaluate = code => vm.runInContext(code, context);
   const messages = [];
   context.mockSocket = {readyState: 1, send: raw => sent.push(JSON.parse(raw))};
   evaluate('socket = mockSocket; connected = true');
-  context.config = {mode: 'selection_drop', categoriesAll: true, sampleTimeoutSeconds: 180};
+  context.config = {mode: 'availability', monitorRunId:'synthetic-monitor-run', expectedContextKey: 'a'.repeat(64), targets: {categoryIds: ['cat'], classIds: []}, targetCourses: [], sampleTimeoutSeconds: 180};
   async function waitUntil(check) {
     for (let i = 0; i < 100; i++) { if (check()) return; await new Promise(resolve => setImmediate(resolve)); }
     throw new Error('Condition did not occur');
@@ -86,13 +86,13 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
   };
   const firstRun = evaluate("runSample({id:'first',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
   const scanCommand = messages.find(message => message.type === 'watch_scan');
-  const batch = {type: 'watch_batch', opId: scanCommand.opId,
-    observations: [{id: '4F942399877DC5C8E065F8163EE1DCCC', code: 'BUSS1132', className: '(2026-2027-1)-BUSS1132-01', name: '商业模式创新', selection: 35, selectionAt: Date.now() / 1000, category: '公共选修课'}],
+  const batch = {type: 'watch_batch', context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, opId: scanCommand.opId,
+    observations: [{id: '4F942399877DC5C8E065F8163EE1DCCC', code: 'BUSS1132', className: '(2026-2027-1)-BUSS1132-01', name: '商业模式创新', selection: 35, selectionAt: Date.now() / 1000, category: '公共选修课', categoryId:'cat', capacity:50, displayState:'numeric'}],
     scope: {categories: ['公共选修课'], rowsSeen: 1, enrolledExcluded: 0, partial: true}};
   const ownedSender = {id: chrome.runtime.id, tab: {id: 100}, url: created[0].url};
   const progressBefore = sent.filter(message => message.type === 'sample_progress').length;
@@ -101,12 +101,24 @@ const evaluate = code => vm.runInContext(code, context);
   assert.equal(sent.filter(message => message.type === 'sample_progress').length, progressBefore + 1, 'Each accepted fresh batch is forwarded immediately once');
   assert.equal(sent.at(-1).id, 'first');
   assert.equal(sent.at(-1).observations[0].selectionAt, batch.observations[0].selectionAt, 'Forwarding preserves the original read time');
+  const acceptedBeforeRejects = sent.length;
+  for (const malformed of [
+    {...batch, context: {...batch.context, key:'b'.repeat(64)}},
+    {...batch, observations:[{...batch.observations[0], categoryId:'other-category'}]},
+    {...batch, observations:[{...batch.observations[0], capacity:0}]},
+    {...batch, observations:[{...batch.observations[0], capacity:35}]},
+    {...batch, context:undefined},
+  ]) {
+    listeners.message(malformed, ownedSender, value => { reply = value; });
+    assert.equal(reply.ok, false, 'Stale account, outside-target, and invalid availability evidence must be refused');
+    assert.equal(sent.length, acceptedBeforeRejects);
+  }
   const fullBatch = {...batch, observations: [{...batch.observations[0], selection: null, displayState: 'full'}]};
   listeners.message(fullBatch, ownedSender, value => { reply = value; });
   assert.equal(reply.ok, true);
   assert.equal(sent.at(-1).observations[0].selection, null);
-  listeners.message({...fullBatch, observations: [{...fullBatch.observations[0], displayState: 'unknown'}]}, ownedSender, value => { reply = value; });
-  assert.equal(reply.ok, false, 'Missing count is accepted only with a visible full state');
+  listeners.message({...fullBatch, observations: [{...fullBatch.observations[0], displayState: 'numeric'}]}, ownedSender, value => { reply = value; });
+  assert.equal(reply.ok, false, 'Missing count cannot establish numeric availability');
   assert.equal(evaluate("cancelActive('different-id')"), false);
   assert.equal(evaluate('activeSample.cancelled'), false, 'Unrelated cancellation cannot stop an active sample');
   assert.equal(evaluate("cancelActive('first')"), true);
@@ -125,8 +137,8 @@ const evaluate = code => vm.runInContext(code, context);
   messages.length = 0;
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
-    if (message.type === 'watch_scan') return {ok: true, value: {observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 20, enrolledExcluded: 0, partial: false}}};
-    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+    if (message.type === 'watch_scan') return {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 20, enrolledExcluded: 0, partial: false}}};
+    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
   };
   await evaluate("runSample({id:'restart',config}, socket)");
   assert.equal(sent.at(-1).scope.rowsSeen, 20, 'A fresh batch succeeds immediately after cancellation');
@@ -146,7 +158,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_probe') return new Promise(() => {});
-    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
   };
   const waitingRun = evaluate("runSample({id:'waiting',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_probe'));
@@ -166,13 +178,13 @@ const evaluate = code => vm.runInContext(code, context);
   await evaluate('connect()');
   evaluate("socket.readyState = 1; socket.onopen(); socket.onmessage({data: JSON.stringify({type:'hello_ack'})})");
   const hello = sent.findLast(item => item.type === 'hello');
-  assert.equal(hello.protocol, 'selection_drop_v2');
-  assert.equal(hello.version, '1.1.3');
+  assert.equal(hello.protocol, 'catalog_monitor_v1');
+  assert.equal(hello.version, '2.0.0');
   messages.length = 0;
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+    return {ok: true, version: '2.0.0', protocol: 'catalog_monitor_v1'};
   };
   const disconnectedRun = evaluate("runSample({id:'disconnect',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));

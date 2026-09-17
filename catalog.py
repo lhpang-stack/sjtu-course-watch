@@ -1,0 +1,161 @@
+"""Local, account-scoped course directory; deliberately stores no action tokens."""
+from __future__ import annotations
+
+import copy
+import math
+import re
+
+MAX_COURSES = 10000
+MAX_CATEGORIES = 100
+
+
+def text(value, limit=500, required=False):
+    if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+        raise ValueError("课程目录字段不完整或过长，请重新读取目录")
+    return value.strip()
+
+
+def ids(value, limit=MAX_COURSES):
+    if not isinstance(value, list) or len(value) > limit:
+        raise ValueError("课程选择列表格式不正确")
+    return list(dict.fromkeys(text(item, 500, True) for item in value))
+
+
+def number(value, integer=False):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1000000:
+        raise ValueError("课程人数或时间格式不正确")
+    if integer and int(value) != value:
+        raise ValueError("课程人数须为整数")
+    return value
+
+
+def context(value):
+    if not isinstance(value, dict) or not re.fullmatch(r"[a-fA-F0-9]{64}", value.get("key", "")):
+        raise ValueError("无法确认当前账号、学期和轮次，请重新登录并读取目录")
+    return {"key": value["key"].lower(), "term": text(value.get("term", ""), 100),
+            "round": text(value.get("round", ""), 160), "accountLabel": text(value.get("accountLabel", ""), 120)}
+
+
+def course(value):
+    if not isinstance(value, dict) or not re.fullmatch(r"[a-fA-F0-9]{32}", value.get("id", "")):
+        raise ValueError("缺少有效教学班标识")
+    result = {"id": value["id"].lower()}
+    limits = {"code": 40, "className": 200, "name": 300, "teachers": 1000, "schedule": 3000,
+              "location": 2000, "campus": 200, "department": 500, "credits": 100,
+              "teachingLanguage": 200, "courseType": 300, "notes": 6000}
+    for key, limit in limits.items():
+        raw = value.get(key, "")
+        if key == "credits" and raw is None:
+            raw = ""
+        if key == "credits" and isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            raw = str(raw)
+        result[key] = text(raw, limit, key in {"code", "className", "name"})
+    result["categoryIds"] = ids(value.get("categoryIds"), MAX_CATEGORIES)
+    if not result["categoryIds"]:
+        raise ValueError("教学班缺少分类归属")
+    result["categoryLabels"] = []  # Derived from the authoritative category map.
+    result["selection"] = number(value.get("selection"), True)
+    result["capacity"] = number(value.get("capacity"), True)
+    state = value.get("displayState", "unknown")
+    if state not in {"full", "numeric", "unknown"}:
+        raise ValueError("教学班显示状态无效")
+    result["displayState"] = state
+    result["detailsComplete"] = value.get("detailsComplete") is True
+    detail_fields = value.get("detailFields", {})
+    if not isinstance(detail_fields, dict) or len(detail_fields) > 60:
+        raise ValueError("课程详情格式无效")
+    # Keys are human-facing labels from an explicit DOM whitelist, never arbitrary
+    # hidden input names or enrolment operation parameters.
+    forbidden = re.compile(r"token|cookie|password|do_jxb|csrf|session|xh_id|学号", re.I)
+    result["detailFields"] = {text(k, 100, True): text(v, 6000) for k, v in detail_fields.items()
+                              if not forbidden.search(str(k))}
+    at = value.get("observedAt")
+    if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at < 0):
+        raise ValueError("课程详情时间无效")
+    result["observedAt"] = at
+    return result
+
+
+class Catalog:
+    def __init__(self):
+        self.context = None
+        self.categories = {}
+        self.courses = {}
+        self.status = "empty"
+        self.updated_at = None
+        self.error = None
+
+    def snapshot(self):
+        return copy.deepcopy({"status": self.status, "context": self.context, "updatedAt": self.updated_at,
+                              "categories": list(self.categories.values()), "courses": list(self.courses.values()),
+                              "error": self.error})
+
+    def load(self, value):
+        if not isinstance(value, dict):
+            raise ValueError("本机目录格式无效")
+        if value.get("context") is None:
+            return
+        self.context = context(value["context"])
+        self.merge({"categories": value.get("categories", []), "courses": value.get("courses", []),
+                    "completedCategoryIds": [c["id"] for c in value.get("categories", []) if c.get("complete") is True],
+                    "complete": value.get("status") == "complete"}, value.get("updatedAt"))
+        if self.status != "complete":
+            self.status = "partial"
+
+    def merge(self, batch, now):
+        if not isinstance(batch, dict):
+            raise ValueError("目录批次无效")
+        incoming = batch.get("categories", [])
+        incoming_courses = batch.get("courses", [])
+        if not isinstance(incoming, list) or len(incoming) > MAX_CATEGORIES or not isinstance(incoming_courses, list) or len(incoming_courses) > MAX_COURSES:
+            raise ValueError("目录批次过大或格式无效")
+        # Validate everything before committing a batch, including completion.
+        categories = copy.deepcopy(self.categories)
+        courses = copy.deepcopy(self.courses)
+        for item in incoming:
+            if not isinstance(item, dict):
+                raise ValueError("课程分类格式无效")
+            key, label = text(item.get("id"), 500, True), text(item.get("label"), 150, True)
+            categories[key] = {"id": key, "label": label, "complete": categories.get(key, {}).get("complete", False)}
+        for value in incoming_courses:
+            item = course(value)
+            if not set(item["categoryIds"]) <= categories.keys():
+                raise ValueError("教学班引用了未发现的分类")
+            previous = courses.get(item["id"])
+            if previous:
+                item["categoryIds"] = list(dict.fromkeys(previous["categoryIds"] + item["categoryIds"]))
+                # A later collapsed row must not erase already fetched details.
+                if previous["detailsComplete"] and not item["detailsComplete"]:
+                    merged = copy.deepcopy(previous)
+                    merged["categoryIds"] = item["categoryIds"]
+                    item = merged
+            item["categoryLabels"] = [categories[k]["label"] for k in item["categoryIds"]]
+            courses[item["id"]] = item
+        for key in ids(batch.get("completedCategoryIds", []), MAX_CATEGORIES):
+            if key not in categories:
+                raise ValueError("完成标记引用了未知分类")
+            categories[key]["complete"] = True
+        if len(categories) > MAX_CATEGORIES or len(courses) > MAX_COURSES:
+            raise ValueError("目录超过本轮软件支持的安全上限")
+        complete = batch.get("complete") is True
+        if complete and (not categories or not all(c["complete"] for c in categories.values()) or
+                         not all(c["detailsComplete"] for c in courses.values())):
+            raise ValueError("分类、分页或教学班详情尚未全部读取，不能标记为完整目录")
+        self.categories, self.courses = categories, courses
+        self.updated_at = now
+        self.status = "complete" if complete else "syncing"
+        self.error = None
+
+    def resolve(self, value):
+        if self.status != "complete":
+            raise ValueError("请先完整读取个人课程目录，再选择监测对象")
+        if not isinstance(value, dict) or set(value) != {"categoryIds", "classIds"}:
+            raise ValueError("监测对象只接受类别和教学班勾选列表")
+        categories, classes = ids(value["categoryIds"], MAX_CATEGORIES), ids(value["classIds"])
+        if not set(categories) <= self.categories.keys() or not set(classes) <= self.courses.keys():
+            raise ValueError("所选对象不属于当前个人目录，请重新选择")
+        selected = set(classes)
+        selected.update(key for key, item in self.courses.items() if set(item["categoryIds"]) & set(categories))
+        return {"categoryIds": categories, "classIds": classes, "resolvedCount": len(selected)}, selected

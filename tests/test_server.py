@@ -610,9 +610,9 @@ class ControllerTests(unittest.TestCase):
         self.controller.receive_result(self.peer, self.result(observations=[{}] * (MAX_OBSERVATIONS + 1)))
         self.assertEqual("dom", self.controller.last_error["kind"])
 
-    def test_v2_protocol_and_version_are_reported_and_v1_is_rejected(self):
-        self.assertEqual("1.1.3", VERSION)
-        self.assertEqual("selection_drop_v2", BRIDGE_PROTOCOL)
+    def test_product_protocol_and_version_are_reported_and_legacy_is_rejected(self):
+        self.assertEqual("2.0.0", VERSION)
+        self.assertEqual("catalog_monitor_v1", BRIDGE_PROTOCOL)
         self.controller.connect(self.peer, "a" * 32, "selection_drop_v1")
         self.assertFalse(self.controller.state()["compatible"])
         with self.assertRaises(ValueError):

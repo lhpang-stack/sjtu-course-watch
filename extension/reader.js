@@ -2,8 +2,8 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '1.1.3';
-  const PROTOCOL = 'selection_drop_v2';
+  const VERSION = '2.0.0';
+  const PROTOCOL = 'catalog_monitor_v1';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
   const fail = (kind, message) => Object.assign(new Error(message), {kind});
@@ -12,6 +12,9 @@
   let categoryCursor = 0;
   let lastCategorySwitch = 0;
   let continuation = null;
+  let catalogRun = null;
+  let monitorPlanKey = null;
+  let monitorCompletedTasks = new Set();
 
   function visible(element) {
     return !!element && element.isConnected && getComputedStyle(element).display !== 'none' &&
@@ -110,6 +113,8 @@
       : intent === 'reset' ? element.matches('button[name="reset"]') && label === '重置条件'
       : intent === 'category' ? element.matches('a[role="tab"][id^="tab_kklx_"]') && label.length > 0
       : intent === 'more' ? element.matches('#more a') && label === '点此查看更多'
+      : intent === 'details' ? element.matches('.kc_head a.expand_close') && label === '展开关闭' &&
+        element.closest('.kc_head')?.getAttribute('onclick')?.replace(/\s+/g, '') === 'loadJxbxxZzxk(this)'
       : false;
     if (!allowed) throw fail('dom', '查询控件不在允许范围内。');
     if (operation) operation.uiPending = true;
@@ -184,12 +189,12 @@
     const observer = new MutationObserver(mutations => {
       for (const mutation of mutations) {
         const element = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
-        const countElement = element?.closest('font.jxbrs');
+        const countElement = element?.closest('font.jxbrs,td.full,td.rsxx');
         const row = countElement?.closest('tr.body_tr');
         if (row) changed.add(row);
       }
     });
-    observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true});
+    observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style']});
     return {rows: () => currentRows().filter(row => !previous.has(row) || (!appendOnly && changed.has(row))), stop: () => observer.disconnect()};
   }
   async function waitFreshList(operation, marker, tracker, category, appendOnly) {
@@ -198,7 +203,7 @@
       const network = await networkStatus(operation, marker);
       if (!network.complete || !activeCategory(category.id)) return null;
       const rows = tracker.rows();
-      if (rows.length && rows.every(row => count(row.querySelector('font.jxbrs')) !== null || displayState(row, null) === 'full')) return rows;
+      if (rows.length) return rows; // Counts and details may still be placeholders until each card is expanded.
       if (!appendOnly && currentRows().length === 0 && /该类型无可选课程/.test(document.body?.innerText || '')) {
         if (emptySince === null) emptySince = Date.now();
         if (Date.now() - emptySince >= 200) return {empty: true};
@@ -219,36 +224,132 @@
     const shown = Number(match[1]), shownLimit = Number(match[2]);
     return shown === selection && shownLimit > 0 && shown < shownLimit ? 'numeric' : 'unknown';
   }
+  function visibleCapacity(row, state) {
+    if (state !== 'numeric') return null;
+    const match = clean(row.querySelector('td.rsxx')?.textContent).match(/^(\d{1,6})\/(\d{1,6})$/);
+    return match ? Number(match[2]) : null;
+  }
+  function observedRow(row, category) {
+    const id = row.id.replace(/^tr_/, '').toLowerCase();
+    const className = text(row.querySelector('td.jxbmc'));
+    const code = classIdentity(className);
+    const selection = count(row.querySelector('font.jxbrs'));
+    const state = displayState(row, selection);
+    return {id, code, className, name: text(row.closest('.panel')?.querySelector('.kcmc a')) || code,
+      selection, capacity: visibleCapacity(row, state), displayState: state,
+      selectionAt: Date.now() / 1000, category: category.label, categoryId: category.id};
+  }
+  const COURSE_FIELDS = Object.freeze({teachers: ['jsxmzc', '上课教师'], schedule: ['sksj', '上课时间'],
+    location: ['jxdd', '教学地点'], department: ['kkxymc', '开课学院'], campus: ['xqumc', '校区'],
+    notes: ['xkbz', '选课备注'], courseType: ['kcxz', '课程性质'], teachingLanguage: ['skfsmc', '授课语言']});
+  function courseRow(row, category) {
+    const observation = observedRow(row, category);
+    const result = {...observation, categoryIds: [category.id], categoryLabels: [category.label],
+      observedAt: observation.selectionAt, detailFields: {}};
+    for (const [key, [selector, label]] of Object.entries(COURSE_FIELDS)) {
+      const cell = row.querySelector('td.' + selector);
+      // Text-only course fields are deliberate: never serialize the row or hidden operation tokens.
+      result[key] = String(cell?.innerText ?? cell?.textContent ?? '').trim().slice(0, 4000);
+      result.detailFields[label] = result[key];
+    }
+    const credits = text(row.querySelector('td.jxbxf'));
+    result.credits = /^\d+(?:\.\d+)?$/.test(credits) ? Number(credits) : null;
+    result.capacity = count(row.querySelector('font.jxbrl'), true);
+    result.detailsComplete = !!observation.code && visible(row) && !!row.querySelector('td.jsxmzc') &&
+      !!row.querySelector('td.sksj') && !['undefined', 'null'].includes(result.teachers) && !['undefined', 'null'].includes(result.schedule);
+    result.detailFields['教学班'] = result.className;
+    result.detailFields['已选/容量'] = observation.displayState === 'full' ? '已满' : observation.displayState === 'numeric' ? `${observation.selection}/${observation.capacity}` : '未能确认';
+    result.detailFields['学分'] = result.credits === null ? '' : String(result.credits);
+    // Every documented human-readable field is retained, including explicitly blank optional fields.
+    for (const [selector, label] of [['jsxm', '教师姓名'], ['jszc', '教师职称'], ['jxbzb', '教学班补充字段（jxbzb）'], ['zjxbxx', '子教学班信息']]) {
+      const value = text(row.querySelector('td.' + selector));
+      if (value && !['undefined', 'null'].includes(value)) result.detailFields[label] = value.slice(0, 4000);
+    }
+    return result;
+  }
+  async function readContext(operation) {
+    checkPage(operation);
+    const value = id => String(document.getElementById(id)?.value || '').trim();
+    const account = value('xh_id') || value('xh');
+    const body = document.body?.innerText || '';
+    const termMatch = body.match(/(\d{4}-\d{4})\s*学年\s*([123])\s*学期/);
+    const roundMatch = body.match(/学期\s*([^（）\n]{1,40}?)\s*[（(]选课时间[：:]/);
+    const term = termMatch ? `${termMatch[1]}-${termMatch[2]}` : '';
+    const round = roundMatch?.[1]?.trim() || value('xkzgmc');
+    if (!account || !term || !round) throw fail('context', '无法核验当前学校账号、学期或选课轮次，请重新打开专用选课页后读取目录。');
+    const input = new TextEncoder().encode(JSON.stringify([account, term, round]));
+    const hash = await bounded(operation, () => crypto.subtle.digest('SHA-256', input));
+    const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    return {key, term, round, accountLabel: '账号 ••••' + account.slice(-4)};
+  }
+  async function assertContext(operation) {
+    if (!operation.context) return;
+    const current = await readContext(operation);
+    if (current.key !== operation.context.key) throw fail('context', '学校账号、学期或轮次已改变，请重新同步个人课程目录。');
+  }
   async function publishRows(operation, rows, category, tally, batchScope) {
     await setStep(operation, category, 'publish');
-    const at = Date.now() / 1000;
-    const byId = new Map();
-    let invalid = 0;
+    await assertContext(operation);
+    const observations = [], courses = [];
     for (const row of rows) {
-      const id = row.id.replace(/^tr_/, '');
-      const className = text(row.querySelector('td.jxbmc'));
-      const code = classIdentity(className);
-      const selection = count(row.querySelector('font.jxbrs'));
-      const state = displayState(row, selection);
-      tally.seen.add(id);
-      if (!code || (selection === null && state !== 'full')) { invalid++; continue; }
-      const title = row.closest('.panel')?.querySelector('.kcmc a');
-      byId.set(id, {id, code, className, name: text(title) || code, selection, selectionAt: at, category: category.label, displayState: state});
+      const observation = observedRow(row, category);
+      tally.seen.add(observation.id);
+      if (!observation.code) throw fail('dom', '教学班标识缺失，无法确认本分类目录完整。');
+      if (operation.mode === 'catalog') {
+        const course = courseRow(row, category);
+        if (!course.detailsComplete) throw fail('dom', '课程详情尚未完整加载，已暂停本分类读取。');
+        courses.push(course);
+      } else if (!operation.targetIds || operation.targetIds.has(observation.id)) {
+        observations.push(observation);
+      }
     }
-    if (invalid) { tally.partial = true; tally.errors.push({id: category.id, kind: 'dom', message: category.label + ' 有 ' + invalid + ' 行缺少有效教学班或人数，已跳过。'}); }
     tally.categories.add(category.label);
-    const scope = batchScope();
-    checkPage(operation);
-    const answer = await runtimeRequest(operation, {type: 'watch_batch', observations: [...byId.values()], scope, scanStatus: operation.scanStatus});
-    if (!answer?.ok) throw fail(answer?.kind || 'network', answer?.message || '本机程序未接收本批读数。');
+    const catalog = operation.mode === 'catalog' ? {categories: catalogRun.categories, courses: [], completedCategoryIds: [...catalogRun.completed], complete: false} : undefined;
+    const data = catalog ? courses : observations;
+    const chunks = []; let chunk = [], bytes = 0;
+    for (const item of data) {
+      const size = new TextEncoder().encode(JSON.stringify(item)).length;
+      if (size > 450000) throw fail('dom', '单个课程详情超过安全读取大小。');
+      if (chunk.length && (chunk.length >= 20 || bytes + size > 450000)) { chunks.push(chunk); chunk = []; bytes = 0; }
+      chunk.push(item); bytes += size;
+    }
+    if (chunk.length || !chunks.length) chunks.push(chunk);
+    for (const part of chunks) {
+      const answer = await runtimeRequest(operation, {type: 'watch_batch', observations: catalog ? [] : part, scope: batchScope(), context: operation.context,
+        ...(catalog ? {catalog: {...catalog, courses: part}} : {}), scanStatus: operation.scanStatus});
+      if (!answer?.ok) throw fail(answer?.kind || 'network', answer?.message || '本机程序未接收本批读数。');
+    }
+    // A partially published card must be queried again: its remaining DOM counts
+    // cannot receive a fresh timestamp in the next sample without a fresh read.
     operation.uiPending = false;
   }
-  async function startCategory(operation, category) {
+  function currentPanels() {
+    return Array.from(document.querySelectorAll('.kc_head')).map(header => header.closest('.panel')).filter(Boolean);
+  }
+  function panelRows(panel) { return Array.from(panel.querySelectorAll('tr.body_tr')).filter(row => /^tr_[A-Fa-f0-9]{32}$/.test(row.id)); }
+  function panelKey(panel) { return panel.querySelector('.kcmc')?.id || panelRows(panel)[0]?.id || ''; }
+  async function expandDetails(operation, panel, category) {
+    await setStep(operation, category, 'details');
+    const rows = panelRows(panel);
+    if (rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete && count(row.querySelector('font.jxbrl'), true) !== null)) return rows;
+    const link = panel.querySelector('.kc_head a.expand_close');
+    // close1 is the school's expanded marker. Do not collapse an already expanded, incomplete card.
+    if (!link?.classList.contains('close1')) {
+      const marker = await networkMark(operation);
+      safeClick(link, 'details', operation);
+      await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, '课程详情查询未完成。');
+    }
+    return waitFor(operation, () => {
+      const fresh = panelRows(panel);
+      return fresh.length && fresh.every(row => visible(row) && courseRow(row, category).detailsComplete) ? fresh : null;
+    }, '课程详情没有完整显示。');
+  }
+  async function startCategory(operation, category, keyword = '') {
     await setStep(operation, category, 'category');
     let tab = document.getElementById(category.id);
     if (!activeCategory(category.id)) {
       const readyAt = lastCategorySwitch + 5100;
-      if (Date.now() < readyAt) await waitFor(operation, () => Date.now() >= readyAt, '正在等待课程分类切换冷却。', 6500);
+      if (Date.now() < readyAt) await bounded(operation, () => new Promise(resolve => setTimeout(resolve, Math.max(1, readyAt - Date.now()))));
       const marker = await networkMark(operation);
       safeClick(tab, 'category', operation);
       lastCategorySwitch = Date.now();
@@ -260,7 +361,7 @@
     safeClick(reset, 'reset', operation);
     const input = await waitFor(operation, () => Array.from(document.querySelectorAll('input[name="searchInput"]')).find(inputReady), '重置后搜索框尚未就绪。');
     checkPage(operation);
-    setInput(input, '');
+    setInput(input, keyword);
     await setStep(operation, category, 'query');
     const query = await waitFor(operation, () => Array.from(document.querySelectorAll('button[name="query"]')).find(queryReady), '查询按钮仍在冷却，暂未恢复可操作状态。');
     const marker = await networkMark(operation);
@@ -283,65 +384,120 @@
       return result.empty ? [] : result;
     } finally { tracker.stop(); }
   }
+  function buildTasks(config, choices) {
+    if (config.mode === 'catalog') return choices.map(category => ({category, keyword: '', targetIds: null, key: category.id}));
+    const selectedCategories = new Set(config.targets?.categoryIds || []);
+    const selectedClasses = new Set(config.targets?.classIds || []);
+    const available = new Map(choices.map(category => [category.id, category]));
+    if ([...selectedCategories].some(id => !available.has(id))) throw fail('context', '目标课程分类已变化，请重新同步目录。');
+    const tasks = choices.filter(category => selectedCategories.has(category.id)).map(category => ({category, keyword: '', targetIds: null, key: category.id}));
+    const groups = new Map();
+    for (const course of config.targetCourses || []) {
+      if (!selectedClasses.has(course.id) || course.categoryIds.some(id => selectedCategories.has(id))) continue;
+      const category = course.categoryIds.map(id => available.get(id)).find(Boolean);
+      if (!category) throw fail('context', '目标教学班所属分类已不可见，请重新同步目录。');
+      const key = category.id + ':' + course.code;
+      if (!groups.has(key)) groups.set(key, {category, keyword: course.code, targetIds: new Set(), key});
+      groups.get(key).targetIds.add(course.id);
+    }
+    tasks.push(...groups.values());
+    if (!tasks.length) throw fail('dom', '请先选择需要监测的课程类别或教学班。');
+    return tasks;
+  }
   async function scanSelection(operation, config) {
     const budget = Math.min(150000, Math.max(10000, (config.sampleTimeoutSeconds || 180) * 1000 - 30000));
     operation.deadlineAt = Math.min(operation.deadlineAt ?? Infinity, Date.now() + budget);
+    operation.mode = config.mode;
     const tally = {seen: new Set(), categories: new Set(), partial: false, errors: []};
-    let exhausted = true, completionReason = 'complete';
     const batchScope = () => ({categories: [...tally.categories], rowsSeen: tally.seen.size, enrolledExcluded: 0, partial: true});
-    const retainPosition = category => {
-      continuation = moreButton() ? {id: category.id, anchor: currentRows()[0]} : null;
-    };
+    let completionReason = 'complete', exhausted = false, tasks = [];
     try {
-      const choices = await waitFor(operation, () => { const list = categories(config.categoriesAll !== false); return list.length ? list : null; }, '未找到可访问的课程分类。');
-      categoryCursor %= choices.length;
-      for (let visited = 0; visited < choices.length; visited++) {
+      operation.context = await readContext(operation);
+      if (config.expectedContextKey && config.expectedContextKey !== operation.context.key) throw fail('context', '当前学校账号、学期或轮次与课程目录不同，请重新同步。');
+      const choices = await waitFor(operation, () => { const list = categories(true); return list.length ? list : null; }, '未找到可访问的课程分类。');
+      tasks = buildTasks(config, choices);
+      if (config.mode === 'catalog') {
+        if (!config.catalogRunId) throw fail('dom', '目录同步缺少本次任务标识。');
+        if (!catalogRun || catalogRun.id !== config.catalogRunId || catalogRun.contextKey !== operation.context.key) {
+          catalogRun = {id: config.catalogRunId, contextKey: operation.context.key, categories: choices, completed: new Set()};
+          continuation = null; categoryCursor = 0;
+        } else if (JSON.stringify(catalogRun.categories) !== JSON.stringify(choices)) {
+          throw fail('context', '同步期间课程分类发生变化，请重新读取目录。');
+        }
+        tasks = tasks.filter(task => !catalogRun.completed.has(task.category.id));
+        categoryCursor = 0;
+      } else {
+        const key = JSON.stringify([operation.context.key, config.monitorRunId || '', tasks.map(task => [task.key, task.targetIds ? [...task.targetIds] : null])]);
+        if (key !== monitorPlanKey) { monitorPlanKey = key; monitorCompletedTasks = new Set(); continuation = null; categoryCursor = 0; }
+      }
+      if (tasks.length) categoryCursor %= tasks.length;
+      for (let visited = 0; visited < tasks.length; visited++) {
         checkPage(operation);
-        const index = categoryCursor;
-        const category = choices[index];
+        const index = (categoryCursor + visited) % tasks.length;
+        const task = tasks[index], category = task.category;
+        operation.targetIds = task.targetIds;
         try {
-          const resume = continuation?.id === category.id && activeCategory(category.id) && currentRows().some(row => row === continuation.anchor);
+          const resume = continuation?.key === task.key && activeCategory(category.id) && currentRows().some(row => row === continuation.anchor);
           if (!resume) {
             continuation = null;
-            const rows = await startCategory(operation, category);
-            await publishRows(operation, rows, category, tally, batchScope);
-            retainPosition(category);
+            await startCategory(operation, category, task.keyword);
+            continuation = {key: task.key, anchor: currentRows()[0], done: new Set()};
           }
-          let pages = 0;
-          while (moreButton() && pages < 20) {
-            checkPage(operation);
-            const rows = await appendCategory(operation, category);
-            if (rows === null) break;
-            await publishRows(operation, rows, category, tally, batchScope);
-            retainPosition(category);
-            pages++;
+          while (true) {
+            const panels = currentPanels();
+            if (currentRows().some(row => !panels.includes(row.closest('.panel')))) throw fail('dom', '课程列表与详情卡片结构不匹配，不能确认目录完整。');
+            for (const panel of panels) {
+              const key = panelKey(panel);
+              if (!key) throw fail('dom', '课程卡片缺少稳定标识，目录完整性无法核验。');
+              if (continuation.done.has(key)) continue;
+              // Point targets may share a course query; expand and publish only cards with those class IDs.
+              if (task.targetIds && !panelRows(panel).some(row => classIdentity(text(row.querySelector('td.jxbmc'))) === task.keyword) &&
+                  !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
+              const rows = await expandDetails(operation, panel, category);
+              await publishRows(operation, rows, category, tally, batchScope);
+              continuation.done.add(key);
+            }
+            if (!moreButton()) break;
+            await appendCategory(operation, category);
           }
-          if (moreButton()) {
-            exhausted = false; completionReason = 'budget';
-            break;
+          if (config.mode === 'catalog') {
+            catalogRun.completed.add(category.id);
+            await publishRows(operation, [], category, tally, batchScope);
+          } else {
+            monitorCompletedTasks.add(task.key);
           }
           continuation = null;
-          categoryCursor = (index + 1) % choices.length;
-        } catch (error) {
-          if (error.kind === 'budget') {
-            if (operation.uiPending) continuation = null;
-            exhausted = false; completionReason = 'budget';
+          if (config.mode === 'availability' && monitorCompletedTasks.size === tasks.length) {
+            // A broad sweep can span many bounded samples. Complete it once
+            // every task has succeeded, so identity refresh never starves.
+            monitorCompletedTasks.clear();
+            exhausted = true;
+            categoryCursor = (index + 1) % tasks.length;
             break;
           }
+        } catch (error) {
+          if (error.kind === 'budget') { completionReason = 'budget'; categoryCursor = index; break; }
           tally.partial = true;
           tally.errors.push({id: category.id, kind: error.kind || 'dom', message: String(error.message).slice(0, 250)});
           continuation = null;
-          categoryCursor = (index + 1) % choices.length;
-          if (['auth', 'network', 'rate_limit', 'busy'].includes(error.kind)) { exhausted = false; break; }
+          // Retry this category next cycle; never mark an unread category complete.
+          categoryCursor = index;
+          break;
         }
+        if (visited === tasks.length - 1) { exhausted = true; categoryCursor = 0; }
       }
+      if (!tasks.length) exhausted = true;
     } catch (error) {
       if (error.kind !== 'budget') throw error;
-      if (operation.uiPending) continuation = null;
-      exhausted = false; completionReason = 'budget';
+      completionReason = 'budget';
     }
-    if (completionReason === 'complete') operation.scanStatus = {category: operation.scanStatus?.category || '', step: 'finish'};
-    return {observations: [], errors: tally.errors, scope: {...batchScope(), partial: tally.partial || !exhausted}, scanStatus: operation.scanStatus, completionReason};
+    // An unfinished UI action has no acknowledged freshness proof; requery that category on resume.
+    if (operation.uiPending) continuation = null;
+    if (exhausted) operation.scanStatus = {category: operation.scanStatus?.category || '', step: 'finish'};
+    const catalog = operation.mode === 'catalog' && catalogRun ? {categories: catalogRun.categories, courses: [],
+      completedCategoryIds: [...catalogRun.completed], complete: exhausted && catalogRun.completed.size === catalogRun.categories.length && !tally.errors.length} : undefined;
+    return {observations: [], errors: tally.errors, scope: {...batchScope(), partial: tally.partial || !exhausted},
+      context: operation.context, ...(catalog ? {catalog} : {}), scanStatus: operation.scanStatus, completionReason};
   }
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {

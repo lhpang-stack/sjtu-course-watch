@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>选课刷新观察器</title><link rel="stylesheet" href="popup.css"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>交大选课助手</title><link rel="stylesheet" href="popup.css"></head>
 <body><main>
-<div class="eyebrow">SJTU · 本机监测 · 1.1.3</div><h1>选课刷新观察器</h1>
+<div class="eyebrow">SJTU · 本机连接器 · 2.0.0</div><h1>交大选课助手</h1>
 <p id="status" class="status" role="status">正在读取状态…</p>
 <p id="detail" class="detail"></p>
 <label for="token">本机控制台的配对码</label>
@@ -10,6 +10,6 @@
 <button id="dashboard">打开监测控制台</button>
 <button id="selection">查看选课监测页</button>
 <button id="restore">登录后恢复监测页</button>
-<p class="note">只观察选课页人数，所有可见课程均参与：人数下降，或已满变为明确数字未满，即提醒。保留 Chrome 和本机程序运行。登录过期时：暂停 → 登录 → 恢复监测页 → 开始。</p>
+<p class="note">仅通过学校页面读取个人课程目录与已选目标状态。请保留 Chrome 和本机软件运行。登录过期时：停止 → 在专用页面登录 → 恢复监测页 → 在控制台重新读取目录。提醒确认后，本轮监测结束。</p>
 <p id="message" role="alert"></p>
 </main><script src="popup.js"></script></body></html>
