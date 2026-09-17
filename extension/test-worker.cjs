@@ -1,0 +1,201 @@
+'use strict';
+// Dependency-free checks for tab ownership, request metadata filtering, and commands.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const listeners = {};
+const created = [];
+const tabData = new Map();
+const event = name => ({addListener: callback => { listeners[name] = callback; }});
+const chrome = {
+  runtime: {id: 'test-extension', getURL: file => 'chrome-extension://test-extension/' + file, onMessage: event('message')},
+  storage: {
+    local: {get: async () => ({}), set: async () => {}},
+    session: {get: async () => ({ownedTabs: {}}), set: async () => {}}
+  },
+  tabs: {
+    create: async options => { const tab = {id: 100 + created.length, status: 'complete', ...options}; created.push(tab); tabData.set(tab.id, tab); return tab; },
+    get: async id => { if (!tabData.has(id)) throw Error('No tab'); return tabData.get(id); },
+    update: async (id, changes) => Object.assign(tabData.get(id), changes),
+    reload: async () => {}, sendMessage: async () => ({ok: true, version: '1.1.3', protocol: 'selection_drop_v2'}), onRemoved: event('removed')
+  },
+  action: {setBadgeText: () => {}, setBadgeBackgroundColor: () => {}},
+  webRequest: {onBeforeRequest: event('before'), onCompleted: event('complete'), onErrorOccurred: event('error'), onBeforeRedirect: event('redirect')},
+  alarms: {onAlarm: event('alarm'), create: () => {}}
+};
+const context = vm.createContext({chrome, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, crypto: require('node:crypto').webcrypto, WebSocket: class {static OPEN = 1; static CONNECTING = 0; constructor() { throw Error('Unexpected connection before pairing'); }}});
+vm.runInContext(fs.readFileSync(path.join(__dirname, 'worker.js'), 'utf8'), context);
+const evaluate = code => vm.runInContext(code, context);
+(async () => {
+  await evaluate('ready');
+  assert.equal(evaluate("expectedPage('https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512', 'selection')"), true);
+  assert.equal(evaluate("expectedPage('https://evil.example/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512', 'selection')"), false);
+  assert.equal(evaluate("expectedPage('https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=OTHER', 'selection')"), false);
+  await evaluate("Promise.all([getOwnedTab('selection'), getOwnedTab('selection')])");
+  await evaluate("getOwnedTab('selection')");
+  assert.equal(created.length, 1, 'Concurrent setup shares a single dedicated tab');
+  assert.equal(new URL(created[0].url).hash, '', 'School pages must use the exact original URL without a fragment');
+  assert.equal(created[0].active, false);
+  assert.equal(created[0].autoDiscardable, false);
+  const updateTab = chrome.tabs.update;
+  let optionalUpdates = 0;
+  tabData.get(100).autoDiscardable = true;
+  evaluate('discardProtectionAttempted.delete(100)');
+  chrome.tabs.update = async () => { optionalUpdates++; throw Error('Tabs cannot be edited right now (user may be dragging a tab).'); };
+  assert.equal(await evaluate("getOwnedTab('selection')"), 100, 'A rejected optional tab hint cannot fail a read');
+  await evaluate("getOwnedTab('selection')");
+  assert.equal(optionalUpdates, 1, 'Do not repeatedly edit the tab to set the same optional hint');
+  chrome.tabs.update = updateTab;
+  evaluate("socket = {readyState:1,send() {}}; connected = true; activeSample = {sourceSocket: socket, deadlineAt: Date.now()+180000, operation: {tabId:100,opId:'metadata-test',deadlineAt:Date.now()+150000}}");
+  let reply;
+  listeners.message({type: 'watch_network_mark', opId: 'metadata-test'}, {id: chrome.runtime.id, tab: {id: 999}, url: created[0].url}, value => { reply = value; });
+  assert.equal(reply, undefined, 'Existing user tabs cannot operate the bridge');
+  const url = 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html';
+  listeners.before({tabId: 999, url, requestId: 'unowned', timeStamp: 1000});
+  listeners.before({tabId: 100, url: 'https://i.sjtu.edu.cn/xsxk/zzxkyzbjk_xkBcZyZzxkYzb.html', requestId: 'write', timeStamp: 1000});
+  assert.equal(evaluate('requests.size'), 0, 'Only allowlisted read metadata in owned tabs is recorded');
+  listeners.before({tabId: 100, url, requestId: 'read', timeStamp: 1000});
+  assert.equal(evaluate('requests.size'), 1);
+  listeners.complete({tabId: 100, requestId: 'read', statusCode: 200, timeStamp: 1500});
+  listeners.message({type: 'watch_network_status', opId: 'metadata-test', marker: 0}, {id: chrome.runtime.id, tab: {id: 100}, url: created[0].url}, value => { reply = value; });
+  assert.equal(reply.complete, true);
+  assert.equal(reply.at, 1.5);
+  listeners.message({type: 'watch_network_status', opId: 'metadata-test', marker: 1}, {id: chrome.runtime.id, tab: {id: 100}, url: created[0].url}, value => { reply = value; });
+  assert.equal(reply.complete, false, 'An earlier query cannot satisfy a later sample');
+  listeners.before({tabId: 100, url, requestId: 'rate', timeStamp: 2000});
+  listeners.complete({tabId: 100, requestId: 'rate', statusCode: 429, timeStamp: 2500});
+  listeners.message({type: 'watch_network_status', opId: 'metadata-test', marker: 1}, {id: chrome.runtime.id, tab: {id: 100}, url: created[0].url}, value => { reply = value; });
+  assert.equal(reply.kind, 'rate_limit');
+  listeners.before({tabId: 100, url, requestId: 'login', timeStamp: 3000});
+  listeners.redirect({tabId: 100, requestId: 'login', redirectUrl: 'https://jaccount.sjtu.edu.cn/jaccount/jalogin', timeStamp: 3500});
+  listeners.message({type: 'watch_network_status', opId: 'metadata-test', marker: 2}, {id: chrome.runtime.id, tab: {id: 100}, url: created[0].url}, value => { reply = value; });
+  assert.equal(reply.kind, 'auth', 'A read request redirected to login pauses monitoring');
+  const countBefore = created.length;
+  await evaluate("runSample({id:'bad-config',config:{mode:'unsupported'}}, null)");
+  assert.equal(created.length, countBefore, 'Malformed commands do not create pages');
+  const sent = [];
+  const messages = [];
+  context.mockSocket = {readyState: 1, send: raw => sent.push(JSON.parse(raw))};
+  evaluate('socket = mockSocket; connected = true');
+  context.config = {mode: 'selection_drop', categoriesAll: true, sampleTimeoutSeconds: 180};
+  async function waitUntil(check) {
+    for (let i = 0; i < 100; i++) { if (check()) return; await new Promise(resolve => setImmediate(resolve)); }
+    throw new Error('Condition did not occur');
+  }
+  chrome.tabs.sendMessage = async (id, message) => {
+    messages.push(message);
+    if (message.type === 'watch_scan') return new Promise(() => {});
+    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+  };
+  const firstRun = evaluate("runSample({id:'first',config}, socket)");
+  await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
+  const scanCommand = messages.find(message => message.type === 'watch_scan');
+  const batch = {type: 'watch_batch', opId: scanCommand.opId,
+    observations: [{id: '4F942399877DC5C8E065F8163EE1DCCC', code: 'BUSS1132', className: '(2026-2027-1)-BUSS1132-01', name: '商业模式创新', selection: 35, selectionAt: Date.now() / 1000, category: '公共选修课'}],
+    scope: {categories: ['公共选修课'], rowsSeen: 1, enrolledExcluded: 0, partial: true}};
+  const ownedSender = {id: chrome.runtime.id, tab: {id: 100}, url: created[0].url};
+  const progressBefore = sent.filter(message => message.type === 'sample_progress').length;
+  listeners.message(batch, ownedSender, value => { reply = value; });
+  assert.equal(reply.ok, true);
+  assert.equal(sent.filter(message => message.type === 'sample_progress').length, progressBefore + 1, 'Each accepted fresh batch is forwarded immediately once');
+  assert.equal(sent.at(-1).id, 'first');
+  assert.equal(sent.at(-1).observations[0].selectionAt, batch.observations[0].selectionAt, 'Forwarding preserves the original read time');
+  const fullBatch = {...batch, observations: [{...batch.observations[0], selection: null, displayState: 'full'}]};
+  listeners.message(fullBatch, ownedSender, value => { reply = value; });
+  assert.equal(reply.ok, true);
+  assert.equal(sent.at(-1).observations[0].selection, null);
+  listeners.message({...fullBatch, observations: [{...fullBatch.observations[0], displayState: 'unknown'}]}, ownedSender, value => { reply = value; });
+  assert.equal(reply.ok, false, 'Missing count is accepted only with a visible full state');
+  assert.equal(evaluate("cancelActive('different-id')"), false);
+  assert.equal(evaluate('activeSample.cancelled'), false, 'Unrelated cancellation cannot stop an active sample');
+  assert.equal(evaluate("cancelActive('first')"), true);
+  listeners.message(batch, ownedSender, value => { reply = value; });
+  assert.equal(reply.ok, false);
+  assert.equal(reply.kind, 'busy');
+  assert.equal(sent.filter(message => message.type === 'sample_progress').length, progressBefore + 2, 'Cancelled reads cannot emit more progress');
+  await firstRun;
+  assert.equal(evaluate('busy'), false);
+  assert.equal(evaluate('activeSample'), null);
+  assert.equal(messages.filter(message => message.type === 'watch_scan').length, 1, 'Cancellation sends no further batch commands');
+  assert.ok(messages.some(message => message.type === 'watch_abort'));
+  assert.equal(sent.at(-1).errors[0].kind, 'busy');
+  assert.equal(sent.at(-1).observations.length, 0);
+
+  messages.length = 0;
+  chrome.tabs.sendMessage = async (id, message) => {
+    messages.push(message);
+    if (message.type === 'watch_scan') return {ok: true, value: {observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 20, enrolledExcluded: 0, partial: false}}};
+    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+  };
+  await evaluate("runSample({id:'restart',config}, socket)");
+  assert.equal(sent.at(-1).scope.rowsSeen, 20, 'A fresh batch succeeds immediately after cancellation');
+  assert.equal(sent.at(-1).observations.length, 0, 'Final response does not repeat progress rows');
+  assert.equal(messages.filter(message => message.type === 'watch_scan').length, 1);
+  assert.equal(created.length, 1, 'Only one selection tab is used');
+
+  messages.length = 0;
+  chrome.tabs.sendMessage = async (id, message) => { messages.push(message); return {ok: true}; };
+  await evaluate("runSample({id:'old-reader',config}, socket)");
+  assert.equal(sent.at(-1).errors[0].kind, 'dom');
+  assert.match(sent.at(-1).errors[0].message, /脚本版本较旧/);
+  assert.equal(Object.hasOwn(sent.at(-1), 'scope'), false, 'An early failure cannot overwrite earlier coverage with a default empty scope');
+  assert.equal(messages.filter(message => message.type === 'watch_scan').length, 0, 'An old content script cannot run a v2 scan');
+
+  messages.length = 0;
+  chrome.tabs.sendMessage = async (id, message) => {
+    messages.push(message);
+    if (message.type === 'watch_probe') return new Promise(() => {});
+    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+  };
+  const waitingRun = evaluate("runSample({id:'waiting',config}, socket)");
+  await waitUntil(() => messages.some(message => message.type === 'watch_probe'));
+  evaluate("cancelActive('waiting')");
+  await waitingRun;
+  assert.equal(evaluate('busy'), false, 'Cancellation also interrupts readiness waits');
+  assert.equal(messages.filter(message => message.type === 'watch_scan').length, 0);
+
+  class MockSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    constructor() { this.readyState = 0; }
+    send(raw) { sent.push(JSON.parse(raw)); }
+  }
+  context.WebSocket = MockSocket;
+  evaluate("socket = null; pairedToken = '12345678901234567890123456789012'");
+  await evaluate('connect()');
+  evaluate("socket.readyState = 1; socket.onopen(); socket.onmessage({data: JSON.stringify({type:'hello_ack'})})");
+  const hello = sent.findLast(item => item.type === 'hello');
+  assert.equal(hello.protocol, 'selection_drop_v2');
+  assert.equal(hello.version, '1.1.3');
+  messages.length = 0;
+  chrome.tabs.sendMessage = async (id, message) => {
+    messages.push(message);
+    if (message.type === 'watch_scan') return new Promise(() => {});
+    return {ok: true, version: '1.1.3', protocol: 'selection_drop_v2'};
+  };
+  const disconnectedRun = evaluate("runSample({id:'disconnect',config}, socket)");
+  await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
+  evaluate("socket.onmessage({data: JSON.stringify({type:'cancel'})})");
+  assert.equal(evaluate('activeSample.cancelled'), false, 'A cancel command requires the matching sample id');
+  evaluate('socket.onclose(); clearTimeout(reconnectTimer)');
+  await disconnectedRun;
+  assert.equal(evaluate('busy'), false, 'Socket close cancels the old operation promptly');
+  assert.equal(messages.filter(message => message.type === 'watch_scan').length, 1);
+
+  const invokePopup = message => new Promise(resolve => listeners.message(message, {id: chrome.runtime.id, url: chrome.runtime.getURL('popup.html')}, resolve));
+  const owned = JSON.parse(evaluate('JSON.stringify(ownedTabs)'));
+  for (const id of Object.values(owned)) tabData.get(id).url = 'https://i.sjtu.edu.cn/xtgl/index_initMenu.html';
+  tabData.set(999, {id: 999, url: 'https://i.sjtu.edu.cn/xtgl/index_initMenu.html'});
+  evaluate('busy = true');
+  assert.equal((await invokePopup({type: 'popup_restore'})).ok, false, 'Cannot restore pages during an active read');
+  evaluate('busy = false');
+  const createdBeforeRestore = created.length;
+  assert.equal((await invokePopup({type: 'popup_restore'})).ok, true);
+  assert.equal(created.length, createdBeforeRestore, 'Restore never creates or borrows tabs');
+  for (const [role, id] of Object.entries(owned)) assert.equal(evaluate(`expectedPage(${JSON.stringify(tabData.get(id).url)}, ${JSON.stringify(role)})`), true);
+  assert.equal(tabData.get(999).url, 'https://i.sjtu.edu.cn/xtgl/index_initMenu.html', 'Restore leaves the user’s existing tab alone');
+  assert.equal(evaluate('busy'), false);
+  evaluate('clearInterval(heartbeat); clearTimeout(reconnectTimer)');
+  console.log('PASS: dedicated tabs, request freshness, rate/login errors, cancellation identity, cancel/restart, readiness cancellation, disconnect cancellation, owned-page restoration.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

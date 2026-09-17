@@ -1,0 +1,35 @@
+name: Regression tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Python regression and local integration tests
+        run: python3 -m unittest discover -s tests
+      - name: Extension reader regression
+        run: node extension/test-reader.cjs
+      - name: Extension worker regression
+        run: node extension/test-worker.cjs
+      - name: Reader deadline regression
+        run: node extension/test-deadline.cjs
+      - name: Worker deadline regression
+        run: node extension/test-worker-deadline.cjs
+      - name: Dashboard regression
+        run: node tests/test_dashboard.cjs

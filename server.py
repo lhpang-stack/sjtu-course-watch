@@ -1,0 +1,1198 @@
+#!/usr/bin/env python3
+"""Loopback-only, standard-library bridge for the read-only course watcher."""
+from __future__ import annotations
+
+import argparse
+import base64
+import copy
+import hashlib
+import hmac
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from detector import Detector
+
+ROOT = Path(__file__).resolve().parent
+MAX_BODY = 65_536
+MAX_FRAME = 1_048_576
+MAX_OBSERVATIONS = 10_000
+VERSION = "1.1.3"
+BRIDGE_PROTOCOL = "selection_drop_v2"
+SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
+DEFAULT_CONFIG = {
+    "mode": "selection_drop", "categoriesAll": True,
+    "intervalSeconds": 15, "sampleTimeoutSeconds": 180,
+    "selectionUrl": SELECTION_URL,
+}
+DEFAULT_ALARM_SETTINGS = {"volumePercent": 85}
+
+
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def validate_alarm_settings(patch):
+    if not isinstance(patch, dict) or set(patch) != {"volumePercent"}:
+        raise ValueError("铃声设置只接受 volumePercent")
+    volume = patch["volumePercent"]
+    if not number(volume) or int(volume) != volume or not 0 <= volume <= 100:
+        raise ValueError("铃声音量必须是 0–100 的整数")
+    return {"volumePercent": int(volume)}
+
+
+def validate_config(previous, patch):
+    if not isinstance(patch, dict) or set(patch) - set(DEFAULT_CONFIG):
+        raise ValueError("配置包含不支持的字段")
+    config = copy.deepcopy(previous)
+    config.update(patch)
+    for key, low, high in (("intervalSeconds", 10, 3600), ("sampleTimeoutSeconds", 30, 600)):
+        value = config[key]
+        if not number(value) or not low <= value <= high:
+            raise ValueError(f"{key} 必须在 {low}–{high} 之间")
+    if config["selectionUrl"] != SELECTION_URL:
+        raise ValueError("仅支持指定的交大自主选课页面")
+    if config["mode"] != "selection_drop" or not isinstance(config["categoriesAll"], bool):
+        raise ValueError("当前版本仅支持选课人数下降模式，categoriesAll 须为布尔值")
+    return config
+
+
+def migrate_config(saved):
+    """Discard obsolete dual-count configuration without touching pairing data."""
+    if not isinstance(saved, dict):
+        return copy.deepcopy(DEFAULT_CONFIG), True
+    legacy = saved.get("mode") != "selection_drop" or bool(set(saved) & {"indicators", "queryUrl", "quorum", "windowSeconds"})
+    if legacy:
+        config = copy.deepcopy(DEFAULT_CONFIG)
+        interval = saved.get("intervalSeconds")
+        if number(interval) and 10 <= interval <= 3600:
+            config["intervalSeconds"] = interval
+        return config, True
+    return validate_config(DEFAULT_CONFIG, saved), False
+
+
+def normalize_count(value):
+    if isinstance(value, str) and re.fullmatch(r"\d{1,9}", value.strip()):
+        return int(value.strip())
+    if number(value) and 0 <= value <= 1_000_000_000 and int(value) == value:
+        return int(value)
+    return None
+
+
+def normalize_scope(scope):
+    if not isinstance(scope, dict):
+        return {"categories": [], "rowsSeen": 0, "partial": True}
+    categories = scope.get("categories", [])
+    categories = [item[:100] for item in categories[:100] if isinstance(item, str)] if isinstance(categories, list) else []
+    return {"categories": categories, "rowsSeen": normalize_count(scope.get("rowsSeen")) or 0,
+            "partial": scope.get("partial", False) is True}
+
+
+def normalize_scan_status(value):
+    if (not isinstance(value, dict) or not isinstance(value.get("step"), str)
+            or value["step"] not in {"category", "reset", "query", "more", "publish", "finish"}):
+        return None
+    category = value.get("category", "")
+    if not isinstance(category, str):
+        return None
+    return {"category": category[:100], "step": value["step"]}
+
+
+def atomic_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        json.dump(value, output, ensure_ascii=False, indent=2)
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
+class NativeAlarm:
+    """Repeat the dedicated alarm sound until acknowledged or paused."""
+    def __init__(self, no_audio=False, sound_path=None):
+        self.no_audio = no_audio
+        self.sound_path = Path(sound_path or ROOT / "assets" / "alarm.wav")
+        self.volume_percent = 85
+        self.active = threading.Event()
+        self.closed = threading.Event()
+        self.process_lock = threading.RLock()
+        self.audio_process = None
+        self.sound_error = None
+        self.generation = 0
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="watch-alarm")
+        self.thread.start()
+
+    def activate(self, title, message):
+        self.resume()
+        if sys.platform == "darwin":
+            def notify():
+                script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+                try:
+                    subprocess.run(["/usr/bin/osascript", "-e", script, title[:200], message[:500]],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            threading.Thread(target=notify, daemon=True).start()
+
+    def set_volume(self, percent):
+        with self.process_lock:
+            self.volume_percent = percent
+            self.generation += 1
+            self.sound_error = None
+        self._stop_audio()
+
+    def resume(self):
+        with self.process_lock:
+            self.sound_error = None
+        self.active.set()
+
+    def pause(self):
+        self.active.clear()
+        with self.process_lock:
+            self.generation += 1
+        self._stop_audio()
+
+    def acknowledge(self):
+        self.pause()
+
+    def status(self):
+        with self.process_lock:
+            return {"sounding": self.active.is_set() and not self.no_audio and self.volume_percent > 0
+                    and self.sound_error is None and not self.closed.is_set()
+                    and self.audio_process is not None and self.audio_process.poll() is None,
+                    "soundError": self.sound_error}
+
+    def _stop_audio(self):
+        with self.process_lock:
+            process = self.audio_process
+            if process and process.poll() is None:
+                try:
+                    process.terminate()
+                    process.wait(timeout=0.7)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=1)
+                except OSError:
+                    pass
+
+    def _set_error(self, message):
+        with self.process_lock:
+            self.sound_error = message
+
+    def _loop(self):
+        while not self.closed.is_set():
+            if not self.active.wait(0.25):
+                continue
+            if self.no_audio:
+                self._set_error("本地服务使用 --no-audio 启动，声音已禁用。")
+                self.closed.wait(0.25)
+                continue
+            if self.volume_percent == 0:
+                self.closed.wait(0.25)
+                continue
+            if sys.platform != "darwin":
+                self._set_error("当前系统无法使用 macOS 音频播放器。")
+                self.closed.wait(1)
+                continue
+            if not self.sound_path.is_file():
+                self._set_error("找不到闹钟铃声文件 assets/alarm.wav。")
+                self.closed.wait(1)
+                continue
+            process = None
+            try:
+                with self.process_lock:
+                    if not self.active.is_set() or self.closed.is_set():
+                        continue
+                    self.audio_process = subprocess.Popen(
+                        ["/usr/bin/afplay", "-v", f"{self.volume_percent / 100:.2f}", str(self.sound_path)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    process = self.audio_process
+                    generation = self.generation
+                    self.sound_error = None
+                try:
+                    result = process.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=2)
+                    raise OSError("音频播放超时")
+                if result != 0 and self.active.is_set() and not self.closed.is_set() and generation == self.generation:
+                    diagnostic = process.stderr.read(4096).decode("utf-8", errors="replace").strip()[:300] if process.stderr else ""
+                    self._set_error(f"原生铃声播放失败（afplay 返回 {result}）：{diagnostic or '音频输出不可用'}")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                self._set_error(f"闹钟声音未能播放：{str(exc)[:180]}")
+            finally:
+                with self.process_lock:
+                    if self.audio_process is process:
+                        self.audio_process = None
+                if process and process.stderr:
+                    process.stderr.close()
+            self.closed.wait(1 if self.sound_error else 0.15)
+
+    def close(self):
+        self.closed.set()
+        self.active.set()
+        self._stop_audio()
+        self.thread.join(timeout=3)
+
+
+class Controller:
+    def __init__(self, runtime=None, notifier=None, clock=time.time, monotonic=time.monotonic):
+        self.lock = threading.RLock()
+        self.runtime = Path(runtime) if runtime else None
+        self.clock, self.monotonic = clock, monotonic
+        self.notifier = notifier or NativeAlarm()
+        self.alarm_settings = copy.deepcopy(DEFAULT_ALARM_SETTINGS)
+        self.config = copy.deepcopy(DEFAULT_CONFIG)
+        self.config_migrated = False
+        self.token = secrets.token_urlsafe(32)
+        if self.runtime:
+            self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(self.runtime, 0o700)
+            token_file = self.runtime / "pairing.json"
+            if token_file.exists():
+                saved = json.loads(token_file.read_text(encoding="utf-8"))
+                if isinstance(saved.get("token"), str) and 32 <= len(saved["token"]) <= 128:
+                    self.token = saved["token"]
+            atomic_json(token_file, {"token": self.token})
+            config_file = self.runtime / "config.json"
+            if config_file.exists():
+                self.config, self.config_migrated = migrate_config(json.loads(config_file.read_text(encoding="utf-8")))
+                if self.config_migrated:
+                    atomic_json(config_file, self.config)
+            alarm_file = self.runtime / "alarm-settings.json"
+            if alarm_file.exists():
+                try:
+                    self.alarm_settings = validate_alarm_settings(json.loads(alarm_file.read_text(encoding="utf-8")))
+                except ValueError:
+                    self.alarm_settings = copy.deepcopy(DEFAULT_ALARM_SETTINGS)
+            atomic_json(alarm_file, self.alarm_settings)
+        if hasattr(self.notifier, "set_volume"):
+            self.notifier.set_volume(self.alarm_settings["volumePercent"])
+        self.detector = self._new_detector()
+        self.detector_state = self.detector.process([], now=self.clock())
+        self.peer = None
+        self.extension_id = None
+        self.extension_protocol = None
+        self.compatible = False
+        self.running = False
+        self.auth_paused = False
+        self.pending = None
+        self.next_sample = 0
+        self.next_ping = 0
+        self.last_pong = 0
+        self.last_success = None
+        self.last_error = None
+        self.last_cycle = None
+        self.recovery = {"errorAt": None, "readingResumedAt": None, "completedAt": None}
+        self.scope = {"categories": [], "rowsSeen": 0, "partial": True}
+        self.failures = 0
+        self.busy_since = None
+        self.events = []
+        self.seen_alerts = set()
+        self.acknowledged_refreshes = {}
+        self.alarm = {"active": False, "kind": None, "title": "", "message": "", "at": None,
+                      "snoozedUntil": None, "sounding": False, "nativeSounding": False, "soundError": None}
+        self.snooze_deadline = None
+        self.closed = threading.Event()
+        self.scheduler = None
+
+    def _new_detector(self):
+        return Detector(window_seconds=60, stale_seconds=600)
+
+    def authenticated(self, token):
+        return isinstance(token, str) and len(token) <= 128 and hmac.compare_digest(token, self.token)
+
+    def _event(self, event):
+        event = copy.deepcopy(event)
+        event.setdefault("at", self.clock())
+        self.events.append(event)
+        self.events = self.events[-100:]
+        self._write_event(event)
+
+    def _write_event(self, event):
+        if self.runtime:
+            path = self.runtime / "events.jsonl"
+            if path.exists() and path.stat().st_size > 1_000_000:
+                os.replace(path, self.runtime / "events.previous.jsonl")
+            fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as output:
+                output.write(json.dumps(event, ensure_ascii=False, allow_nan=False) + "\n")
+
+    def _alert(self, kind, title, message, details=None, record=True):
+        signature = (kind, str(details.get("id", details.get("at", self.clock())))) if details and kind == "global_refresh" else (kind, message)
+        if signature in self.seen_alerts and kind != "test":
+            return
+        self.seen_alerts.add(signature)
+        alert = {"active": True, "kind": kind, "title": title, "message": message, "at": self.clock(),
+                 "snoozedUntil": None, "sounding": False, "nativeSounding": False, "soundError": None}
+        if record:
+            self._event({**(details or {}), **alert})
+        priorities = {"global_refresh": 100, "auth": 80, "timeout": 70, "disconnected": 60, "test": 0}
+        if self.alarm["active"] and priorities.get(self.alarm["kind"], 50) > priorities.get(kind, 50):
+            return
+        self.alarm = alert
+        self.snooze_deadline = None
+        if details and details.get("id"):
+            self.alarm["eventId"] = details["id"]
+        if details and details.get("failureId"):
+            self.alarm["failureId"] = details["failureId"]
+        self.notifier.activate(title, message)
+        self._sync_alarm_status()
+
+    def _failure(self, kind, message):
+        message = str(message)[:1000]
+        previous = self.last_error
+        same_fault = previous and previous["kind"] == kind and previous["message"] == message
+        episode_id = previous["episodeId"] if same_fault and previous.get("episodeId") else secrets.token_hex(12)
+        self.last_error = {"kind": kind, "message": message, "at": self.clock(),
+                           "id": secrets.token_hex(12), "episodeId": episode_id}
+        self.recovery = {"errorAt": self.last_error["at"], "readingResumedAt": None, "completedAt": None}
+        self.failures += 1
+        diagnostic = {"kind": "failure", "failureKind": kind, "id": self.last_error["id"],
+                      "episodeId": episode_id, "at": self.last_error["at"],
+                      "title": "课程查询异常", "message": message, "consecutiveFailures": self.failures,
+                      "cycleId": self.pending["id"] if self.pending else (self.last_cycle or {}).get("id")}
+        diagnostic["scanStatus"] = copy.deepcopy(self.pending.get("scanStatus") if self.pending else (self.last_cycle or {}).get("scanStatus"))
+        diagnostic["acceptedRows"] = self.pending["accepted_rows"] if self.pending else (self.last_cycle or {}).get("acceptedRows", 0)
+        # Every occurrence reaches the diagnostic log. The dashboard maintains
+        # one summary for this fault episode, not a duplicate diagnostic/alarm.
+        self._write_event(diagnostic)
+        summary = next((event for event in reversed(self.events)
+                        if event.get("kind") == "failure" and event.get("episodeId") == episode_id), None)
+        if summary:
+            summary.update(lastAt=diagnostic["at"], occurrences=summary.get("occurrences", 1) + 1,
+                           consecutiveFailures=self.failures)
+        else:
+            self.events.append({**diagnostic, "lastAt": diagnostic["at"], "occurrences": 1})
+            self.events = self.events[-100:]
+        if kind in {"dom", "network"} and self.failures < 2:
+            return
+        if self.alarm["active"] and self.alarm["kind"] == kind and self.alarm["message"] == message:
+            self.alarm["failureId"] = episode_id
+        self._alert(kind, "课程观察需要注意", message, details={"failureId": episode_id}, record=False)
+
+    def _finish_cycle(self, outcome, reason, partial=True):
+        if not self.pending:
+            return
+        self.last_cycle = {"id": self.pending["id"], "at": self.clock(),
+                           "durationSeconds": max(0, self.monotonic() - self.pending["monotonic"]),
+                           "acceptedRows": self.pending["accepted_rows"], "partial": bool(partial),
+                           "outcome": outcome, "completionReason": reason,
+                           "scanStatus": copy.deepcopy(self.pending.get("scanStatus"))}
+        self.scope["partial"] = bool(partial)
+
+    def _accept_progress_metadata(self, message):
+        status = normalize_scan_status(message.get("scanStatus"))
+        if status:
+            self.pending["scanStatus"] = status
+            self.pending["lastProgressAt"] = self.clock()
+        if "scope" not in message or not isinstance(message["scope"], dict):
+            return
+        incoming = normalize_scope(message["scope"])
+        previous = self.pending["scope"]
+        if not incoming["categories"] and not incoming["rowsSeen"]:
+            return  # Empty failure/default scopes must not erase prior ranges.
+        if previous:
+            incoming["categories"] = list(dict.fromkeys(previous["categories"] + incoming["categories"]))
+            incoming["rowsSeen"] = max(previous["rowsSeen"], incoming["rowsSeen"])
+        incoming["partial"] = True  # The current cycle has not finished yet.
+        self.pending["scope"] = incoming
+        self.scope = copy.deepcopy(incoming)
+
+    def _complete_recovery(self, pending):
+        error = self.last_error
+        if error:
+            # A normal finish cannot recover a newer fault that occurred after
+            # the last accepted reading, nor can a stage-only batch do so.
+            if pending.get("recoveryErrorId") != error.get("id"):
+                return
+            self.recovery["completedAt"] = self.clock()
+            if (self.alarm["active"] and self.alarm["kind"] in {"network", "dom", "disconnected"}
+                    and self.alarm.get("failureId") == error.get("episodeId")):
+                self._silence_alarm()
+            for event in reversed(self.events):
+                if event.get("kind") == "failure" and event.get("episodeId") == error.get("episodeId"):
+                    event["recoveredAt"] = self.clock()
+                    break
+            self._write_event({"kind": "recovery", "at": self.clock(), "errorId": error.get("id"),
+                               "cycleId": pending["id"], **self.recovery})
+        self.last_error = None
+        self.failures = 0
+        self.seen_alerts = {item for item in self.seen_alerts if item[0] == "global_refresh"}
+
+    def connect(self, peer, extension_id, protocol=None):
+        with self.lock:
+            old = self.peer
+            if old and old is not peer:
+                self._cancel_pending()
+            self.peer = peer
+            self.extension_id = extension_id
+            self.extension_protocol = protocol if isinstance(protocol, str) else None
+            self.compatible = self.extension_protocol == BRIDGE_PROTOCOL
+            self.last_pong = self.monotonic()
+            self.next_ping = self.last_pong + 20
+            if old and old is not peer:
+                old.close(1000, "authenticated replacement")
+            if not self.compatible:
+                self.running = False
+                self.last_error = {"kind": "incompatible", "message": "浏览器扩展版本不兼容，请在 Chrome 扩展管理页重新加载课程观察扩展，再点击开始。", "at": self.clock()}
+            elif self.last_error and self.last_error["kind"] == "incompatible":
+                self.last_error = None
+            self.next_sample = self.monotonic()
+
+    def disconnect(self, peer):
+        with self.lock:
+            if self.peer is not peer:
+                return
+            self.peer = None
+            self.compatible = False
+            self._finish_cycle("failed", "disconnected")
+            self.pending = None
+            if self.running:
+                self._failure("disconnected", "浏览器扩展连接中断，暂时无法查询课程。连接恢复后继续。")
+
+    def heartbeat(self, peer):
+        with self.lock:
+            if self.peer is peer:
+                self.last_pong = self.monotonic()
+
+    def start(self):
+        with self.lock:
+            if self.peer is None:
+                raise ValueError("请先连接浏览器扩展，再开始观察")
+            if not self.compatible:
+                raise ValueError("浏览器扩展版本不兼容，请在 Chrome 扩展管理页重新加载扩展后再开始")
+            if self.running:
+                return
+            self.running = True
+            self.auth_paused = False
+            self.pending = None
+            self.failures = 0
+            self.busy_since = None
+            self.detector.reset()
+            self.detector_state = self.detector.process([], now=self.clock())
+            self.next_sample = self.monotonic()
+
+    def _cancel_pending(self, reason="cancelled", outcome="cancelled"):
+        self._finish_cycle(outcome, reason)
+        if self.pending and self.peer:
+            try:
+                self.peer.send_json({"type": "cancel", "id": self.pending["id"]})
+            except OSError:
+                pass
+        self.pending = None
+
+    def stop(self):
+        with self.lock:
+            self.running = False
+            self._cancel_pending()
+
+    def configure(self, patch):
+        with self.lock:
+            if self.running or self.pending:
+                raise ValueError("请先停止观察，再修改配置")
+            config = validate_config(self.config, patch)
+            if self.runtime:
+                atomic_json(self.runtime / "config.json", config)
+            self.config = config
+            self.detector = self._new_detector()
+            self.detector_state = self.detector.process([], now=self.clock())
+
+    def acknowledge(self):
+        with self.lock:
+            if self.alarm["active"] and self.alarm["kind"] == "global_refresh":
+                return self.acknowledge_refresh(self.alarm.get("eventId"))
+            self._silence_alarm()
+
+    def _silence_alarm(self):
+        self.alarm["active"] = False
+        self.alarm["snoozedUntil"] = None
+        self.snooze_deadline = None
+        self.notifier.acknowledge()
+        self._sync_alarm_status()
+
+    def acknowledge_refresh(self, event_id):
+        """Confirm exactly one refresh without interrupting the active sample."""
+        with self.lock:
+            if not isinstance(event_id, str) or not event_id or len(event_id) > 128:
+                raise ValueError("请提供有效的刷新事件 eventId")
+            # A delayed retry is a no-op, even if another event is now ringing.
+            if event_id in self.acknowledged_refreshes:
+                return
+            if not (self.alarm["active"] and self.alarm["kind"] == "global_refresh"
+                    and self.alarm.get("eventId") == event_id):
+                raise ValueError("当前刷新事件已变化，请查看最新提醒后确认；本次未停止铃声或重置基线")
+            now = self.clock()
+            self.detector_state = self.detector.acknowledge_refresh(now=now)
+            reset = copy.deepcopy(self.detector_state["baselineReset"])
+            confirmation = {"acknowledgedAt": now, "baselineReset": reset}
+            self.acknowledged_refreshes[event_id] = confirmation
+            self.alarm.update(copy.deepcopy(confirmation))
+            self._silence_alarm()
+            existing = next((event for event in reversed(self.events) if event.get("id") == event_id), None)
+            if existing is not None:
+                existing.update(copy.deepcopy(confirmation))
+                existing.update(active=False, sounding=False, nativeSounding=False, snoozedUntil=None)
+            self._write_event({"kind": "refresh_acknowledged", "at": now, "eventId": event_id,
+                               **confirmation})
+
+    def set_alarm_settings(self, patch):
+        with self.lock:
+            settings = validate_alarm_settings(patch)
+            if self.runtime:
+                atomic_json(self.runtime / "alarm-settings.json", settings)
+            self.alarm_settings = settings
+            if hasattr(self.notifier, "set_volume"):
+                self.notifier.set_volume(settings["volumePercent"])
+            self._sync_alarm_status()
+
+    def snooze(self, seconds=60):
+        with self.lock:
+            if not number(seconds) or int(seconds) != seconds or not 1 <= seconds <= 3600:
+                raise ValueError("稍后提醒时间必须是 1–3600 秒的整数")
+            if not self.alarm["active"]:
+                raise ValueError("当前没有可稍后提醒的闹钟")
+            self.alarm["snoozedUntil"] = self.clock() + seconds
+            self.snooze_deadline = self.monotonic() + seconds
+            if hasattr(self.notifier, "pause"):
+                self.notifier.pause()
+            else:
+                self.notifier.acknowledge()
+            self._sync_alarm_status()
+
+    def ring_now(self):
+        with self.lock:
+            if not self.alarm["active"]:
+                raise ValueError("当前提醒已停止；可用测试铃声检查声音")
+            self.snooze_deadline = None
+            self.alarm["snoozedUntil"] = None
+            if hasattr(self.notifier, "resume"):
+                self.notifier.resume()
+            else:
+                self.notifier.activate(self.alarm["title"], self.alarm["message"])
+            self._sync_alarm_status()
+
+    def _sync_alarm_status(self):
+        status = self.notifier.status() if hasattr(self.notifier, "status") else {
+            "sounding": self.alarm["active"] and self.snooze_deadline is None and self.alarm_settings["volumePercent"] > 0,
+            "soundError": None}
+        self.alarm["soundError"] = status.get("soundError")
+        self.alarm["sounding"] = self.alarm["active"] and self.snooze_deadline is None and self.alarm_settings["volumePercent"] > 0
+        self.alarm["nativeSounding"] = bool(status.get("sounding")) and self.alarm["sounding"]
+
+    def _alarm_tick(self):
+        if self.alarm["active"] and self.snooze_deadline is not None and self.monotonic() >= self.snooze_deadline:
+            self.ring_now()
+        else:
+            self._sync_alarm_status()
+
+    def test_alarm(self):
+        with self.lock:
+            if self.alarm["active"] and self.alarm["kind"] != "test":
+                raise ValueError("当前有真实提醒，请先处理；测试铃声不会覆盖真实提醒")
+            self._alert("test", "课程观察测试提醒", "持续声音测试。点击“我已看到”停止声音。")
+
+    def state(self):
+        with self.lock:
+            self._alarm_tick()
+            self.detector_state = self.detector.process([], now=self.clock())
+            warnings = list(self.detector_state.get("warnings", []))
+            if not self.detector_state.get("coverage", {}).get("valid", 0):
+                warnings.append("尚无有效教学班样本，首次读取将建立人数基线。")
+            if self.scope.get("partial"):
+                warnings.append("当前保留的是部分扫描范围；未出现的教学班不会按零人处理。")
+            self.detector_state["warnings"] = warnings
+            return copy.deepcopy({
+                "running": self.running, "connected": self.peer is not None,
+                "compatible": self.compatible, "protocol": BRIDGE_PROTOCOL,
+                "extensionProtocol": self.extension_protocol, "configMigrated": self.config_migrated,
+                "authPaused": self.auth_paused, "lastSuccess": self.last_success,
+                "lastError": self.last_error, "config": self.config, "detector": self.detector_state,
+                "lastCycle": self.last_cycle, "recovery": self.recovery,
+                "retryInSeconds": max(0, self.next_sample - self.monotonic()) if self.running and not self.pending else None,
+                "scope": self.scope, "alarm": self.alarm, "events": self.events, "token": self.token,
+                "alarmSettings": self.alarm_settings,
+                "baselineReset": self.detector_state.get("baselineReset"),
+                "extensionId": self.extension_id, "version": VERSION,
+                "extensionPath": str(ROOT / "extension"),
+                "pending": {**{key: self.pending[key] for key in
+                                ("id", "startedAt", "accepted_rows", "progressCount", "scanStatus", "lastProgressAt")},
+                            "elapsedSeconds": max(0, self.monotonic() - self.pending["monotonic"])} if self.pending else None,
+            })
+
+    def _merge_event(self, latest):
+        if not isinstance(latest, dict) or not latest.get("id"):
+            return
+        existing = next((event for event in reversed(self.events) if event.get("id") == latest["id"]), None)
+        if existing is None or all(existing.get(key) == value for key, value in latest.items()):
+            return
+        existing.update(copy.deepcopy(latest))
+        self._write_event({"kind": "event_update", "at": self.clock(), "event": latest})
+        if self.alarm.get("eventId") == latest["id"]:
+            for key in ("title", "message"):
+                if key in latest:
+                    self.alarm[key] = latest[key]
+
+    def _process_observations(self, observations):
+        if not isinstance(observations, list) or len(observations) > MAX_OBSERVATIONS:
+            return 0, 1
+        now = self.clock()
+        dispatched_at = self.pending["startedAt"]
+        complete, rejected = [], 0
+        cutoff = (self.detector_state.get("baselineReset") or {}).get("at")
+        for row in observations:
+            if not isinstance(row, dict):
+                rejected += 1
+                continue
+            timestamp = row.get("selectionAt")
+            if cutoff is not None and number(timestamp) and timestamp <= cutoff:
+                # A pending browser batch may arrive after its refresh was
+                # acknowledged. It neither renews a baseline nor fails a scan.
+                self.pending["ignored_rows"] += 1
+                continue
+            limits = {"id": 32, "code": 30, "className": 160, "name": 200, "category": 100}
+            if not all(isinstance(row.get(key), str) and len(row[key]) <= limit for key, limit in limits.items()):
+                rejected += 1
+                continue
+            row_id = row["id"]
+            if not re.fullmatch(r"[A-Fa-f0-9]{32}", row_id) or not re.fullmatch(r"[A-Za-z0-9]{2,30}", row["code"]) or row["code"] not in row["className"]:
+                rejected += 1
+                continue
+            selection = normalize_count(row.get("selection"))
+            display_state = row.get("displayState", "unknown")
+            if not isinstance(display_state, str) or display_state not in {"full", "numeric", "unknown"}:
+                rejected += 1
+                continue
+            display_without_count = display_state in {"full", "unknown"} and row.get("selection") is None
+            if (selection is None and not display_without_count) or not number(timestamp) or not dispatched_at - 5 <= timestamp <= now + 5:
+                rejected += 1
+                continue
+            if row_id not in self.pending["accepted_ids"] and len(self.pending["accepted_ids"]) >= MAX_OBSERVATIONS:
+                rejected += 1
+                continue
+            complete.append({**{key: row[key] for key in limits}, "selection": selection,
+                             "selectionAt": timestamp, "displayState": display_state})
+            self.pending["accepted_ids"].add(row_id)
+        if complete:
+            self.detector_state = self.detector.process(complete, now=now)
+            meaningful = sum(row["selection"] is not None or row["displayState"] == "full" for row in complete)
+            if meaningful:
+                self.last_success = now
+                self.pending["accepted_rows"] += meaningful
+                self.pending["lastProgressAt"] = now
+                if self.last_error and any(
+                    (row["selection"] is not None or row["displayState"] == "full")
+                    and row["selectionAt"] >= self.last_error["at"] for row in complete
+                ):
+                    self.pending["recoveryErrorId"] = self.last_error.get("id")
+                    if self.recovery["readingResumedAt"] is None:
+                        self.recovery["readingResumedAt"] = now
+            event = self.detector_state.get("event")
+            if event:
+                self._alert("global_refresh", event.get("title", "全局刷新已发生"),
+                            event.get("message", "已观察到教学班选课人数下降。"), details=event)
+            self._merge_event(self.detector_state.get("latestEvent"))
+        return sum(row["selection"] is not None or row["displayState"] == "full" for row in complete), rejected
+
+    def _matching_cycle(self, peer, result):
+        return self.compatible and peer is self.peer and self.pending is not None and result.get("id") == self.pending["id"]
+
+    def _auth_error(self, errors):
+        auth = next((error for error in errors if error.get("kind") == "auth"), None)
+        if not auth:
+            return False
+        self.running = False
+        self.auth_paused = True
+        self._cancel_pending(reason="auth", outcome="failed")
+        self._failure("auth", "学校登录已失效，请在浏览器中人工重新登录，然后点击开始。" + str(auth.get("message", ""))[:300])
+        return True
+
+    @staticmethod
+    def _errors(result):
+        errors = result.get("errors", [])
+        if not isinstance(errors, list) or len(errors) > 100 or any(not isinstance(error, dict) for error in errors):
+            return [{"kind": "dom", "message": "扩展返回的错误列表格式不正确"}]
+        return errors
+
+    def receive_progress(self, peer, message):
+        with self.lock:
+            if not self._matching_cycle(peer, message):
+                return False
+            self._accept_progress_metadata(message)
+            errors = self._errors(message)
+            if self._auth_error(errors):
+                return True
+            count, rejected = self._process_observations(message.get("observations", []))
+            if count:
+                self.pending["progressCount"] += 1
+            if rejected:
+                self.pending["invalid_rows"] += rejected
+            self.pending["errors"].extend(errors[:max(0, 100 - len(self.pending["errors"]))])
+            return True
+
+    def receive_result(self, peer, result):
+        with self.lock:
+            if not self._matching_cycle(peer, result):
+                return False
+            self._accept_progress_metadata(result)
+            errors = self._errors(result)
+            observations = result.get("observations", [])
+            if not observations and errors and all(error.get("kind") == "busy" for error in errors):
+                if self.busy_since is None:
+                    self.busy_since = self.monotonic()
+                if self.monotonic() - self.busy_since >= self.config["sampleTimeoutSeconds"]:
+                    self._finish_cycle("failed", "timeout")
+                    self.pending = None
+                    self.running = False
+                    self._failure("timeout", "上一轮查询一直未结束，观察已暂停。请检查专用监测页后重新开始。")
+                else:
+                    self._finish_cycle("partial", "busy")
+                    self.pending = None
+                    self.next_sample = self.monotonic() + 2
+                return True
+            self.busy_since = None
+            if self._auth_error(errors):
+                return True
+            count, rejected = self._process_observations(observations)
+            accepted = self.pending["accepted_rows"]
+            ignored = self.pending["ignored_rows"]
+            rejected += self.pending["invalid_rows"]
+            errors = (errors + self.pending["errors"])[:100]
+            reason = result.get("completionReason", "complete")
+            if not isinstance(reason, str) or reason not in {"complete", "budget"}:
+                errors.append({"kind": "dom", "message": "扩展返回的结束原因无效"})
+                reason = "error"
+            if errors:
+                first = errors[0]
+                kind = first.get("kind", "dom")
+                if not isinstance(kind, str) or kind not in {"network", "dom", "rate_limit", "busy"}:
+                    kind = "dom"
+                self._finish_cycle("failed", "error")
+                self._failure(kind, str(first.get("message", "课程查询未完成"))[:1000])
+            elif rejected:
+                self._finish_cycle("failed", "error")
+                self._failure("dom", "本轮部分教学班数据无效；无效或缺失人数不会记为零。")
+            elif not accepted and not ignored:
+                self._finish_cycle("failed", "budget" if reason == "budget" else "error")
+                self._failure("dom", "本轮查询预算已用尽，仍未取得有效教学班读数；将降低频率重试。"
+                              if reason == "budget" else "本轮没有取得有效教学班人数，未建立或更新基线。")
+            else:
+                partial = reason == "budget" or (isinstance(result.get("scope"), dict) and result["scope"].get("partial") is True)
+                self._finish_cycle("partial" if partial else "complete", reason, partial=partial)
+                self._complete_recovery(self.pending)
+            self.pending = None
+            delay = self.config["intervalSeconds"]
+            if self.failures:
+                transient_first = self.failures == 1 and self.last_error and self.last_error["kind"] in {"dom", "network"}
+                if not transient_first:
+                    delay = min(300, delay * 2 ** min(self.failures, 4))
+            self.next_sample = self.monotonic() + delay
+            return True
+
+    def tick(self):
+        with self.lock:
+            self._alarm_tick()
+            now = self.monotonic()
+            peer = self.peer
+            if peer and now - self.last_pong >= 60:
+                peer.close(1001, "heartbeat timeout")
+                self.disconnect(peer)
+                return
+            if peer and now >= self.next_ping:
+                self.next_ping = now + 20
+                try:
+                    peer.send_json({"type": "ping", "at": self.clock()})
+                except OSError:
+                    self.disconnect(peer)
+                    peer.close()
+                    return
+            if not self.running or not peer or not self.compatible:
+                return
+            if self.pending:
+                if now - self.pending["monotonic"] >= self.config["sampleTimeoutSeconds"]:
+                    self._cancel_pending(reason="timeout", outcome="failed")
+                    self.running = False
+                    self._failure("timeout", "本轮课程查询超时，观察已暂停。请确认浏览器页面后重新开始；旧数据不会当作最新数据。")
+                return
+            if now < self.next_sample:
+                return
+            sample_id = secrets.token_hex(12)
+            self.pending = {"id": sample_id, "startedAt": self.clock(), "monotonic": now,
+                            "accepted_rows": 0, "progressCount": 0, "accepted_ids": set(),
+                            "invalid_rows": 0, "ignored_rows": 0, "errors": [],
+                            "scope": None, "scanStatus": None, "lastProgressAt": None,
+                            "recoveryErrorId": None}
+            try:
+                peer.send_json({"type": "sample", "id": sample_id, "config": copy.deepcopy(self.config)})
+            except OSError:
+                self.disconnect(peer)
+                peer.close()
+
+    def run_scheduler(self):
+        if self.scheduler:
+            return
+        def loop():
+            while not self.closed.wait(0.25):
+                try:
+                    self.tick()
+                except Exception as exc:
+                    with self.lock:
+                        self.running = False
+                        self._cancel_pending(reason="error", outcome="failed")
+                        self._failure("internal", f"本地观察服务异常，已停止：{type(exc).__name__}")
+        self.scheduler = threading.Thread(target=loop, daemon=True, name="watch-scheduler")
+        self.scheduler.start()
+
+    def close(self):
+        self.closed.set()
+        with self.lock:
+            self.running = False
+            if self.peer:
+                self.peer.close(1001, "server shutdown")
+                self.peer = None
+        if self.scheduler:
+            self.scheduler.join(timeout=2)
+        self.notifier.close()
+
+
+class WebSocketError(Exception):
+    pass
+
+
+class WebSocketPeer:
+    def __init__(self, connection, stream):
+        self.connection, self.stream = connection, stream
+        self.write_lock = threading.Lock()
+        self.closed = False
+
+    def send_frame(self, opcode, payload=b""):
+        if self.closed:
+            raise OSError("websocket closed")
+        length = len(payload)
+        header = bytes([0x80 | opcode])
+        if length < 126:
+            header += bytes([length])
+        elif length <= 65535:
+            header += b"\x7e" + struct.pack("!H", length)
+        else:
+            header += b"\x7f" + struct.pack("!Q", length)
+        with self.write_lock:
+            self.connection.sendall(header + payload)
+
+    def send_json(self, value):
+        self.send_frame(1, json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+
+    def _read(self, size):
+        data = self.stream.read(size)
+        if len(data) != size:
+            raise EOFError()
+        return data
+
+    def receive(self):
+        first, second = self._read(2)
+        opcode, length = first & 15, second & 127
+        if not first & 128 or first & 112 or not second & 128:
+            raise WebSocketError("unmasked, fragmented or reserved frame")
+        if length == 126:
+            length = struct.unpack("!H", self._read(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", self._read(8))[0]
+        if length > MAX_FRAME or (opcode >= 8 and length > 125):
+            raise WebSocketError("frame too large")
+        if opcode not in {1, 8, 9, 10}:
+            raise WebSocketError("unsupported opcode")
+        mask = self._read(4)
+        raw = self._read(length)
+        return opcode, bytes(value ^ mask[index % 4] for index, value in enumerate(raw))
+
+    def close(self, code=1000, reason=""):
+        if self.closed:
+            return
+        try:
+            self.send_frame(8, struct.pack("!H", code) + reason.encode("utf-8")[:100])
+        except OSError:
+            pass
+        self.closed = True
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.connection.close()
+        except OSError:
+            pass
+
+
+def strict_json(data):
+    def reject(value):
+        raise ValueError("nonfinite JSON number")
+    value = json.loads(data, parse_constant=reject)
+    if not isinstance(value, dict):
+        raise ValueError("expected object")
+    return value
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CourseWatch/1"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass  # Tokens and request bodies never go into access logs.
+
+    def _local_host(self):
+        return self.headers.get("Host") in self.server.allowed_hosts
+
+    def _same_origin(self, require=False):
+        if not self._local_host():
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in self.server.allowed_origins:
+            return False
+        if require and origin not in self.server.allowed_origins:
+            return False
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return False
+        referer = self.headers.get("Referer")
+        if referer:
+            parts = urlsplit(referer)
+            if f"{parts.scheme}://{parts.netloc}" not in self.server.allowed_origins:
+                return False
+        return True
+
+    def _reply(self, code, value, content_type="application/json; charset=utf-8"):
+        data = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8") if isinstance(value, dict) else value
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/bridge":
+            self._websocket()
+            return
+        if not self._same_origin():
+            self._reply(403, {"error": "same-origin requests only"})
+            return
+        if self.path == "/api/state":
+            self._reply(200, self.server.controller.state())
+            return
+        if self.path == "/assets/alarm.wav":
+            audio_path = ROOT / "assets" / "alarm.wav"
+            if audio_path.is_file():
+                self._reply(200, audio_path.read_bytes(), "audio/wav")
+            else:
+                self._reply(404, {"error": "alarm sound not found"})
+            return
+        path = urlsplit(self.path).path
+        relative = "index.html" if path == "/" else path.removeprefix("/static/") if path.startswith("/static/") else path.lstrip("/")
+        candidate = (self.server.static_root / relative).resolve()
+        if not candidate.is_relative_to(self.server.static_root) or not candidate.is_file():
+            self._reply(404, {"error": "not found"})
+            return
+        types = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+        if candidate.suffix not in types:
+            self._reply(404, {"error": "not found"})
+            return
+        self._reply(200, candidate.read_bytes(), types[candidate.suffix])
+
+    def do_POST(self):
+        if not self._same_origin(require=True) or not self.server.controller.authenticated(self.headers.get("X-Watch-Token")):
+            self.close_connection = True
+            self._reply(403, {"error": "origin or pairing token rejected"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get("Transfer-Encoding") or length < 0 or length > MAX_BODY:
+                raise ValueError("invalid body size")
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                raise ValueError("application/json required")
+            self.connection.settimeout(5)
+            payload = strict_json(self.rfile.read(length) or b"{}")
+            self.connection.settimeout(10)
+            controller = self.server.controller
+            if self.path == "/api/quit":
+                if payload:
+                    raise ValueError("this command does not accept parameters")
+                controller.stop()
+                controller.acknowledge()
+                self._reply(200, {"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            elif self.path == "/api/config":
+                controller.configure(payload.get("config", payload))
+            elif self.path == "/api/alarm-settings":
+                controller.set_alarm_settings(payload)
+            elif self.path == "/api/ack-refresh":
+                if set(payload) != {"eventId"}:
+                    raise ValueError("刷新确认只接受 eventId")
+                controller.acknowledge_refresh(payload["eventId"])
+            elif self.path == "/api/snooze":
+                if set(payload) != {"seconds"}:
+                    raise ValueError("稍后提醒只接受 seconds")
+                controller.snooze(payload["seconds"])
+            elif self.path in {"/api/start", "/api/stop", "/api/ack", "/api/test-alarm", "/api/ring-now"}:
+                if payload:
+                    raise ValueError("this command does not accept parameters")
+                {"/api/start": controller.start, "/api/stop": controller.stop,
+                 "/api/ack": controller.acknowledge, "/api/test-alarm": controller.test_alarm,
+                 "/api/ring-now": controller.ring_now}[self.path]()
+            else:
+                self._reply(404, {"error": "unknown command"})
+                return
+            self._reply(200, {"ok": True, **controller.state()})
+        except (ValueError, TypeError, UnicodeError, socket.timeout) as exc:
+            self.close_connection = True
+            self._reply(400, {"error": str(exc)[:300]})
+
+    def _websocket(self):
+        origin = self.headers.get("Origin", "")
+        extension = re.fullmatch(r"chrome-extension://([a-p]{32})", origin)
+        try:
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            valid_key = len(base64.b64decode(key, validate=True)) == 16
+        except (ValueError, TypeError):
+            valid_key = False
+        if (not self._local_host() or not extension or not valid_key
+                or self.headers.get("Upgrade", "").lower() != "websocket"
+                or "upgrade" not in {item.strip().lower() for item in self.headers.get("Connection", "").split(",")}
+                or self.headers.get("Sec-WebSocket-Version") != "13"):
+            self._reply(403, {"error": "invalid extension websocket handshake"})
+            return
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()).decode("ascii")
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        peer = WebSocketPeer(self.connection, self.rfile)
+        controller = self.server.controller
+        registered = False
+        try:
+            self.connection.settimeout(5)
+            opcode, payload = peer.receive()
+            if opcode != 1 or len(payload) > 4096:
+                raise WebSocketError("hello required")
+            hello = strict_json(payload)
+            if hello.get("type") != "hello" or not controller.authenticated(hello.get("token")):
+                peer.close(1008, "authentication failed")
+                return
+            self.connection.settimeout(None)
+            controller.connect(peer, extension.group(1), hello.get("protocol"))
+            registered = True
+            peer.send_json({"type": "hello_ack", "connected": True, "compatible": controller.compatible,
+                            "protocol": BRIDGE_PROTOCOL, "version": VERSION,
+                            "message": "" if controller.compatible else "扩展版本不兼容，请重新加载课程观察扩展。"})
+            while not peer.closed:
+                opcode, payload = peer.receive()
+                if opcode == 8:
+                    break
+                if opcode == 9:
+                    peer.send_frame(10, payload)
+                    continue
+                if opcode == 10:
+                    controller.heartbeat(peer)
+                    continue
+                message = strict_json(payload)
+                kind = message.get("type")
+                if kind == "sample_result":
+                    controller.receive_result(peer, message)
+                elif kind == "sample_progress":
+                    controller.receive_progress(peer, message)
+                elif kind == "pong":
+                    controller.heartbeat(peer)
+                elif kind == "ping":
+                    controller.heartbeat(peer)
+                    peer.send_json({"type": "pong", "at": controller.clock()})
+                else:
+                    raise WebSocketError("unsupported command")
+        except (WebSocketError, ValueError, UnicodeError):
+            peer.close(1008, "invalid bridge message")
+        except (OSError, EOFError):
+            pass
+        finally:
+            if registered:
+                controller.disconnect(peer)
+            peer.close()
+
+
+class WatchServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 16
+
+    def __init__(self, controller, port=17321, static_root=None):
+        self.controller = controller
+        self.static_root = Path(static_root or ROOT / "static").resolve()
+        self.slots = threading.BoundedSemaphore(32)
+        super().__init__(("127.0.0.1", port), Handler)
+        actual_port = self.server_address[1]
+        self.allowed_hosts = {f"127.0.0.1:{actual_port}", f"localhost:{actual_port}"}
+        self.allowed_origins = {f"http://{host}" for host in self.allowed_hosts}
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(10)
+        return connection, address
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            request.close()
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="交大课程只读观察服务（仅本机）")
+    parser.add_argument("--no-audio", action="store_true", help="禁用重复提示音，保留本地状态及系统通知")
+    args = parser.parse_args()
+    def stop_signal(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop_signal)
+    controller = Controller(runtime=ROOT / "runtime", notifier=NativeAlarm(no_audio=args.no_audio))
+    server = None
+    try:
+        server = WatchServer(controller)
+        controller.run_scheduler()
+        print("课程观察服务：http://127.0.0.1:17321（连接扩展后，手动点击开始）", flush=True)
+        server.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        controller.close()
+        if server:
+            server.server_close()
+
+
+if __name__ == "__main__":
+    main()

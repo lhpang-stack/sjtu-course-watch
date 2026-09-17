@@ -1,0 +1,25 @@
+# Local sessions, pairing credentials, configuration and observation history
+runtime/
+.env
+.env.*
+!.env.example
+*.log
+*.pid
+
+# Python and JavaScript development artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Distribution and local editor files
+dist/
+build/
+*.zip
+.DS_Store
+.idea/
+.vscode/

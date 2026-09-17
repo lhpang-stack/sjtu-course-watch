@@ -1,0 +1,452 @@
+'use strict';
+
+// The actual reader runs in a Node VM. No browser, school requests, or real timers.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+class FakeClock {
+  constructor(now = 1_000_000) {
+    this.now = now;
+    this.sequence = 0;
+    this.timers = new Map();
+    const clock = this;
+    this.Date = class extends Date {
+      constructor(...args) { super(...(args.length ? args : [clock.now])); }
+      static now() { return clock.now; }
+    };
+  }
+  schedule(callback, delay, repeat, args) {
+    const id = ++this.sequence;
+    this.timers.set(id, {id, callback, at: this.now + Math.max(0, Number(delay) || 0), repeat, args});
+    return id;
+  }
+  setTimeout = (callback, delay, ...args) => this.schedule(callback, delay, 0, args);
+  setInterval = (callback, delay, ...args) => this.schedule(callback, delay, Math.max(1, Number(delay) || 0), args);
+  clearTimeout = id => this.timers.delete(id);
+  clearInterval = id => this.timers.delete(id);
+  jump(ms) {
+    assert.ok(ms >= 0, 'Virtual time must move forward');
+    this.now += ms;
+  }
+  async microtasks(turns = 100) {
+    for (let index = 0; index < turns; index++) await Promise.resolve();
+  }
+  async flush() {
+    await this.microtasks();
+    for (let guard = 0; guard < 10_000; guard++) {
+      const timer = [...this.timers.values()].filter(item => item.at <= this.now)
+        .sort((a, b) => a.at - b.at || a.id - b.id)[0];
+      if (!timer) { await this.microtasks(); return; }
+      if (timer.repeat) timer.at = this.now + timer.repeat;
+      else this.timers.delete(timer.id);
+      timer.callback(...timer.args);
+      await this.microtasks();
+    }
+    throw new Error('Virtual timer callback loop exceeded limit');
+  }
+  async advance(ms) {
+    const end = this.now + ms;
+    await this.flush();
+    for (let guard = 0; guard < 10_000; guard++) {
+      const next = Math.min(...[...this.timers.values()].map(item => item.at));
+      if (next > end) break;
+      this.now = Math.max(this.now, next);
+      await this.flush();
+    }
+    this.now = end;
+    await this.flush();
+  }
+}
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return {promise, resolve, reject};
+}
+
+function tracked(promise) {
+  const state = {settled: false, value: undefined, error: undefined};
+  state.promise = promise.then(value => { state.settled = true; state.value = value; return value; }, error => {
+    state.settled = true; state.error = error;
+  });
+  return state;
+}
+
+function classDefinition(index, selection = 20) {
+  return {id: index.toString(16).padStart(32, '0').toUpperCase(), selection};
+}
+
+function makeHarness(options = {}) {
+  const clock = new FakeClock();
+  const calls = [], clicks = [], batches = [], events = [], observers = new Set();
+  const pages = options.pages || [[classDefinition(1)], [classDefinition(2)]];
+  let rows = [], nextPage = 0, marker = 0, activeId = 'tab_kklx_test', listener;
+  let sendHandler = options.sendHandler;
+  class Element {
+    constructor(selector, textContent = '') {
+      this.selector = selector;
+      this.textContent = textContent;
+      this.isConnected = true;
+      this.nodeType = 1;
+      this.style = {display: 'block', visibility: 'visible'};
+      this.disabled = false;
+      this.readOnly = false;
+      this.attributes = {};
+    }
+    getClientRects() { return this.style.display === 'none' || this.style.visibility === 'hidden' ? [] : [{}]; }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    matches(selector) { return selector === this.selector; }
+    closest() { return null; }
+    dispatchEvent(event) { events.push({type: event.type, at: clock.now}); return true; }
+    click() {
+      const kind = this === reset ? 'reset' : this === query ? 'query' : this === more ? 'more' : 'category';
+      clicks.push({kind, at: clock.now});
+      const applyDefault = () => {
+        if (kind === 'category') { activeId = this.id; rows = []; nextPage = 0; }
+        if (kind === 'query') { rows = (pages[0] || []).map(makeRow); nextPage = 1; }
+        if (kind === 'more') { rows.push(...(pages[nextPage] || []).map(makeRow)); nextPage++; }
+        notify();
+      };
+      if (options.onClick) options.onClick(kind, harness, applyDefault);
+      else applyDefault();
+    }
+  }
+  class Input extends Element {
+    constructor() { super('input[name="searchInput"]'); this.tagName = 'INPUT'; this.type = 'text'; this._value = 'old filter'; }
+    get value() { return this._value; }
+    set value(value) { this._value = value; }
+  }
+  class Observer {
+    constructor(callback) { this.callback = callback; this.active = false; observers.add(this); }
+    observe() { this.active = true; }
+    disconnect() { this.active = false; }
+  }
+  function notify(mutations = []) {
+    for (const observer of observers) if (observer.active) observer.callback(mutations);
+  }
+  function makeRow(definition) {
+    const count = new Element('font.jxbrs', String(definition.selection));
+    const numeric = new Element('td.rsxx', definition.selection + '/100');
+    const full = new Element('td.full', '已满'); full.style.display = 'none';
+    const className = new Element('td.jxbmc', '(2026-2027-1)-TEST1000-' + definition.id.slice(-4));
+    const title = new Element('.kcmc a', '测试课程');
+    const panel = {querySelector: selector => selector === '.kcmc a' ? title : null};
+    const row = {
+      id: 'tr_' + definition.id,
+      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className})[selector] || null,
+      closest: selector => selector === '.panel' ? panel : null,
+    };
+    count.closest = selector => selector === 'font.jxbrs' ? count : selector === 'tr.body_tr' ? row : null;
+    return row;
+  }
+  const tab = new Element('a[role="tab"][id^="tab_kklx_"]', '公共选修课');
+  tab.id = 'tab_kklx_test';
+  tab.parentElement = {classList: {contains: value => value === 'active' && activeId === tab.id}};
+  const reset = new Element('button[name="reset"]', '重置条件');
+  const query = new Element('button[name="query"]', '查询');
+  const input = new Input();
+  const more = new Element('#more a', '点此查看更多');
+  const document = {
+    documentElement: {}, title: '自主选课', body: {innerText: ''},
+    querySelector: selector => selector === 'tr.body_tr' ? rows[0] || null : null,
+    querySelectorAll: selector => ({
+      'a[role="tab"][id^="tab_kklx_"]': [tab],
+      'button[name="reset"]': [reset],
+      'button[name="query"]': [query],
+      'input[name="searchInput"]': [input],
+      'input': [input],
+      'tr.body_tr': rows,
+      '#more a': nextPage > 0 && nextPage < pages.length ? [more] : [],
+    })[selector] || [],
+    getElementById: id => id === tab.id ? tab : null,
+  };
+  function defaultSend(message) {
+    if (message.type === 'watch_scan_status') return {ok: true};
+    if (message.type === 'watch_network_mark') return {ok: true, idle: true, marker: ++marker};
+    if (message.type === 'watch_network_status') return {ok: true, complete: true};
+    if (message.type === 'watch_batch') { batches.push(message); return {ok: true}; }
+    throw new Error('Unexpected runtime request: ' + message.type);
+  }
+  const harness = {
+    clock, calls, clicks, batches, events, observers, document, tab, reset, query, input, more,
+    get rows() { return rows; },
+    get nextPage() { return nextPage; },
+    get activeObservers() { return [...observers].filter(observer => observer.active).length; },
+    setSendHandler(handler) { sendHandler = handler; },
+    notify,
+    dispatch(message) {
+      return tracked(new Promise(resolve => listener(message, {id: 'deadline-test'}, resolve)));
+    },
+    scan(id = 'scan-test', config = {}, deadlineMs = 20_000) {
+      return this.dispatch({type: 'watch_scan', role: 'selection', opId: id, deadlineAt: clock.now + deadlineMs,
+        config: {sampleTimeoutSeconds: 180, categoriesAll: true, ...config}});
+    },
+    abort(id = 'scan-test') { return this.dispatch({type: 'watch_abort', opId: id}); },
+    clickCount(kind) { return clicks.filter(click => click.kind === kind).length; },
+  };
+  const context = vm.createContext({
+    document, location: {hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
+    Date: clock.Date, getComputedStyle: element => element.style, HTMLInputElement: Input,
+    Event: class { constructor(type) { this.type = type; } }, MutationObserver: Observer,
+    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval, clearInterval: clock.clearInterval, queueMicrotask,
+    chrome: {runtime: {id: 'deadline-test', onMessage: {addListener(callback) { listener = callback; }},
+      sendMessage(message) {
+        calls.push({message, at: clock.now});
+        try { return Promise.resolve(sendHandler ? sendHandler(message, harness, defaultSend) : defaultSend(message)); }
+        catch (error) { return Promise.reject(error); }
+      },
+    }},
+  });
+  const source = fs.readFileSync(path.join(__dirname, 'reader.js'), 'utf8')
+    .replace('  chrome.runtime.onMessage.addListener',
+      '  globalThis.testHooks = {scanSelection, waitFor, startCategory, runtimeRequest: typeof runtimeRequest === "function" ? runtimeRequest : null};\n  chrome.runtime.onMessage.addListener');
+  vm.runInContext(source, context, {filename: 'reader.js'});
+  harness.hooks = context.testHooks;
+  return harness;
+}
+
+const tests = [];
+function test(name, run) { tests.push({name, run}); }
+
+test('Virtual clock separates wall-time jumps from timer delivery', async () => {
+  const clock = new FakeClock();
+  let delivered = false;
+  clock.setTimeout(() => { delivered = true; }, 10);
+  clock.jump(20);
+  await clock.microtasks();
+  assert.equal(delivered, false);
+  assert.equal(clock.Date.now(), 1_000_020);
+  await clock.flush();
+  assert.equal(delivered, true);
+});
+
+function assertBudget(result, expectedStep) {
+  assert.equal(result.settled, true, 'Reader should finish within its shared deadline');
+  assert.equal(result.error, undefined);
+  assert.equal(result.value.ok, true);
+  assert.equal(result.value.value.completionReason, 'budget');
+  assert.equal(result.value.value.scope.partial, true);
+  assert.equal(result.value.value.errors.length, 0, 'Normal budget completion is not a network/DOM error');
+  assert.ok(['category', 'reset', 'query', 'more', 'publish', 'finish'].includes(result.value.value.scanStatus.step),
+    'Budget completion retains the last actual step for diagnostics');
+  if (expectedStep) assert.equal(result.value.value.scanStatus.step, expectedStep, 'Diagnostics retain the actual unfinished step');
+}
+
+test('Reset, input, and query waits share one absolute deadline', async () => {
+  const harness = makeHarness();
+  harness.reset.disabled = harness.input.disabled = harness.query.disabled = true;
+  harness.clock.setTimeout(() => { harness.reset.disabled = false; harness.notify(); }, 8_000);
+  harness.clock.setTimeout(() => { harness.input.disabled = false; harness.notify(); }, 16_000);
+  harness.clock.setTimeout(() => { harness.query.disabled = false; harness.notify(); }, 24_000);
+  const result = harness.scan();
+  await harness.clock.advance(20_000);
+  assertBudget(result, 'query');
+  assert.equal(harness.clickCount('reset'), 1);
+  assert.equal(harness.input.value, '');
+  assert.equal(harness.clickCount('query'), 0, 'A ready control after the shared deadline must not be clicked');
+  assert.equal(harness.batches.length, 0);
+  assert.equal(harness.activeObservers, 0);
+  await harness.clock.advance(10_000);
+  assert.equal(harness.clickCount('query'), 0);
+  assert.equal(harness.batches.length, 0);
+});
+
+for (const type of ['watch_scan_status', 'watch_network_mark', 'watch_network_status', 'watch_batch']) {
+  test('A stalled ' + type + ' resolves as partial budget completion', async () => {
+    const gate = deferred();
+    const harness = makeHarness({sendHandler(message, current, fallback) {
+      return message.type === type ? gate.promise : fallback(message);
+    }});
+    const result = harness.scan('stalled-' + type, {}, 10_000);
+    await harness.clock.flush();
+    assert.ok(harness.calls.some(call => call.message.type === type), 'Expected the selected runtime request to be reached');
+    assert.equal(result.settled, false);
+    await harness.clock.advance(10_000);
+    assertBudget(result, {watch_scan_status: 'category', watch_network_mark: 'reset', watch_network_status: 'query', watch_batch: 'publish'}[type]);
+    const clickCount = harness.clicks.length;
+    const batchCount = harness.batches.length;
+    gate.resolve({ok: true, idle: true, marker: 99, complete: true});
+    await harness.clock.flush();
+    assert.equal(harness.clicks.length, clickCount, 'Late runtime replies cannot resume expired UI actions');
+    assert.equal(harness.batches.length, batchCount, 'Late runtime replies cannot publish another batch');
+    assert.equal(harness.activeObservers, 0);
+    assert.equal(harness.clock.timers.size, 0, 'A settled scan cleans up its timers');
+  });
+}
+
+test('A late message reply is rejected even while deadline timers are throttled', async () => {
+  const gate = deferred();
+  const harness = makeHarness({sendHandler(message, current, fallback) {
+    return message.type === 'watch_network_mark' ? gate.promise : fallback(message);
+  }});
+  const result = harness.scan('throttled-reply');
+  await harness.clock.flush();
+  assert.equal(result.settled, false);
+  assert.ok(harness.calls.some(call => call.message.type === 'watch_network_mark'));
+  harness.clock.jump(25_000);
+  gate.resolve({ok: true, idle: true, marker: 7});
+  await harness.clock.microtasks();
+  assertBudget(result, 'reset');
+  assert.equal(harness.clicks.length, 0, 'The message continuation must check the wall-clock deadline before clicking');
+  assert.equal(harness.batches.length, 0);
+  await harness.clock.flush();
+  assert.equal(harness.clicks.length, 0);
+});
+
+test('A late getter cannot succeed past a per-step timeout with timers still delayed', async () => {
+  const harness = makeHarness();
+  const gate = deferred();
+  const operation = {id: 'slow-getter', cancelled: false, deadlineAt: harness.clock.now + 50_000};
+  const result = tracked(harness.hooks.waitFor(operation, () => gate.promise, 'step timeout', 1_000));
+  await harness.clock.microtasks();
+  harness.clock.jump(1_001);
+  gate.resolve({ready: true});
+  await harness.clock.microtasks();
+  assert.equal(result.settled, true);
+  assert.equal(result.error?.kind, 'dom');
+  assert.equal(result.error?.message, 'step timeout');
+  assert.equal(harness.activeObservers, 0);
+  assert.equal(harness.clock.timers.size, 0);
+});
+
+test('Cancellation interrupts a stalled message and late replies cannot touch the next scan', async () => {
+  const gate = deferred();
+  let stall = true;
+  const harness = makeHarness({pages: [[classDefinition(1)]], sendHandler(message, current, fallback) {
+    return stall && message.type === 'watch_network_mark' ? gate.promise : fallback(message);
+  }});
+  const cancelled = harness.scan('cancel-me', {}, 150_000);
+  await harness.clock.flush();
+  assert.ok(harness.calls.some(call => call.message.type === 'watch_network_mark'));
+  const before = harness.clock.now;
+  const abort = harness.abort('cancel-me');
+  await harness.clock.microtasks();
+  assert.equal(abort.value.ok, true);
+  assert.equal(cancelled.settled, true, 'Abort must settle without waiting for a stalled runtime message');
+  const failureKind = cancelled.value.ok ? cancelled.value.value.errors[0]?.kind : cancelled.value.kind;
+  assert.equal(failureKind, 'busy');
+  assert.equal(harness.clock.now, before, 'Cancellation requires no timer advance');
+  assert.equal(harness.clicks.length, 0);
+  assert.equal(harness.batches.length, 0);
+  stall = false;
+  const restarted = harness.scan('next-scan');
+  await harness.clock.flush();
+  assert.equal(restarted.value?.ok, true, 'Cancelled activeOperation must release the reader for a new scan');
+  assert.equal(restarted.value.value.completionReason, 'complete');
+  const clicks = harness.clicks.length;
+  const batches = harness.batches.length;
+  gate.resolve({ok: true, idle: true, marker: 44});
+  await harness.clock.flush();
+  assert.equal(harness.clicks.length, clicks);
+  assert.equal(harness.batches.length, batches);
+  assert.ok(harness.batches.every(batch => batch.opId === 'next-scan'));
+  assert.equal(harness.activeObservers, 0);
+});
+
+test('Budget completion between pages resumes without refreshing old row timestamps', async () => {
+  const pages = Array.from({length: 6}, (_, index) => [classDefinition(index + 1, 20 + index)]);
+  let cutOff = true;
+  const harness = makeHarness({pages, sendHandler(message, current, fallback) {
+    if (cutOff && message.type === 'watch_scan_status' && message.scanStatus.step === 'more' && current.batches.length === 3) {
+      cutOff = false;
+      current.clock.jump(20_000);
+    }
+    return fallback(message);
+  }});
+  const first = harness.scan('first-pages');
+  await harness.clock.flush();
+  assertBudget(first, 'more');
+  assert.equal(harness.batches.length, 3);
+  assert.equal(harness.clickCount('query'), 1);
+  assert.equal(harness.clickCount('more'), 2);
+  const firstReadings = harness.batches.flatMap(batch => batch.observations).map(row => ({id: row.id, at: row.selectionAt}));
+  assert.equal(firstReadings.length, 3);
+  harness.clock.jump(1_000);
+  const second = harness.scan('remaining-pages');
+  await harness.clock.flush();
+  assert.equal(second.value?.ok, true);
+  assert.equal(second.value.value.completionReason, 'complete');
+  assert.equal(second.value.value.scope.partial, false);
+  assert.equal(harness.clickCount('query'), 1, 'Clean continuation must not re-query the already loaded list');
+  assert.equal(harness.clickCount('more'), 5);
+  const secondReadings = harness.batches.filter(batch => batch.opId === 'remaining-pages').flatMap(batch => batch.observations);
+  assert.equal(secondReadings.length, 3);
+  assert.equal(new Set(harness.batches.flatMap(batch => batch.observations.map(row => row.id))).size, 6);
+  assert.ok(secondReadings.every(row => !firstReadings.some(previous => previous.id === row.id)), 'Append batches contain only new DOM rows');
+  assert.ok(secondReadings.every(row => row.selectionAt > firstReadings[0].at));
+  assert.equal(harness.activeObservers, 0);
+});
+
+test('An older in-flight request prevents all new reset/query clicks until idle', async () => {
+  let idle = false;
+  const harness = makeHarness({pages: [[classDefinition(1)]], sendHandler(message, current, fallback) {
+    if (message.type === 'watch_network_mark' && !idle) return {ok: true, idle: false, marker: 0};
+    return fallback(message);
+  }});
+  const result = harness.scan('await-old-request');
+  await harness.clock.advance(5_000);
+  assert.equal(result.settled, false);
+  assert.equal(harness.clicks.length, 0, 'Even reset must wait for the previous request to settle');
+  assert.equal(harness.batches.length, 0);
+  idle = true;
+  harness.notify();
+  await harness.clock.flush();
+  assert.equal(result.value?.ok, true);
+  assert.equal(result.value.value.completionReason, 'complete');
+  assert.equal(harness.clickCount('reset'), 1);
+  assert.equal(harness.clickCount('query'), 1);
+  assert.ok(harness.clicks.every(click => click.at >= 1_005_000));
+});
+
+test('A timed-out append is re-queried only after the old request finishes', async () => {
+  let oldPending = false, delayed = false;
+  const harness = makeHarness({
+    pages: [[classDefinition(1)], [classDefinition(2)]],
+    onClick(kind, current, applyDefault) {
+      if (kind === 'more' && !delayed) {
+        oldPending = delayed = true;
+        current.clock.setTimeout(() => { oldPending = false; applyDefault(); }, 15_000);
+      } else applyDefault();
+    },
+    sendHandler(message, current, fallback) {
+      if (message.type === 'watch_network_mark' && oldPending) return {ok: true, idle: false, marker: 0};
+      if (message.type === 'watch_network_status' && oldPending) return {ok: true, complete: false};
+      return fallback(message);
+    },
+  });
+  const first = harness.scan('expired-append', {}, 10_000);
+  await harness.clock.advance(10_000);
+  assertBudget(first, 'more');
+  assert.equal(harness.clickCount('query'), 1);
+  assert.equal(harness.clickCount('more'), 1);
+  assert.equal(harness.batches.length, 1);
+  const second = harness.scan('fresh-after-append');
+  await harness.clock.advance(4_000);
+  assert.equal(second.settled, false);
+  assert.equal(harness.clickCount('reset'), 1);
+  assert.equal(harness.clickCount('query'), 1);
+  await harness.clock.advance(1_000);
+  assert.equal(second.value?.ok, true);
+  assert.equal(second.value.value.completionReason, 'complete');
+  assert.equal(harness.clickCount('query'), 2, 'An interrupted append invalidates continuation and forces a fresh query');
+  const oldReadings = harness.batches.filter(batch => batch.opId === 'expired-append').flatMap(batch => batch.observations);
+  const newReadings = harness.batches.filter(batch => batch.opId === 'fresh-after-append').flatMap(batch => batch.observations);
+  assert.equal(oldReadings.length, 1, 'The old operation cannot publish its late append');
+  assert.equal(newReadings.length, 2, 'The next operation obtains both rows through its own fresh query and append');
+  assert.ok(newReadings.every(row => row.selectionAt === 1_015));
+  assert.equal(harness.clock.timers.size, 0);
+  assert.equal(harness.activeObservers, 0);
+});
+
+(async () => {
+  let passed = 0;
+  for (const {name, run} of tests) {
+    await run();
+    passed++;
+    console.log('PASS:', name);
+  }
+  console.log(JSON.stringify({tests: tests.length, passed, failed: tests.length - passed, realTimers: false, browserRequests: false}));
+})().catch(error => { console.error(error); process.exitCode = 1; });
