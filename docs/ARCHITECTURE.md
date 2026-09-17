@@ -2,6 +2,8 @@
 
 本文描述当前 1.1.3 实现。后续的个人目录、范围选择与目标监测设计见 [产品需求](PRODUCT_REQUIREMENTS.md) 和 [个人课程目录方案](PERSONAL_CATALOG.md)，尚未接入下面的数据链路。
 
+**产品整体定位为可独立部署的软件系统，至少支持 macOS/Windows。** 浏览器扩展属于网页连接组件。Mac 是当前实现和验证环境，目标架构需从现在分离共享核心、平台服务、浏览器连接与安装分发；详见 [部署与分发要求](DEPLOYMENT_REQUIREMENTS.md)。
+
 ```mermaid
 flowchart LR
     Page[学校选课页面] --> Reader[reader.js 页面读取]
