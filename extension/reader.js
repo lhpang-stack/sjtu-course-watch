@@ -2,7 +2,7 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.0.3';
+  const VERSION = '2.0.4';
   const PROTOCOL = 'catalog_monitor_v2';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
@@ -125,12 +125,12 @@
     if (operation) operation.uiPending = true;
     element.click();
   }
-  async function networkMark(operation) {
+  async function networkMark(operation, duration = 18000) {
     const reply = await waitFor(operation, async () => {
       const answer = await runtimeRequest(operation, {type: 'watch_network_mark'});
       if (!answer?.ok) throw fail(answer?.kind || 'network', answer?.message || '无法确认监测页归属，请从控制台重新开始。');
       return answer.idle ? answer : null;
-    }, '上一项页面查询尚未完成，暂不启动新查询。');
+    }, '上一项页面查询尚未完成，暂不启动新查询。', duration);
     return reply.marker;
   }
   async function networkStatus(operation, marker) {
@@ -359,12 +359,17 @@
     return matches[0] || null;
   }
   function detailDiagnostic(category, key, title, originalPanel) {
+    const prefix = `${category.label.slice(0, 40)} · 课程“${title.slice(0, 60)}”详情未就绪`;
     let panel;
     try { panel = currentPanel(category, key, true); }
-    catch (error) { return `课程“${title}”详情未就绪：${error.message}`; }
-    if (!panel) return `课程“${title}”详情未就绪：${originalPanel.isConnected === false ? '原卡片已被替换，' : ''}当前分类中尚无对应卡片。`;
+    catch (error) { return `${prefix}：${error.message}`; }
+    if (!panel) return `${prefix}：${originalPanel.isConnected === false ? '原卡片已被替换，' : ''}当前分类中尚无对应卡片。`;
+    const link = panel.querySelector('.kc_head a.expand_close');
+    const body = panel.querySelector('.panel-body');
+    const marker = link?.classList.contains('close1') ? 'close1（展开）' : link?.classList.contains('expand1') ? 'expand1（折叠）' : '未知';
+    const state = `标记 ${marker}；详情容器 ${body ? getComputedStyle(body).display : '不存在'}`;
     const rows = Array.from(panel.querySelectorAll('tr.body_tr'));
-    if (!rows.length) return `课程“${title}”详情未就绪：当前课程卡片有 0 个教学班行。`;
+    if (!rows.length) return `${prefix}：${state}；当前有 0 个教学班行。`;
     const problems = new Set();
     for (const row of rows) {
       if (!visible(row)) problems.add(row.isConnected === false ? '教学班行已脱离页面' : '教学班行不可见');
@@ -375,39 +380,83 @@
         else if (['undefined', 'null'].includes(String(cell.innerText ?? cell.textContent ?? '').trim())) problems.add(`${label}字段未加载`);
       }
     }
-    return `课程“${title}”详情未就绪：当前有 ${rows.length} 个教学班行；${[...problems].join('、') || '本次查询未在时限内完成确认'}。`;
+    return `${prefix}：${state}；当前有 ${rows.length} 个教学班行；${[...problems].join('、') || '本次查询未在时限内完成确认'}。`;
   }
   async function expandDetails(operation, panel, category) {
-    await setStep(operation, category, 'details');
     const key = panelKey(panel), title = courseTitle(panel);
     const originalPanel = panel;
+    const detailUntil = Math.min(operation.deadlineAt ?? Infinity, Date.now() + 18000);
+    const timeoutError = () => fail('dom', detailDiagnostic(category, key, title, originalPanel));
+    const remaining = () => {
+      checkPage(operation);
+      if (Date.now() >= detailUntil) throw timeoutError();
+      return detailUntil - Date.now();
+    };
+    const mark = () => bounded(operation, () => networkMark(operation, remaining()), detailUntil, timeoutError);
+    const readyRows = (current, requireCapacity = false) => {
+      const rows = panelRows(current);
+      return rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete &&
+        (!requireCapacity || count(row.querySelector('font.jxbrl'), true) !== null)) ? rows : null;
+    };
+    const collapsed = current => {
+      const link = current.querySelector('.kc_head a.expand_close');
+      const body = current.querySelector('.panel-body');
+      const rows = panelRows(current);
+      return !!link && visible(link) && link.classList.contains('expand1') && !link.classList.contains('close1') &&
+        !!body && body.isConnected && getComputedStyle(body).display === 'none' && rows.length > 0 && rows.every(row => !visible(row));
+    };
+    await bounded(operation, () => setStep(operation, category, 'details'), detailUntil, timeoutError);
+    remaining();
     panel = currentPanel(category, key);
-    let rows = panelRows(panel);
-    if (rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete && count(row.querySelector('font.jxbrl'), true) !== null)) return rows;
+    let rows = readyRows(panel, true);
+    if (rows) return rows;
     let link = panel.querySelector('.kc_head a.expand_close');
     // close1 is the school's expanded marker. Do not collapse an already expanded, incomplete card.
     if (!link?.classList.contains('close1')) {
-      const marker = await networkMark(operation);
+      const marker = await mark();
       // The first card can auto-expand while the network becomes idle. Recheck
       // the live card and its state after that await; an earlier decision could
       // click a detached link or collapse the newly expanded card.
       panel = currentPanel(category, key);
-      rows = panelRows(panel);
-      if (rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete && count(row.querySelector('font.jxbrl'), true) !== null)) return rows;
+      rows = readyRows(panel, true);
+      if (rows) return rows;
       link = panel.querySelector('.kc_head a.expand_close');
       if (!link?.classList.contains('close1')) {
+        remaining();
         safeClick(link, 'details', operation);
-        await waitFor(operation, async () => (await networkStatus(operation, marker)).complete, `课程“${title}”的详情查询未完成。`);
+        await waitFor(operation, async () => (await networkStatus(operation, marker)).complete,
+          () => detailDiagnostic(category, key, title, originalPanel), remaining());
       }
     }
-    return waitFor(operation, () => {
-      // The school's details response can replace the entire card, not just its rows.
-      // Resolve the same course within the active category on every observation.
-      const current = currentPanel(category, key, true);
-      if (!current) return null;
-      const fresh = panelRows(current);
-      return fresh.length && fresh.every(row => visible(row) && courseRow(row, category).detailsComplete) ? fresh : null;
-    }, () => detailDiagnostic(category, key, title, originalPanel));
+    let collapsedSince = null, reopened = false;
+    while (true) {
+      const result = await waitFor(operation, () => {
+        // This getter only observes. A timed-out asynchronous wait must never
+        // leave behind a click that can run after another course has started.
+        const current = currentPanel(category, key, true);
+        if (!current) { collapsedSince = null; return null; }
+        const rows = readyRows(current);
+        if (rows) return {rows};
+        if (!collapsed(current)) { collapsedSince = null; return null; }
+        if (collapsedSince === null) collapsedSince = Date.now();
+        return Date.now() - collapsedSince >= 800 ? {collapsed: true} : null;
+      }, () => detailDiagnostic(category, key, title, originalPanel), remaining());
+      if (result.rows) return result.rows;
+      if (reopened) throw fail('dom', detailDiagnostic(category, key, title, originalPanel) + ' 已补展开一次，不再重复点击。');
+      await mark();
+      remaining();
+      panel = currentPanel(category, key);
+      rows = readyRows(panel);
+      if (rows) return rows;
+      if (collapsed(panel)) {
+        remaining();
+        reopened = true;
+        safeClick(panel.querySelector('.kc_head a.expand_close'), 'details', operation);
+        // Restoring the visibility of details already queried in this sample
+        // may use no new request. It cannot restart the shared 18-second budget.
+      }
+      collapsedSince = null;
+    }
   }
   async function startCategory(operation, category, keyword = '') {
     await setStep(operation, category, 'category');

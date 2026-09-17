@@ -1,4 +1,4 @@
-交大选课观察台 2.0.3 · Mac 试用包
+交大选课观察台 2.0.4 · Mac 试用包
 
 1. 解压后，把 SJTU Course Watch.app 拖到 Applications（应用程序）。
 2. 双击应用，观察台会在浏览器打开。无需安装 Python、Node 或 Codex。

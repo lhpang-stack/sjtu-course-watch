@@ -68,7 +68,7 @@ function tracked(promise) {
 }
 
 const PAGE = 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default';
-const PROBE_OK = {ok: true, version: '2.0.3', protocol: 'catalog_monitor_v2'};
+const PROBE_OK = {ok: true, version: '2.0.4', protocol: 'catalog_monitor_v2'};
 const SCAN_OK = {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 0, enrolledExcluded: 0, partial: false}, completionReason: 'complete'}};
 
 async function makeHarness(options = {}) {

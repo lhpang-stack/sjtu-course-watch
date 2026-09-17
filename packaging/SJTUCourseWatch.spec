@@ -23,10 +23,10 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SJTUCourseWatch",
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SJTUCourseWatch")
 app = BUNDLE(coll, name="SJTU Course Watch.app", icon=str(stage / "app.icns"),
              bundle_identifier="io.github.lhpang-stack.sjtu-course-watch",
-             version="2.0.3", info_plist={
+             version="2.0.4", info_plist={
                  "CFBundleDisplayName": "交大选课观察台",
-                 "CFBundleShortVersionString": "2.0.3",
-                 "CFBundleVersion": "2.0.3",
+                 "CFBundleShortVersionString": "2.0.4",
+                 "CFBundleVersion": "2.0.4",
                  "LSMinimumSystemVersion": "11.0",
                  "LSUIElement": True,
                  "NSHighResolutionCapable": True,

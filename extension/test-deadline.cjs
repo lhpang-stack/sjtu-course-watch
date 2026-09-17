@@ -109,9 +109,10 @@ function makeHarness(options = {}) {
         if (kind === 'query') { rows = (categoryPages()[0] || []).map(makeRow); nextPage = 1; }
         if (kind === 'more') { rows.push(...(categoryPages()[nextPage] || []).map(makeRow)); nextPage++; }
         if (options.singlePanel && rows.length) {
-          const title = rows[0].closest('.panel').querySelector('.kcmc a');
+          const originalPanel = rows[0].closest('.panel');
+          const title = originalPanel.querySelector('.kcmc a');
           const header = {closest: () => panel};
-          const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id:'fixture-shared-panel'} : null,
+          const panel = {querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id:'fixture-shared-panel'} : originalPanel.querySelector(selector),
             querySelectorAll: () => rows};
           for (const row of rows) { row.header = header; row.closest = selector => selector === '.panel' ? panel : null; }
         }
@@ -143,10 +144,12 @@ function makeHarness(options = {}) {
     const capacity = new Element('font.jxbrl', definition.expandedId ? '0' : '100');
     const header = {closest: () => panel, getAttribute: () => 'loadJxbxxZzxk(this)'};
     let expanded = !definition.expandedId;
+    const detailBody = new Element('.panel-body');
+    detailBody.style.display = expanded ? 'block' : 'none';
     const link = new Element('.kc_head a.expand_close', '展开关闭');
-    link.classList = {contains: value => value === 'close1' && expanded};
+    link.classList = {contains: value => value === 'close1' ? expanded : value === 'expand1' && !expanded};
     link.closest = () => header;
-    const panel = {isConnected: true, querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : selector === '.kc_head a.expand_close' ? link : null,
+    const panel = {isConnected: true, querySelector: selector => selector === '.kcmc a' ? title : selector === '.kcmc' ? {id: definition.id} : selector === '.kc_head a.expand_close' ? link : selector === '.panel-body' ? detailBody : null,
       querySelectorAll: () => panelContents};
     const row = {
       id: 'tr_' + definition.id, isConnected: true, style: {display: expanded ? 'block' : 'none', visibility: 'visible'}, getClientRects() { return this.style.display === 'none' ? [] : [{}]; }, header,
@@ -154,21 +157,30 @@ function makeHarness(options = {}) {
       closest: selector => selector === '.panel' ? panel : null,
     };
     let panelContents = [row];
+    let expandedRows = panelContents;
     link.click = () => {
       clicks.push({kind: 'details', at: clock.now});
       if (expanded) {
         expanded = false;
-        for (const existing of panelContents) existing.style.display = 'none';
+        detailBody.style.display = 'none';
+        for (const existing of expandedRows) existing.style.display = 'none';
         notify();
         return;
       }
       expanded = true;
+      detailBody.style.display = 'block';
+      if (!row.isConnected) {
+        for (const existing of expandedRows) existing.style.display = 'block';
+        notify();
+        return;
+      }
       capacity.textContent = '100';
       // The website replaces its provisional hash row with the actual class ID on expansion.
       const replacement = {...row, id: 'tr_' + definition.expandedId, style: {display: 'block', visibility: 'visible'}};
       row.isConnected = false;
       rows = rows.map(existing => existing === row ? replacement : existing);
       panelContents = [replacement];
+      expandedRows = panelContents;
       if (options.replacePanelOnExpand) {
         const freshPanel = {...panel, querySelectorAll: () => [replacement]};
         replacement.closest = selector => selector === '.panel' ? freshPanel : null;
@@ -267,6 +279,32 @@ function makeHarness(options = {}) {
 
 const tests = [];
 function test(name, run) { tests.push({name, run}); }
+
+function websiteToggle(harness) {
+  const link = harness.rows[0].closest('.panel').querySelector('.kc_head a.expand_close');
+  const before = harness.clicks.length;
+  link.click();
+  harness.clicks.splice(before); // This is a simulated website action, not a reader click.
+}
+function lateCollapseHarness(options = {}) {
+  const state = {collapsed:false,recoveryMarks:0};
+  const harness = makeHarness({pages:[[{...classDefinition(1),expandedId:'2027202801SPORT100101'}]],
+    sendHandler(message,current,fallback) {
+      const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+      if (phase === 'details' && message.type === 'watch_network_status' && !state.collapsed) {
+        state.collapsed = true;
+        websiteToggle(current);
+        options.afterCollapse?.(current,state);
+      }
+      if (phase === 'details' && message.type === 'watch_network_mark' && state.collapsed) {
+        state.recoveryMarks++;
+        const result = options.onRecoveryMark?.(current,state);
+        if (result !== undefined) return result;
+      }
+      return fallback(message);
+    }});
+  return {harness,state};
+}
 
 test('Virtual clock separates wall-time jumps from timer delivery', async () => {
   const clock = new FakeClock();
@@ -703,6 +741,124 @@ test('An automatically opened card with unfinished fields is awaited without clo
   await harness.clock.advance(1000);
   assert.equal(result.value.value.catalog.complete, true);
   assert.equal(harness.clickCount('details'), 1);
+});
+
+test('A whole card that closes late is reopened once after a stable collapsed state', async () => {
+  const {harness,state} = lateCollapseHarness();
+  const result = harness.scan('late-collapse-recover',{mode:'catalog',catalogRunId:'late-collapse-run'},60000);
+  await harness.clock.advance(799);
+  assert.equal(harness.clickCount('details'),1,'No immediate toggle during a transient collapsed state');
+  await harness.clock.advance(201);
+  assert.equal(result.value.value.catalog.complete,true);
+  assert.equal(harness.clickCount('details'),2,'One initial expansion plus at most one recovery');
+  assert.equal(state.recoveryMarks,1);
+  assert.equal(harness.clickCount('query'),1);
+});
+
+test('An individually hidden class in an expanded card remains incomplete and is never filtered out', async () => {
+  const harness = makeHarness({singlePanel:true,pages:[[classDefinition(1),classDefinition(2)]],
+    sendHandler(message,current,fallback) {
+      if (message.type === 'watch_scan_status' && message.scanStatus.step === 'details') current.rows[1].style.display='none';
+      return fallback(message);
+    }});
+  const result = harness.scan('hidden-individual',{mode:'catalog',catalogRunId:'hidden-individual-run'},60000);
+  await harness.clock.advance(18000);
+  assert.equal(result.value.value.catalog.complete,false);
+  assert.equal(harness.clickCount('details'),0);
+  assert.equal(harness.batches.length,0);
+  assert.match(result.value.value.errors[0].message,/公共选修课.*close1.*block.*2 个教学班行.*不可见/);
+});
+
+test('A transient closure shorter than 800 ms does not trigger a recovery click', async () => {
+  const {harness,state} = lateCollapseHarness({afterCollapse(current) {
+    current.clock.setTimeout(() => websiteToggle(current),500);
+  }});
+  const result = harness.scan('transient-close',{mode:'catalog',catalogRunId:'transient-close-run'},60000);
+  await harness.clock.advance(500);
+  assert.equal(result.value.value.catalog.complete,true);
+  assert.equal(harness.clickCount('details'),1);
+  assert.equal(state.recoveryMarks,0);
+});
+
+test('Slide animation in an expanded display-block body is awaited without a recovery click', async () => {
+  let animated = false;
+  const definition = {...classDefinition(1),expandedId:'2027202801SPORT100101',teachers:'undefined'};
+  const harness = makeHarness({pages:[[definition]],sendHandler(message,current,fallback) {
+    const phase = current.calls.filter(call => call.message.type === 'watch_scan_status').at(-1)?.message.scanStatus?.step;
+    if (!animated && phase === 'details' && message.type === 'watch_network_status') {
+      animated = true;
+      const body = current.rows[0].closest('.panel').querySelector('.panel-body');
+      body.style.overflow='hidden'; body.style.height='1px';
+      current.rows[0].style.display='none';
+      current.clock.setTimeout(() => {
+        definition.teachers='Teacher'; body.style.height=''; body.style.overflow='';
+        current.rows[0].style.display='block'; current.notify();
+      },1000);
+    }
+    return fallback(message);
+  }});
+  const result = harness.scan('slide-animation',{mode:'catalog',catalogRunId:'slide-animation-run'},60000);
+  await harness.clock.advance(1000);
+  assert.equal(result.value.value.catalog.complete,true);
+  assert.equal(harness.clickCount('details'),1);
+});
+
+test('Cancellation during the recovery network wait prevents its late reply from clicking', async () => {
+  const gate=deferred();
+  const {harness,state}=lateCollapseHarness({onRecoveryMark:()=>gate.promise});
+  const result=harness.scan('cancel-recovery',{mode:'catalog',catalogRunId:'cancel-recovery-run'},60000);
+  await harness.clock.advance(1000);
+  assert.equal(state.recoveryMarks,1);
+  harness.abort('cancel-recovery');
+  await harness.clock.flush();
+  assert.equal(result.settled,true);
+  gate.resolve({ok:true,idle:true,marker:999});
+  await harness.clock.flush();
+  assert.equal(harness.clickCount('details'),1);
+  assert.equal(harness.batches.length,0);
+});
+
+test('Recovery cannot outlive the original 18-second detail deadline or click on a late reply', async () => {
+  const gate=deferred();
+  const {harness,state}=lateCollapseHarness({onRecoveryMark:()=>gate.promise});
+  const started=harness.clock.now;
+  const result=harness.scan('detail-limit-recovery',{mode:'catalog',catalogRunId:'detail-limit-run'},60000);
+  await harness.clock.advance(18000);
+  assert.equal(state.recoveryMarks,1);
+  assert.equal(result.settled,true);
+  assert.equal(result.value.value.catalog.complete,false);
+  assert.equal(harness.clock.now-started,18000);
+  assert.match(result.value.value.errors[0].message,/公共选修课.*expand1.*none/);
+  gate.resolve({ok:true,idle:true,marker:999});
+  await harness.clock.flush();
+  assert.equal(harness.clickCount('details'),1);
+});
+
+test('A card that collapses again after recovery is not reopened a second time', async () => {
+  const {harness,state}=lateCollapseHarness({onRecoveryMark(current) {
+    const link=current.rows[0].closest('.panel').querySelector('.kc_head a.expand_close');
+    const original=link.click;
+    link.click=()=>{
+      original();
+      const before=current.clicks.length;
+      original(); // A second website-side collapse immediately follows the recovery.
+      current.clicks.splice(before);
+    };
+  }});
+  const result=harness.scan('recovery-limit',{mode:'catalog',catalogRunId:'recovery-limit-run'},60000);
+  await harness.clock.advance(2000);
+  assert.equal(result.value.value.catalog.complete,false);
+  assert.equal(harness.clickCount('details'),2);
+  assert.equal(state.recoveryMarks,1);
+  assert.match(result.value.value.errors[0].message,/已补展开一次/);
+});
+
+test('A card reopened by the website during the recovery mark is rechecked without an extra click', async () => {
+  const {harness}=lateCollapseHarness({onRecoveryMark(current) {websiteToggle(current);}});
+  const result=harness.scan('recovered-before-mark',{mode:'catalog',catalogRunId:'recovered-before-mark-run'},60000);
+  await harness.clock.advance(1000);
+  assert.equal(result.value.value.catalog.complete,true);
+  assert.equal(harness.clickCount('details'),1);
 });
 
 for (const intent of ['category','query','more']) {
