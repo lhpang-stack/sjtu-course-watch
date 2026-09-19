@@ -1,19 +1,42 @@
 {
   "manifest_version": 3,
-  "name": "交大选课刷新观察器",
-  "version": "1.1.3",
-  "description": "批量观察选课页面人数，课程人数下降或已满变为明确数字未满时，由本机程序提醒全局刷新。",
+  "name": "SJTU选课助手 · 浏览器连接器",
+  "version": "2.14.0",
+  "description": "连接本机选课助手，只读同步个人课程目录并观察目标教学班余量。",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "tabs", "webRequest", "alarms"],
-  "host_permissions": ["https://i.sjtu.edu.cn/*", "http://127.0.0.1/*"],
-  "background": {"service_worker": "worker.js"},
-  "action": {"default_popup": "popup.html", "default_title": "选课刷新观察器"},
-  "content_scripts": [{
-    "matches": [
-      "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html*"
-    ],
-    "js": ["reader.js"],
-    "run_at": "document_idle"
-  }],
-  "content_security_policy": {"extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:17321"}
+  "permissions": [
+    "storage",
+    "tabs",
+    "webRequest",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://i.sjtu.edu.cn/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SJTU选课助手"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html*"
+      ],
+      "js": [
+        "query-data.js",
+        "query-context.js",
+        "query-transport.js",
+        "query-runner.js",
+        "reader.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:17321"
+  }
 }

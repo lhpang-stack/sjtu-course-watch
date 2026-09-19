@@ -10,7 +10,7 @@ async function refresh() {
     const {status} = await send({type: 'popup_status'});
     $('status').textContent = status.connected ? (status.busy ? '已连接 · 正在查询' : '已连接本机程序') : (status.paired ? '等待本机程序连接' : '尚未配对');
     $('status').className = 'status ' + (status.connected ? 'ok' : '');
-    $('detail').textContent = status.lastError || (status.lastSampleAt ? '上次读取：' + new Date(status.lastSampleAt * 1000).toLocaleTimeString('zh-CN') : '配对后，请在控制台启动监测。');
+    $('detail').textContent = status.lastError || (status.lastSampleAt ? '上次读取：' + new Date(status.lastSampleAt * 1000).toLocaleTimeString('zh-CN') : '配对后，请在控制台读取个人课程目录。');
     $('selection').disabled = !status.tabs?.selection;
     $('restore').disabled = status.busy || !status.tabs?.selection;
   } catch (error) { $('message').textContent = error.message; }
@@ -27,7 +27,7 @@ $('dashboard').addEventListener('click', () => chrome.tabs.create({url: 'http://
 $('restore').addEventListener('click', async () => {
   try {
     await send({type: 'popup_restore'});
-    $('message').textContent = '已重新打开专用课程页面。加载完成后，请回控制台点击开始。';
+    $('message').textContent = '已恢复工作页。加载完成后，请回控制台点击“检查连接”。';
     await refresh();
   } catch (error) { $('message').textContent = error.message; }
 });

@@ -10,6 +10,7 @@ runtime/
 __pycache__/
 *.py[cod]
 .venv/
+.venv-build/
 venv/
 node_modules/
 .pytest_cache/
@@ -20,6 +21,13 @@ htmlcov/
 dist/
 build/
 *.zip
+*.dmg
 .DS_Store
 .idea/
 .vscode/
+
+# All native platform build environments
+.venv*/
+# Local build environments may be symlinks on the integration host
+.venv-build
+.venv-windows

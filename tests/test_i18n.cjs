@@ -1,0 +1,24 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const root=path.join(__dirname,'..','static');
+class Element{
+ constructor(tag='DIV',attrs={}){this.nodeType=1;this.tagName=tag;this.attrs=attrs;this.childNodes=[];this.dataset={};this.value='';}
+ append(node){node.parentElement=this;this.childNodes.push(node);return node;}
+ closest(selector){if(selector==='[data-no-translate]'&&this.hasAttribute('data-no-translate'))return this;if(selector==='[data-school-text]'&&this.hasAttribute('data-school-text'))return this;return this.parentElement?.closest(selector)||null;}
+ hasAttribute(name){return Object.hasOwn(this.attrs,name);}getAttribute(name){return this.attrs[name];}setAttribute(name,value){this.attrs[name]=value;}
+}
+function run(saved='zh-CN'){
+ const events={},rootNode=new Element('HTML'),selection=new Element('SELECT',{'data-no-translate':''}),storage={'sjtu-language':saved};let requests=0;
+ const document={documentElement:rootNode,addEventListener:(key,fn)=>events[key]=fn,dispatchEvent:e=>events[e.type]?.(e),getElementById:()=>selection,querySelectorAll:()=>[]};
+ const context=vm.createContext({document,localStorage:{getItem:key=>storage[key],setItem:(key,value)=>storage[key]=value},MutationObserver:class{constructor(callback){this.callback=callback;}observe(){}disconnect(){}},Event:class{constructor(type){this.type=type;}},fetch(){requests++;throw Error('No network allowed');}});
+ for(const name of ['opencc.js','locales.js','i18n.js'])vm.runInContext(fs.readFileSync(path.join(root,name),'utf8'),context);
+ const node=value=>rootNode.append({nodeType:3,nodeValue:value});return {context,node,rootNode,selection,storage,start:()=>events.DOMContentLoaded(),api:context.SJTUI18n,requests:()=>requests};
+}
+let count=0;function test(name,fn){fn();count++;console.log('PASS '+name);}
+test('only four locales are offered, with no Japanese or German dictionary',()=>{const h=run();assert.deepEqual(Object.keys(h.context.SJTU_MESSAGES).sort(),['en','fr']);const html=fs.readFileSync(path.join(root,'index.html'),'utf8');assert.match(html,/value="zh-CN"/);assert.match(html,/value="zh-TW"/);assert.doesNotMatch(html,/value="(?:ja|de)"/);});
+test('English and French translations have identical complete key sets',()=>{const h=run(),d=h.context.SJTU_MESSAGES;assert.deepEqual(Object.keys(d.en).sort(),Object.keys(d.fr).sort());assert.ok(Object.keys(d.en).length>380);for(const lang of ['en','fr'])for(const v of Object.values(d[lang]))assert.ok(v.trim());});
+test('switching languages reversibly updates existing text, placeholders and labels',()=>{const h=run(),title=h.node('偏好设置'),input=h.rootNode.append(new Element('INPUT',{'aria-label':'搜索教学班',placeholder:'搜索课程名、老师、时间或课程号'}));h.start();h.api.change('en');assert.equal(title.nodeValue,'Preferences');assert.equal(input.getAttribute('aria-label'),'Search classes');h.api.change('fr');assert.equal(title.nodeValue,'Préférences');assert.equal(input.getAttribute('placeholder'),'Rechercher cours, enseignant, horaire ou code');h.api.change('zh-CN');assert.equal(title.nodeValue,'偏好设置');assert.equal(input.getAttribute('aria-label'),'搜索教学班');assert.equal(h.requests(),0);});
+test('Traditional Chinese converts complete course phrases locally',()=>{const h=run();h.start();h.api.change('zh-TW');assert.equal(h.api.translate('大学物理（A类）与软件工程'),'大學物理（A類）與軟件工程');assert.equal(h.requests(),0);});
+test('school course text is never partially translated by UI fragments',()=>{const h=run(),school=h.rootNode.append(new Element('SPAN',{'data-school-text':''})),text=school.append({nodeType:3,nodeValue:'课程查询与运行记录'});h.start();h.api.change('en');assert.equal(text.nodeValue,'课程查询与运行记录');h.api.change('zh-TW');assert.equal(text.nodeValue,'課程查詢與運行記錄');});
+test('native language menu names and course identifiers stay unchanged',()=>{const h=run(),menu=h.rootNode.append(new Element('SELECT',{'data-no-translate':''})),name=menu.append({nodeType:3,nodeValue:'简体中文'}),code=h.node('PHY1262');h.start();h.api.change('fr');assert.equal(name.nodeValue,'简体中文');assert.equal(code.nodeValue,'PHY1262');});
+test('locale survives reload, unsupported previous languages fall back safely',()=>{const h=run('fr');h.start();assert.equal(h.api.locale(),'fr');h.api.change('en');assert.equal(h.storage['sjtu-language'],'en');const old=run('ja');old.start();assert.equal(old.api.locale(),'zh-CN');old.api.change('de');assert.equal(old.api.locale(),'zh-CN');});
+console.log(JSON.stringify({tests:count,passed:count,networkRequests:0}));

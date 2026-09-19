@@ -28,7 +28,7 @@ function row(id, selected, displayed, state = 'numeric') {
 const document = {documentElement: {}, title: '自主选课', body: {innerText: ''}, querySelector: () => null,
   querySelectorAll: selector => selector === 'tr.body_tr' ? rows : []};
 const context = vm.createContext({document, location: {hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
-  getComputedStyle: element => element.style, MutationObserver: Observer, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
+  TextEncoder, getComputedStyle: element => element.style, MutationObserver: Observer, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
   chrome: {runtime: {id: 'reader-test', onMessage: {addListener() {}}, sendMessage: async message => { if (message.type === 'watch_batch') batches.push(message); return {ok: true}; }}}});
 const source = fs.readFileSync(path.join(__dirname, 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
   '  globalThis.testHooks = {displayState, freshTracker, publishRows};\n  chrome.runtime.onMessage.addListener');
@@ -65,7 +65,7 @@ const {displayState, freshTracker, publishRows} = context.testHooks;
   assert.equal(batches[0].observations.length, 1);
   assert.equal(batches[0].observations[0].selection, 34);
   assert.equal(batches[0].observations[0].displayState, 'numeric');
-  assert.equal(Object.hasOwn(batches[0].observations[0], 'capacity'), false, 'Displayed denominator never enters the detection protocol');
+  assert.equal(batches[0].observations[0].capacity, 50, 'Numeric availability carries its visible denominator');
   await publishRows(operation, [row(idA, null, '', 'full')], {id: 'cat', label: '公共选修课'}, tally, scope);
   assert.equal(batches.length, 2);
   assert.equal(batches[1].observations[0].selection, null, 'Visible full without a count is valid state evidence, never count zero');

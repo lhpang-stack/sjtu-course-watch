@@ -1,8 +1,8 @@
 'use strict';
 
 const BRIDGE = 'ws://127.0.0.1:17321/bridge';
-const VERSION = '1.1.3';
-const PROTOCOL = 'selection_drop_v2';
+const VERSION = '2.14.0';
+const PROTOCOL = 'catalog_monitor_v4';
 const PAGES = Object.freeze({
   selection: 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default'
 });
@@ -17,6 +17,7 @@ let socket, heartbeat, reconnectTimer, reconnectDelay = 1000;
 let pairedToken = '', connected = false, busy = false, lastError = '', lastSampleAt = null;
 let activeSample = null;
 let ownedTabs = {}, serial = 0;
+let identityTaskKey = null, identityRefreshedAt = 0, identitySweepFinished = true;
 const requests = new Map();
 const receipts = new Map();
 const provisioningTabs = new Map();
@@ -83,7 +84,90 @@ async function duringSample(action, sample, until = sample.deadlineAt, timeoutMe
 function roleForTab(id) { return Object.keys(PAGES).find(role => ownedTabs[role] === id); }
 function validScanStatus(status) {
   return status && typeof status.category === 'string' && status.category.length <= 120 &&
-    ['category', 'reset', 'query', 'more', 'publish', 'finish'].includes(status.step);
+    ['category', 'reset', 'query', 'more', 'details', 'reuse', 'publish', 'finish'].includes(status.step);
+}
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const classId = value => typeof value === 'string' && ID.test(value) ? (/^[A-Fa-f0-9]{32}$/.test(value) ? value.toLowerCase() : value) : null;
+const CODE = /^[A-Za-z0-9]{2,20}$/;
+const boundedString = (value, max = 4000) => typeof value === 'string' && value.length <= max;
+function idList(values, pattern = null, max = 10000) {
+  return Array.isArray(values) && values.length <= max && values.every(value => boundedString(value, 250) && value.length > 0 && (!pattern || pattern.test(value))) && new Set(values).size === values.length;
+}
+function validateConfig(config) {
+  if (!config || !['catalog', 'availability', 'session'].includes(config.mode) ||
+      (config.selectionUrl && config.selectionUrl !== PAGES.selection)) throw failure('dom', '仅支持个人课程目录和目标课程监测配置。');
+  if(config.mode==='session' && (!boundedString(config.sessionRunId,150)||!config.sessionRunId||!['open','check'].includes(config.sessionAction)))throw failure('dom','连接检查配置无效。');
+  if (config.expectedContextKey !== undefined && !/^[a-f0-9]{64}$/.test(config.expectedContextKey)) throw failure('context', '课程目录身份标识不正确。');
+  if (config.mode === 'catalog' && (!boundedString(config.catalogRunId, 150) || !config.catalogRunId)) throw failure('dom', '目录同步缺少任务标识。');
+  if(config.cachedClasses && (typeof config.cachedClasses!=='object'||Array.isArray(config.cachedClasses)||Object.keys(config.cachedClasses).length>10000||Object.entries(config.cachedClasses).some(([id,s])=>!classId(id)||! /^[a-f0-9]{32}$/.test(s))))throw failure('context','目录缓存索引无效。');
+  if (config.mode === 'availability') {
+    if (!boundedString(config.monitorRunId, 150) || !config.monitorRunId) throw failure('dom', '监测任务缺少本轮标识。');
+    if (!idList(config.targets?.categoryIds) || !idList(config.targets?.classIds, ID) ||
+        !Array.isArray(config.targetCourses) || config.targetCourses.length > 10000 ||
+        !config.targetCourses.every(course => course && classId(course.id) && CODE.test(course.code) && idList(course.categoryIds) && course.categoryIds.length)) throw failure('dom', '监测目标配置不正确。');
+    if (!config.expectedContextKey) throw failure('context', '开始监测前需要同步个人课程目录。');
+  }
+}
+function validContext(value) {
+  if (!value || typeof value.key !== 'string' || !/^[a-f0-9]{64}$/.test(value.key) ||
+      !boundedString(value.term, 80) || !value.term || !boundedString(value.round, 120) || !value.round ||
+      !boundedString(value.accountLabel, 150)) throw failure('context', '读取结果缺少可验证的学校账号上下文。');
+  return {key: value.key, term: value.term, round: value.round, accountLabel: value.accountLabel};
+}
+function validObservations(values) {
+  if (!Array.isArray(values) || values.length > 5000) throw failure('dom', '批量读数格式不正确。');
+  return values.map(row => {
+    if (!row || !classId(row.id) || !CODE.test(row.code) || !boundedString(row.className, 150) ||
+        !boundedString(row.categoryId, 250) || !row.categoryId || !Number.isFinite(row.selectionAt) ||
+        !['full', 'numeric', 'unknown'].includes(row.displayState) ||
+        !(row.selection === null || Number.isSafeInteger(row.selection) && row.selection >= 0 && row.selection <= 1000000) ||
+        !(row.capacity === null || Number.isSafeInteger(row.capacity) && row.capacity > 0 && row.capacity <= 1000000)) throw failure('dom', '部分批量读数格式不正确。');
+    if (row.displayState === 'numeric' && !(Number.isSafeInteger(row.selection) && Number.isSafeInteger(row.capacity) && row.selection < row.capacity)) throw failure('dom', '未满读数缺少有效人数和容量。');
+    return {id: classId(row.id), code: row.code, className: row.className, name: String(row.name || row.code).slice(0, 150),
+      selection: row.selection, capacity: row.capacity, selectionAt: row.selectionAt, category: String(row.category || '').slice(0, 120),
+      categoryId: row.categoryId, displayState: row.displayState};
+  });
+}
+function validQueryRefs(refs = {}) {
+  if(!refs || typeof refs!=='object' || Array.isArray(refs) || Object.keys(refs).length>100)throw failure('dom','课程查询索引无效。');
+  return Object.fromEntries(Object.entries(refs).map(([category,r])=>{
+    if(!boundedString(category,250)||!r||!classId(r.courseId)||!boundedString(r.cxbj,20)||!boundedString(r.fxbj,20))throw failure('dom','课程查询索引字段无效。');
+    return [category,{courseId:r.courseId,cxbj:r.cxbj,fxbj:r.fxbj}];
+  }));
+}
+function validCatalog(value) {
+  if (!value || !Array.isArray(value.categories) || value.categories.length > 200 ||
+      !value.categories.every(category => category && boundedString(category.id, 250) && category.id && boundedString(category.label, 120) && category.label) ||
+      !idList(value.completedCategoryIds) || typeof value.complete !== 'boolean' || !Array.isArray(value.courses) || value.courses.length > 5000) throw failure('dom', '课程目录格式不正确。');
+  const categoryIds = new Set(value.categories.map(category => category.id));
+  if (categoryIds.size !== value.categories.length || value.completedCategoryIds.some(id => !categoryIds.has(id)) ||
+      value.complete && value.completedCategoryIds.length !== categoryIds.size) throw failure('dom', '课程目录完整性状态不正确。');
+  const courses = value.courses.map(course => {
+    if(course?.reuse===true) {
+      if(!classId(course.id)||!CODE.test(course.code)||!boundedString(course.className,150)||!boundedString(course.name,300)||
+        !idList(course.categoryIds)||!course.categoryIds.length||course.categoryIds.some(id=>!categoryIds.has(id))||
+        !Number.isFinite(course.observedAt)||!(course.selection===null||Number.isSafeInteger(course.selection)&&course.selection>=0&&course.selection<=1000000))throw failure('dom','目录复用数据无效。');
+      return {reuse:true,id:classId(course.id),code:course.code,className:course.className,name:course.name,
+        categoryIds:course.categoryIds,selection:course.selection,observedAt:course.observedAt,queryRefs:validQueryRefs(course.queryRefs)};
+    }
+    if (!course || !classId(course.id) || !CODE.test(course.code) || !boundedString(course.className, 150) ||
+        !idList(course.categoryIds) || !course.categoryIds.length || course.categoryIds.some(id => !categoryIds.has(id)) ||
+        !Array.isArray(course.categoryLabels) || course.categoryLabels.length !== course.categoryIds.length ||
+        !course.categoryLabels.every(label => boundedString(label, 120)) || !Number.isFinite(course.observedAt) ||
+        typeof course.detailsComplete !== 'boolean' || !course.detailFields || typeof course.detailFields !== 'object' || Array.isArray(course.detailFields)) throw failure('dom', '部分课程详情格式不正确。');
+    const strings = ['name', 'teachers', 'schedule', 'location', 'campus', 'department', 'teachingLanguage', 'courseType', 'notes'];
+    if (strings.some(key => !boundedString(course[key])) || Object.keys(course.detailFields).length > 80 ||
+        Object.entries(course.detailFields).some(([key, value]) => !boundedString(key, 120) || !boundedString(value))) throw failure('dom', '课程详情字段超出允许范围。');
+    for (const key of ['selection', 'capacity']) if (!(course[key] === null || Number.isSafeInteger(course[key]) && course[key] >= 0 && course[key] <= 1000000)) throw failure('dom', '目录人数格式不正确。');
+    if (!(course.credits === null || typeof course.credits === 'number' && Number.isFinite(course.credits) && course.credits >= 0 && course.credits <= 1000) ||
+        !['full', 'numeric', 'unknown'].includes(course.displayState)) throw failure('dom', '目录课程状态格式不正确。');
+    return {id: classId(course.id), code: course.code, className: course.className, ...Object.fromEntries(strings.map(key => [key, course[key]])),
+      categoryIds: [...course.categoryIds], categoryLabels: [...course.categoryLabels], credits: course.credits,
+      selection: course.selection, capacity: course.capacity, displayState: course.displayState, detailsComplete: course.detailsComplete,
+      detailFields: {...course.detailFields}, observedAt: course.observedAt, queryRefs:validQueryRefs(course.queryRefs)};
+  });
+  return {categories: value.categories.map(category => ({id: category.id, label: category.label})), courses,
+    completedCategoryIds: [...value.completedCategoryIds], complete: value.complete};
 }
 function matchingOperation(sender, message) {
   const sample = activeSample;
@@ -114,7 +198,7 @@ async function connect() {
     heartbeat = setInterval(() => send({type: 'ping'}), 20000);
   };
   current.onmessage = event => {
-    if (socket !== current || typeof event.data !== 'string' || event.data.length > 65536) return;
+    if (socket !== current || typeof event.data !== 'string' || event.data.length > 8388608) return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     if (message.type === 'hello_ack' || message.type === 'ready') {
@@ -132,8 +216,14 @@ async function connect() {
     }
   };
   current.onerror = () => { if (socket === current) lastError = '本机程序尚未启动，或连接已中断。'; };
-  current.onclose = () => {
+  current.onclose = (event = {}) => {
     if (socket !== current) return;
+    const knownReasons = ['authentication failed', 'invalid bridge message', 'heartbeat timeout'];
+    const diagnostic = {at: Date.now(), code: Number.isInteger(event.code) ? event.code : null,
+      clean: event.wasClean === true, reason: knownReasons.includes(event.reason) ? event.reason : 'unspecified',
+      phase: activeSample ? 'query' : connected ? 'connected' : 'connecting', busy};
+    chrome.storage.local.set({lastBridgeDisconnect: diagnostic}).catch(() => {});
+    lastError = `浏览器连接已关闭（代码 ${diagnostic.code ?? '未知'}）；请检查本机运行记录。`;
     cancelActive();
     connected = false; socket = null; clearInterval(heartbeat); publishBadge(); scheduleReconnect();
   };
@@ -208,13 +298,13 @@ async function waitForReader(tabId, role, sample) {
     const tab = await duringSample(() => chrome.tabs.get(tabId).catch(() => { throw failure('network', '监测标签页已被关闭。'); }), sample, until, '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
     const url = tab.url || tab.pendingUrl || '';
     if (tab.status === 'complete' && !expectedPage(url, role)) {
-      throw failure('auth', '监测页已离开课程页面。请在监测页完成登录，然后在控制台继续。');
+      throw failure(/jaccount|login|auth|cas/i.test(url)?'auth':'identity', '工作页尚未进入选课页面，请点击控制台“连接学校”，完成登录后检查连接。');
     }
     if (tab.status === 'complete' && expectedPage(url, role)) {
       try {
         const answer = await duringSample(() => chrome.tabs.sendMessage(tabId, {type: 'watch_probe', role}), sample, until, '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
         if (answer?.ok) {
-          if (answer.protocol !== PROTOCOL || answer.version !== VERSION) throw failure('dom', '监测页脚本版本较旧，请刷新扩展专用监测页后再开始。');
+          if (answer.protocol !== PROTOCOL || answer.version !== VERSION) throw failure('version', '监测页脚本版本较旧，请刷新扩展专用监测页后再开始。');
           return;
         }
         if (answer?.kind === 'auth') throw failure('auth', answer.message);
@@ -223,6 +313,32 @@ async function waitForReader(tabId, role, sample) {
     await duringSample(() => new Promise(resolve => setTimeout(resolve, 400)), sample, until, '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
   }
   throw failure('network', '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
+}
+async function ensureFreshIdentity(tabId, config, sample) {
+  const key = config.mode + ':' + (config.mode === 'catalog' ? config.catalogRunId : config.mode==='session'?config.sessionRunId:config.monitorRunId);
+  const periodic = config.mode === 'availability' && identitySweepFinished && Date.now() - identityRefreshedAt >= 300000;
+  if (identityTaskKey === key && !periodic) return;
+  assertActive(sample);
+  if (roleForTab(tabId) !== 'selection') throw failure('dom', '只能刷新扩展专用选课页。');
+  let loading = false, resolveLoaded;
+  const loaded = new Promise(resolve => { resolveLoaded = resolve; });
+  const onUpdated = (id, change) => {
+    if (id !== tabId) return;
+    if (change.status === 'loading') loading = true;
+    if (loading && change.status === 'complete') resolveLoaded();
+  };
+  chrome.tabs.onUpdated.addListener(onUpdated);
+  try {
+    // A resolved tabs.reload only confirms dispatch. Observe a new loading ->
+    // complete transition so a still-live old document cannot satisfy the probe.
+    const until = Math.min(sample.deadlineAt, Date.now() + 18000);
+    await duringSample(() => chrome.tabs.reload(tabId), sample, until, '学校页面刷新未能在 18 秒内完成，请检查网络与登录。');
+    await duringSample(() => loaded, sample, until, '学校页面刷新未能在 18 秒内完成，请检查网络与登录。');
+    assertActive(sample);
+    identityTaskKey = key;
+    identityRefreshedAt = Date.now();
+    identitySweepFinished = true;
+  } finally { chrome.tabs.onUpdated.removeListener(onUpdated); }
 }
 async function readBatch(tabId, config, sample) {
   const role = 'selection';
@@ -260,20 +376,42 @@ async function runSample(message, sourceSocket) {
   activeSample = sample;
   try {
     const config = message.config;
-    if (!config || (config.mode && config.mode !== 'selection_drop') ||
-        (config.selectionUrl && config.selectionUrl !== PAGES.selection)) throw failure('dom', '仅支持选课页人数下降监测配置。');
+    validateConfig(config);
+    sample.config = config;
     if (config.sampleTimeoutSeconds !== undefined && (!Number.isFinite(config.sampleTimeoutSeconds) || config.sampleTimeoutSeconds < 30 || config.sampleTimeoutSeconds > 600)) throw failure('dom', '采样超时配置超出范围。');
     const duration = (config.sampleTimeoutSeconds || 180) * 1000;
     sample.deadlineAt = startedAt * 1000 + duration - 5000;
-    sample.readerDeadlineAt = startedAt * 1000 + Math.min(150000, Math.max(10000, duration - 30000));
+    sample.readerDeadlineAt = startedAt * 1000 + Math.min(150000, Math.max(10000, duration - (config.mode === 'session' ? 10000 : 30000)));
     assertActive(sample);
     const selectionTab = await duringSample(() => getOwnedTab('selection', sample), sample);
+    let page = await duringSample(()=>chrome.tabs.get(selectionTab),sample);
+    if(config.mode==='session') {
+      // Only the extension-owned page may be navigated. Leave a login form intact.
+      const url=new URL(page.url||PAGES.selection);
+      if(!expectedPage(page.url,'selection') && url.hostname!=='jaccount.sjtu.edu.cn' && !/login|auth|cas/i.test(url.pathname))
+        await duringSample(()=>chrome.tabs.update(selectionTab,{url:PAGES.selection}),sample);
+      if(config.sessionAction==='open')await duringSample(()=>chrome.tabs.update(selectionTab,{active:true}),sample);
+      page=await duringSample(()=>chrome.tabs.get(selectionTab),sample);
+    }
+    response.workPage={state:expectedPage(page.url,'selection')?'selection':/jaccount|login|auth|cas/i.test(page.url||'')?'login':'other'};
+    if(response.workPage.state!=='selection' && page.status==='complete')throw failure('auth','请在工作页完成学校登录，然后点击控制台“检查连接”。');
+    await ensureFreshIdentity(selectionTab, config, sample);
     const batch = await readBatch(selectionTab, config, sample);
     assertActive(sample);
     if (!Array.isArray(batch?.observations) || !Array.isArray(batch?.errors) || !batch?.scope) throw failure('dom', '批量读取返回格式不正确。');
-    response.observations = batch.observations;
+    response.observations = validObservations(batch.observations);
     response.errors = batch.errors;
+    if (config.mode === 'availability') identitySweepFinished = batch.completionReason !== 'budget' && !batch.scope.partial;
     response.scope = batch.scope;
+    response.context = validContext(batch.context);
+    if (batch.catalog) response.catalog = validCatalog(batch.catalog);
+    if(config.mode==='session' && (batch.catalog||batch.observations.length))throw failure('dom','连接检查不得返回课程读数。');
+    if (config.expectedContextKey && response.context.key !== config.expectedContextKey || sample.context && response.context.key !== sample.context.key) throw failure('context', '学校账号、学期或轮次发生变化。');
+    if (config.mode === 'catalog' && (!response.catalog || response.observations.length) || config.mode === 'availability' && response.catalog) throw failure('dom', '完成消息类型与当前任务不匹配。');
+    if (config.mode === 'availability') {
+      const ids = new Set(config.targets.classIds.map(classId)), categories = new Set(config.targets.categoryIds);
+      if (response.observations.some(row => !ids.has(row.id) && !categories.has(row.categoryId))) throw failure('dom', '拒绝不属于当前监测范围的完成读数。');
+    }
     if (validScanStatus(batch.scanStatus)) response.scanStatus = batch.scanStatus;
     if (['budget', 'complete'].includes(batch.completionReason)) response.completionReason = batch.completionReason;
     if (!sample.cancelled) {
@@ -281,13 +419,17 @@ async function runSample(message, sourceSocket) {
       lastError = response.errors[0]?.message || '';
     }
   } catch (error) {
+    response.observations = []; delete response.catalog;
+    if (sample.config?.mode === 'availability') identitySweepFinished = true;
+    if(error.kind==='auth')response.workPage={state:'login'};
     if (!sample.cancelled) lastError = error.message;
     response.errors.push({id: '*', kind: error.kind || 'dom', message: String(error.message).slice(0, 250)});
   } finally {
     response.finishedAt = Date.now() / 1000;
+    if (!response.context && sample.context) response.context = sample.context;
     if (!response.scope && sample.scope) response.scope = {...sample.scope, partial: true};
     if (!response.scanStatus && sample.scanStatus) response.scanStatus = sample.scanStatus;
-    if (sample.cancelled) { response.observations = []; response.errors = [{id: '*', kind: 'busy', message: '本轮查询已取消。'}]; }
+    if (sample.cancelled) { delete response.catalog; delete response.context; response.observations = []; response.errors = [{id: '*', kind: 'busy', message: '本轮查询已取消。'}]; }
     if (socket === sourceSocket) send(response);
     if (activeSample === sample) activeSample = null;
     busy = false; publishBadge();
@@ -359,21 +501,26 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       reply({ok: true}); return;
     }
     if (message.type === 'watch_batch') {
-      if (!Array.isArray(message.observations) || message.observations.length > 5000 || !message.scope || typeof message.scope !== 'object') {
-        reply({ok: false, kind: 'dom', message: '批量数据格式不正确。'}); return;
-      }
-      const observations = message.observations.filter(row => row && /^[A-Fa-f0-9]{32}$/.test(row.id) &&
-        typeof row.code === 'string' && /^[A-Za-z0-9]{2,20}$/.test(row.code) && typeof row.className === 'string' && row.className.length <= 120 &&
-        ((Number.isSafeInteger(row.selection) && row.selection >= 0 && row.selection <= 1000000) || (row.selection === null && row.displayState === 'full')) && Number.isFinite(row.selectionAt))
-        .map(row => ({id: row.id, code: row.code, className: row.className, name: String(row.name || row.code).slice(0, 150),
-          selection: row.selection, selectionAt: row.selectionAt, category: String(row.category || '').slice(0, 120),
-          displayState: ['full', 'numeric', 'unknown'].includes(row.displayState) ? row.displayState : 'unknown'}));
-      if (observations.length !== message.observations.length) { reply({ok: false, kind: 'dom', message: '部分批量读数格式不正确。'}); return; }
-      sample.scope = {...message.scope};
-      if (validScanStatus(message.scanStatus)) sample.scanStatus = {...message.scanStatus};
-      send({type: 'sample_progress', id: sample.id, observations, scope: sample.scope, ...(sample.scanStatus ? {scanStatus: sample.scanStatus} : {})});
-      if (observations.length) lastSampleAt = Date.now() / 1000;
-      reply({ok: true}); return;
+      try {
+        if (!message.scope || typeof message.scope !== 'object') throw failure('dom', '批量数据格式不正确。');
+        const context = validContext(message.context);
+        if (sample.config.expectedContextKey && sample.config.expectedContextKey !== context.key || sample.context && sample.context.key !== context.key) throw failure('context', '学校账号、学期或轮次发生变化。');
+        const observations = validObservations(message.observations);
+        const catalog = message.catalog ? validCatalog(message.catalog) : undefined;
+        if (sample.config.mode === 'catalog' && (!catalog || observations.length) || sample.config.mode === 'availability' && catalog) throw failure('dom', '读取结果类型与当前任务不匹配。');
+        if (sample.config.mode === 'availability') {
+          const ids = new Set(sample.config.targets.classIds.map(classId)), categories = new Set(sample.config.targets.categoryIds);
+          if (observations.some(row => !ids.has(row.id) && !categories.has(row.categoryId))) throw failure('dom', '拒绝不属于当前监测范围的读数。');
+        }
+        sample.context = context;
+        sample.scope = {...message.scope};
+        if (validScanStatus(message.scanStatus)) sample.scanStatus = {...message.scanStatus};
+        send({type: 'sample_progress', id: sample.id, observations, context, ...(catalog ? {catalog} : {}), scope: sample.scope,
+          ...(sample.scanStatus ? {scanStatus: sample.scanStatus} : {})});
+        if (observations.length || catalog?.courses.length) lastSampleAt = Date.now() / 1000;
+        reply({ok: true});
+      } catch (error) { reply({ok: false, kind: error.kind || 'dom', message: error.message}); }
+      return;
     }
     if (message.type === 'watch_network_status' && Number.isInteger(message.marker)) {
       const entries = (receipts.get(sender.tab.id) || []).filter(entry => entry.serial > message.marker);

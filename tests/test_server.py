@@ -117,7 +117,7 @@ class ControllerTests(unittest.TestCase):
         self.controller.tick()
         self.assertEqual(1, len(self.peer.samples()))
         self.controller.receive_result(self.peer, self.result())
-        self.clock.advance(14)
+        self.clock.advance(4)
         self.controller.tick()
         self.assertEqual(1, len(self.peer.samples()))
         self.clock.advance(1)
@@ -478,7 +478,8 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(token, b.token)
             self.assertEqual(30, b.config["intervalSeconds"])
             self.assertFalse(b.running)
-            self.assertEqual(0o600, (Path(directory) / "pairing.json").stat().st_mode & 0o777)
+            if sys.platform != "win32":
+                self.assertEqual(0o600, (Path(directory) / "pairing.json").stat().st_mode & 0o777)
             b.close()
 
     def test_legacy_configuration_migrates_without_rotating_token(self):
@@ -523,7 +524,7 @@ class ControllerTests(unittest.TestCase):
             "rowsSeen": 400, "enrolledExcluded": 13, "excluded": ["ORIGINAL"], "partial": True}))
         self.assertIsNone(self.controller.pending)
         self.assertIsNone(self.controller.last_error)
-        self.assertEqual(self.clock() + 15, self.controller.next_sample)
+        self.assertEqual(self.clock() + 5, self.controller.next_sample)
         self.assertEqual(400, self.controller.state()["scope"]["rowsSeen"])
         self.assertTrue(self.controller.state()["scope"]["partial"])
         self.assertNotIn("enrolledExcluded", self.controller.state()["scope"])
@@ -610,9 +611,9 @@ class ControllerTests(unittest.TestCase):
         self.controller.receive_result(self.peer, self.result(observations=[{}] * (MAX_OBSERVATIONS + 1)))
         self.assertEqual("dom", self.controller.last_error["kind"])
 
-    def test_v2_protocol_and_version_are_reported_and_v1_is_rejected(self):
-        self.assertEqual("1.1.3", VERSION)
-        self.assertEqual("selection_drop_v2", BRIDGE_PROTOCOL)
+    def test_product_protocol_and_version_are_reported_and_legacy_is_rejected(self):
+        self.assertEqual("2.14.0", VERSION)
+        self.assertEqual("catalog_monitor_v4", BRIDGE_PROTOCOL)
         self.controller.connect(self.peer, "a" * 32, "selection_drop_v1")
         self.assertFalse(self.controller.state()["compatible"])
         with self.assertRaises(ValueError):
@@ -679,9 +680,9 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(150, c.last_cycle["durationSeconds"])
         self.assertEqual(3, c.last_cycle["acceptedRows"])
         self.assertEqual(3, c.scope["rowsSeen"])
-        self.assertEqual(15, c.state()["retryInSeconds"])
+        self.assertEqual(5, c.state()["retryInSeconds"])
         self.clock.advance(5)
-        self.assertEqual(10, c.state()["retryInSeconds"])
+        self.assertEqual(0, c.state()["retryInSeconds"])
 
     def test_budget_without_readings_records_failure_and_repeated_attempt_backs_off(self):
         self.start()
@@ -941,16 +942,17 @@ class WebSocketClient:
             key, value = line.decode().split(":", 1)
             self.headers[key.lower()] = value.strip()
 
-    def send(self, value, opcode=1, masked=True):
+    def send(self, value, opcode=1, masked=True, final=True):
         payload = value if isinstance(value, bytes) else json.dumps(value).encode()
         size = len(payload)
         mask_flag = 128 if masked else 0
+        first = (128 if final else 0) | opcode
         if size < 126:
-            header = bytes([128 | opcode, mask_flag | size])
+            header = bytes([first, mask_flag | size])
         elif size <= 65535:
-            header = bytes([128 | opcode, mask_flag | 126]) + struct.pack("!H", size)
+            header = bytes([first, mask_flag | 126]) + struct.pack("!H", size)
         else:
-            header = bytes([128 | opcode, mask_flag | 127]) + struct.pack("!Q", size)
+            header = bytes([first, mask_flag | 127]) + struct.pack("!Q", size)
         if masked:
             mask = b"abcd"
             payload = mask + bytes(value ^ mask[index % 4] for index, value in enumerate(payload))
@@ -965,8 +967,8 @@ class WebSocketClient:
             length = struct.unpack("!Q", self.stream.read(8))[0]
         return first & 15, self.stream.read(length)
 
-    def hello(self, token, protocol=BRIDGE_PROTOCOL):
-        self.send({"type": "hello", "token": token, "protocol": protocol})
+    def hello(self, token, protocol=BRIDGE_PROTOCOL, version=VERSION):
+        self.send({"type": "hello", "token": token, "protocol": protocol, "version": version})
         opcode, body = self.receive()
         return opcode, json.loads(body) if opcode == 1 else body
 
@@ -1126,6 +1128,29 @@ class HTTPAndBridgeTests(unittest.TestCase):
         good.send({"type": "enroll"})
         self.assertEqual(8, good.receive()[0])
 
+    def test_bridge_diagnostic_keeps_metadata_but_not_payload_or_token(self):
+        import time
+        client = self.websocket()
+        client.hello(self.controller.token)
+        private = "synthetic-private-course-body"
+        client.send({"type": "unsupported", "private": private})
+        self.assertEqual(8, client.receive()[0])
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with self.controller.lock:
+                events = [event for event in self.controller.events if event.get("kind") == "bridge_diagnostic"]
+            if events:
+                break
+            time.sleep(.01)
+        self.assertTrue(events)
+        diagnostic = events[-1]["transport"]
+        self.assertEqual(diagnostic["outcome"], "protocol_error")
+        self.assertEqual(diagnostic["localCode"], 1008)
+        self.assertEqual(diagnostic["frames"], 2)
+        serialized = json.dumps(events)
+        self.assertNotIn(private, serialized)
+        self.assertNotIn(self.controller.token, serialized)
+
     def test_legacy_hello_returns_incompatible_and_start_is_rejected(self):
         client = self.websocket()
         opcode, message = client.hello(self.controller.token, protocol=None)
@@ -1138,6 +1163,14 @@ class HTTPAndBridgeTests(unittest.TestCase):
         self.assertFalse(state["compatible"])
         self.assertEqual(400, self.request("POST", "/api/start")[0])
         self.assertFalse(self.controller.running)
+
+    def test_state_reports_browser_component_version_from_authenticated_hello(self):
+        client = self.websocket()
+        client.hello(self.controller.token, version="2.0.1")
+        state = self.request("GET", "/api/state")[2]
+        self.assertEqual("2.0.1", state["extensionVersion"])
+        self.assertEqual(VERSION, state["version"])
+        self.assertTrue(state["compatible"], "Version diagnostics must not change wire protocol compatibility")
 
     def test_websocket_progress_updates_pending_without_finishing_cycle(self):
         client = self.websocket()
@@ -1172,6 +1205,50 @@ class HTTPAndBridgeTests(unittest.TestCase):
         second.hello(self.controller.token)
         second.socket.sendall(b"\x81\xff" + struct.pack("!Q", MAX_FRAME + 1))
         self.assertEqual(8, second.receive()[0])
+
+    def test_fragmented_large_message_with_interleaved_heartbeat_over_socket(self):
+        client = self.websocket()
+        client.hello(self.controller.token)
+        payload = json.dumps({'type': 'ping', 'synthetic': '中文' * 75000}, ensure_ascii=False).encode('utf-8')
+        chunks = [payload[i:i + 65536] for i in range(0, len(payload), 65536)]
+        for index, chunk in enumerate(chunks):
+            client.send(chunk, opcode=1 if index == 0 else 0, final=index == len(chunks) - 1)
+            if index == 0:
+                client.send(b'control heartbeat', opcode=9)
+                self.assertEqual(client.receive(), (10, b'control heartbeat'))
+        self.assertEqual(json.loads(client.receive()[1])['type'], 'pong')
+        self.assertTrue(self.controller.peer)
+        self.assertEqual(self.controller.peer.fragmented_messages, 1)
+
+    def test_fragmented_hello_is_accepted(self):
+        client = self.websocket()
+        hello = json.dumps({'type': 'hello', 'token': self.controller.token,
+                            'version': VERSION, 'protocol': BRIDGE_PROTOCOL}).encode()
+        client.send(hello[:30], final=False)
+        client.send(hello[30:], opcode=0)
+        self.assertEqual(json.loads(client.receive()[1])['type'], 'hello_ack')
+
+    def test_stop_during_fragment_ignores_late_result(self):
+        client = self.websocket()
+        client.hello(self.controller.token)
+        self.request('POST', '/api/start')
+        self.controller.tick()
+        command = json.loads(client.receive()[1])
+        payload = json.dumps({'type': 'sample_result', 'id': command['id'], 'observations': [],
+                              'errors': [{'kind': 'auth', 'message': 'late synthetic error'}]}).encode()
+        client.send(payload[:40], final=False)
+        client.send(b'barrier', opcode=9)
+        self.assertEqual(client.receive(), (10, b'barrier'))
+        self.assertEqual(self.request('POST', '/api/stop')[0], 200)
+        client.send(payload[40:], opcode=0)
+        client.send({'type': 'ping'})
+        message = json.loads(client.receive()[1])
+        if message['type'] == 'cancel':
+            message = json.loads(client.receive()[1])
+        self.assertEqual(message['type'], 'pong')
+        self.assertFalse(self.controller.running)
+        self.assertIsNone(self.controller.pending)
+        self.assertIsNone(self.controller.last_error)
 
     def test_http_start_websocket_sample_and_reply(self):
         client = self.websocket()

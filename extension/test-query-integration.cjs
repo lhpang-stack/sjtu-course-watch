@@ -1,0 +1,88 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+function harness({stall=false}={}) {
+ const messages=[],requests=[];let listener;
+ const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
+ const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
+ const tab={...element('tab_kklx_11'),id:'tab_kklx_11',textContent:'公选',getAttribute:k=>k==='onclick'?"queryCourse(this,'11','round','2026','major','qualification')":null};
+ const document={title:'自主选课',body:{innerText:'2026-2027 学年 1 学期 第三轮（选课时间：）'},
+ getElementById:id=>id===tab.id?tab:element(id),
+ querySelector:selector=>selector.startsWith('[id=')?element(selector.slice(5,-2)):null,
+ querySelectorAll:selector=>selector.startsWith('a[role=')?[tab]:[],
+ createElement:()=>{let raw='';return {set innerHTML(v){raw=v;},content:{querySelector:selector=>element(selector.slice(5,-2)),querySelectorAll:()=>[],get textContent(){return raw.replace(/<[^>]*>/g,'');}}};}};
+ const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:'12',jxbxf:'2',cxbj:'0',fxbj:'0'};
+ const detail={jxb_id:'CLASS',jsxx:'private/老师/教授',sksj:'周一',jxdd:'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
+ const fetcher=async(url,options)=>{
+  requests.push({url,params:Object.fromEntries(new URLSearchParams(options.body))});
+  if(stall)return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Error('aborted'))));
+  const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):'<input>';
+  return {ok:true,status:200,text:async()=>data};
+ };
+ const context=vm.createContext({document,location:{hostname:'i.sjtu.edu.cn',pathname:'/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
+ getComputedStyle:()=>({display:'block',visibility:'visible'}),TextEncoder,URLSearchParams,AbortController,fetch:fetcher,
+ crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout,setInterval,clearInterval,
+ chrome:{runtime:{id:'test',onMessage:{addListener(fn){listener=fn;}},sendMessage:async m=>{messages.push(m);return {ok:true};}}}});
+ for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname,name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
+ const dispatch=message=>new Promise(resolve=>listener(message,{id:'test'},resolve));
+ const scan=config=>dispatch({type:'watch_scan',role:'selection',opId:'op',deadlineAt:Date.now()+15000,config});
+ return {scan,dispatch,messages,requests,plan:(config,choices)=>context.testBuildTasks(config,choices)};
+}
+test('production dispatch completes a response catalog with no UI mutation and no search filters',async()=>{
+ const h=harness();const result=await h.scan({mode:'catalog',catalogRunId:'run'});
+ assert.equal(result.ok,true,result.message);assert.equal(result.value.catalog.complete,true);
+ assert.equal(h.requests.length,3);
+ assert.equal(h.requests[2].params.kch_id,'COURSE','Preserve original case for server requests');
+ assert.ok(h.requests.every(r=>!Object.keys(r.params).some(k=>k.includes('filter'))));
+ const records=h.messages.filter(m=>m.catalog).flatMap(m=>m.catalog.courses);
+ assert.equal(records.length,1);assert.equal(records[0].displayState,'numeric');assert.equal(records[0].selection,12);
+ assert.ok(!JSON.stringify(records).includes('private'));
+});
+test('aborting production dispatch cancels an in-flight HTTP request and publishes no records',async()=>{
+ const h=harness({stall:true});const scan=h.scan({mode:'catalog',catalogRunId:'run'});
+ while(!h.requests.length)await new Promise(r=>setTimeout(r,1));
+ await h.dispatch({type:'watch_abort',opId:'op'});
+ const result=await scan;assert.equal(result.ok,false);assert.equal(result.kind,'busy');
+ assert.ok(!h.messages.some(m=>m.catalog?.courses.length));
+});
+test('monitoring starts a fresh sweep and point targets do not publish unrelated classes',async()=>{
+ const h=harness();const config={mode:'availability',monitorRunId:'monitor',targets:{categoryIds:[],classIds:['OTHER']},targetCourses:[{id:'OTHER',code:'TEST102',categoryIds:['tab_kklx_11']}]};
+ let result=await h.scan(config);assert.equal(result.ok,true,result.message);assert.equal(h.requests.length,2);
+ assert.ok(h.messages.every(m=>!m.observations?.length));
+ await new Promise(r=>setTimeout(r,0));result=await h.scan(config);assert.equal(result.ok,true,result.message);assert.equal(h.requests.length,4);
+});
+test('repeat catalog reads skip known details while retaining a fresh list query',async()=>{
+ const h=harness();await h.scan({mode:'catalog',catalogRunId:'initial'});
+ const prior=h.messages.find(m=>m.catalog?.courses.length).catalog.courses[0];
+ const signature=require('node:crypto').createHash('sha256').update(JSON.stringify([prior.code,prior.className])).digest('hex').slice(0,32);
+ const context=h.messages.find(m=>m.context)?.context;
+ await new Promise(r=>setTimeout(r,0));
+ const result=await h.scan({mode:'catalog',catalogRunId:'refresh',cachedContextKey:context.key,cachedClasses:{CLASS:signature}});
+ assert.equal(result.ok,true,result.message);assert.equal(h.requests.length,5,'Second run: category + list, no detail request');
+ assert.ok(h.messages.some(m=>m.catalog?.courses.some(c=>c.reuse===true)));
+});
+test('a different account cache is ignored',async()=>{
+ const h=harness();const signature=require('node:crypto').createHash('sha256').update(JSON.stringify(['TEST101','(2026-2027-1)-TEST101-01'])).digest('hex').slice(0,32);
+ const result=await h.scan({mode:'catalog',catalogRunId:'refresh',cachedContextKey:'different',cachedClasses:{CLASS:signature}});
+ assert.equal(result.ok,true,result.message);assert.equal(h.requests.length,3);
+ assert.ok(!h.messages.some(m=>m.catalog?.courses.some(c=>c.reuse)));
+});
+test('point monitoring sends course filter for both list and detail, using catalog targets',async()=>{
+ const h=harness();const result=await h.scan({mode:'availability',monitorRunId:'point',targets:{categoryIds:[],classIds:['CLASS']},targetCourses:[{id:'CLASS',code:'TEST101',categoryIds:['tab_kklx_11']}]});
+ assert.equal(result.ok,true,result.message);assert.equal(h.requests.length,3);
+ assert.equal(h.requests[1].params['filter_list[0]'],'TEST101');assert.equal(h.requests[2].params['filter_list[0]'],'TEST101');
+ const obs=h.messages.flatMap(m=>m.observations||[]);assert.equal(obs.length,1);assert.equal(obs[0].id,'CLASS');
+});
+
+test('shared-category point targets consolidate one course query while preserving the exact union',()=>{
+ const h=harness(),choices=[{id:'a',label:'A'},{id:'b',label:'B'}];
+ const config={mode:'availability',targets:{categoryIds:[],classIds:['ONE','TWO']},targetCourses:[{id:'ONE',code:'TEST',categoryIds:['a','b']},{id:'TWO',code:'TEST',categoryIds:['b']}]};
+ const plan=h.plan(config,choices);assert.equal(plan.length,1);assert.equal(plan[0].category.id,'b');assert.equal(plan[0].targetIds.size,2);
+ config.targets.categoryIds=['a'];const union=h.plan(config,choices);assert.equal(union.length,2);assert.equal(union[0].keyword,'');assert.deepEqual([...union[1].targetIds],['TWO']);
+});
+test('connection check validates a fresh category response without reading lists or course details',async()=>{
+ const h=harness();const result=await h.scan({mode:'session',sessionRunId:'check',sessionAction:'check'});
+ assert.equal(result.ok,true,result.message);assert.equal(result.value.completionReason,'complete');
+ assert.equal(h.requests.length,1);assert.ok(h.requests[0].url.includes('Display.html'));
+ assert.equal(result.value.observations.length,0);assert.equal(result.value.catalog,undefined);
+ assert.ok(!h.messages.some(m=>m.catalog||m.observations?.length));
+});
