@@ -28,3 +28,6 @@ build/
 
 # All native platform build environments
 .venv*/
+# Local build environments may be symlinks on the integration host
+.venv-build
+.venv-windows
