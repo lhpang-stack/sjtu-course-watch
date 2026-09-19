@@ -13,8 +13,8 @@ import urllib.request
 from platform_paths import export_extension, runtime_path
 
 PRODUCT = "sjtu-course-watch"
-VERSION = "2.0.5"
-PROTOCOL = "catalog_monitor_v2"
+VERSION = "2.14.0"
+PROTOCOL = "catalog_monitor_v4"
 DEFAULT_PORT = 17321
 
 
@@ -47,6 +47,18 @@ def probe(port=DEFAULT_PORT):
             return None
         except LaunchError:
             raise
+        except TimeoutError:
+            # A connect timeout does not prove the loopback port is occupied.
+            # Windows may time out instead of refusing an unused port. Confirm
+            # that this process could bind it, without replacing any listener.
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as candidate:
+                    if sys.platform == "win32":
+                        candidate.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    candidate.bind(("127.0.0.1", port))
+                return None
+            except OSError as exc:
+                raise LaunchError(f"本机端口 {port} 连接超时且无法独占绑定，可能被占用或受到系统限制。本程序未关闭任何已有实例：{exc}") from exc
         except OSError as exc:
             raise LaunchError(f"无法检查本机连接：{exc}") from exc
 
@@ -55,7 +67,7 @@ def child_command(runtime, port, no_audio):
     if getattr(sys, "frozen", False):
         command = [sys.executable, "--serve"]
     else:
-        command = [sys.executable, str(Path(__file__).resolve()), "--serve"]
+        command = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--serve"]
     command += ["--runtime", str(runtime), "--port", str(port)]
     if no_audio:
         command.append("--no-audio")
@@ -74,7 +86,8 @@ def start_background(runtime, port=DEFAULT_PORT, no_audio=False):
     with os.fdopen(log_fd, "ab") as log:
         process = subprocess.Popen(child_command(runtime, port, no_audio), cwd=runtime,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                   start_new_session=True, env=env)
+                                   start_new_session=True, env=env,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -110,13 +123,21 @@ def open_dashboard(port=DEFAULT_PORT):
 def display_error(message, headless=False):
     if sys.stderr is not None:
         print(message, file=sys.stderr)
+    if sys.platform == "win32" and not headless:
+        from platform_services import show_launch_error
+        show_launch_error(message)
     if sys.platform == "darwin" and not headless:
         escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
         subprocess.run(["/usr/bin/osascript", "-e", f'display alert "选课观察台未启动" message "{escaped}" as critical'], check=False)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="交大选课观察台")
+    # Frozen Windows executables do not inherit the source launcher -X utf8.
+    # Logs must still accept Chinese on machines with a legacy code page.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    parser = argparse.ArgumentParser(description="SJTU选课助手")
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--headless", action="store_true", help="启动本机服务，不打开浏览器")
     parser.add_argument("--runtime", type=Path, default=runtime_path(), help="个人运行数据目录")

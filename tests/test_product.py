@@ -183,6 +183,26 @@ class ProductTests(unittest.TestCase):
         value.update(updates)
         return value
 
+    def test_monitor_timer_freezes_on_stop_and_resets_on_next_start(self):
+        self.assertEqual(self.controller.state()["monitorTimer"], {"elapsedSeconds": 0, "active": False})
+        self.start()
+        self.clock.advance(12.5)
+        self.assertEqual(self.controller.state()["monitorTimer"], {"elapsedSeconds": 12.5, "active": True})
+        self.controller.stop()
+        self.clock.advance(20)
+        self.assertEqual(self.controller.state()["monitorTimer"], {"elapsedSeconds": 12.5, "active": False})
+        self.controller.start()
+        self.assertEqual(self.controller.state()["monitorTimer"], {"elapsedSeconds": 0, "active": True})
+
+    def test_monitor_timer_freezes_when_target_found_and_ack_preserves_duration(self):
+        self.start()
+        self.clock.advance(7)
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
+        self.assertEqual(self.controller.state()["monitorTimer"], {"elapsedSeconds": 7, "active": False})
+        self.clock.advance(30)
+        self.controller.acknowledge(self.controller.alarm["eventId"])
+        self.assertEqual(self.controller.state()["monitorTimer"], {"elapsedSeconds": 7, "active": False})
+
     def test_no_activity_on_connect_and_requires_catalog_and_selection(self):
         self.controller.tick()
         self.assertEqual(self.peer.samples(), [])
@@ -200,7 +220,7 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(state["activity"], "idle")
         self.assertFalse(state["alarm"]["active"])
 
-    def test_initially_available_target_rings_then_ack_stops_and_clears(self):
+    def test_initially_available_target_rings_then_ack_stops_and_retains_queue(self):
         self.start()
         stale = self.message(observations=[self.observation()])
         self.controller.receive_progress(self.peer, stale)
@@ -209,17 +229,19 @@ class ProductTests(unittest.TestCase):
         self.assertFalse(self.controller.running)
         self.assertIsNone(self.controller.pending)
         self.assertEqual(self.peer.sent[-1]["type"], "cancel")
+        self.assertNotIn("本次监测已暂停", self.controller.alarm["message"])
         event_id = self.controller.alarm["eventId"]
         self.controller.acknowledge(event_id)
         self.assertFalse(self.controller.alarm["active"])
-        self.assertEqual(self.controller.targets["resolvedCount"], 0)
+        self.assertEqual(self.controller.targets["resolvedCount"], 1)
         self.assertEqual(self.controller.activity, "idle")
         self.assertFalse(self.controller.receive_progress(self.peer, stale))
         self.clock.advance(30)
         self.controller.tick()
         self.assertEqual(len(self.peer.samples()), 2)
-        with self.assertRaises(ValueError):
-            self.controller.start()
+        self.controller.start()
+        self.assertTrue(self.controller.running)
+        self.assertEqual(self.controller.targets["resolvedCount"], 1)
 
     def test_full_to_numeric_alert_after_valid_full_sample(self):
         self.start()
@@ -390,6 +412,9 @@ class ProductTests(unittest.TestCase):
         pending_id = self.controller.pending["id"]
         self.controller.test_alarm()
         self.controller.acknowledge()
+        self.assertEqual(self.controller.events[-1]["title"], "本轮测试已结束")
+        self.controller.acknowledge()
+        self.assertEqual(sum(e.get("kind") == "test_ended" for e in self.controller.events), 1)
         self.assertTrue(self.controller.running)
         self.assertEqual(self.controller.targets["resolvedCount"], 1)
         self.assertEqual(self.controller.pending["id"], pending_id)
@@ -426,6 +451,52 @@ class ProductTests(unittest.TestCase):
         self.controller.tick()
         self.assertIsNotNone(self.controller.pending)
 
+    def test_manual_stop_retains_queue_and_new_start_uses_it(self):
+        self.start()
+        before = copy.deepcopy(self.controller.targets)
+        self.controller.stop()
+        self.assertEqual(self.controller.targets, before)
+        self.assertFalse(self.controller.running)
+        self.assertIsNone(self.controller.pending)
+        self.controller.start()
+        self.assertEqual(self.controller.targets, before)
+        self.assertTrue(self.controller.running)
+
+    def test_same_identity_catalog_refresh_preserves_and_prunes_queue(self):
+        self.sync()
+        self.controller.set_targets({"categoryIds": [], "classIds": [row()["id"], row(2)["id"]]})
+        self.controller.sync_catalog()
+        self.assertEqual(self.controller.targets["resolvedCount"], 2)
+        self.controller.tick()
+        self.controller.receive_result(self.peer, self.message(catalog=directory([row()]), completionReason="complete"))
+        self.assertEqual(self.controller.targets["classIds"], [row()["id"]])
+        self.assertEqual(self.controller.targets["resolvedCount"], 1)
+
+    def test_saved_queue_restores_without_starting_or_trusting_login(self):
+        with tempfile.TemporaryDirectory() as temp:
+            c = ProductController(runtime=temp, notifier=SilentNotifier())
+            c.catalog.context = CONTEXT
+            c.catalog.merge(directory(), 1000)
+            c._persist_catalog()
+            c.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
+            c.close()
+            restored = ProductController(runtime=temp, notifier=SilentNotifier())
+            try:
+                self.assertEqual(restored.targets["resolvedCount"], 1)
+                self.assertEqual(restored.session["status"], "unknown")
+                self.assertFalse(restored.running)
+                with self.assertRaises(ValueError): restored.start()
+            finally:
+                restored.close()
+            saved = json.loads((Path(temp) / "targets.json").read_text())
+            saved["contextKey"] = "2" * 64
+            (Path(temp) / "targets.json").write_text(json.dumps(saved))
+            other = ProductController(runtime=temp, notifier=SilentNotifier())
+            try:
+                self.assertEqual(other.targets["resolvedCount"], 0)
+            finally:
+                other.close()
+
     def test_persisted_catalog_never_restores_live_login_or_monitoring(self):
         with tempfile.TemporaryDirectory() as temp:
             controller = ProductController(runtime=temp, notifier=SilentNotifier())
@@ -457,6 +528,24 @@ class ProductHTTPTests(unittest.TestCase):
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
         self.thread.start()
         self.clients = []
+
+    def test_session_check_http_bridge_is_explicit_and_read_only(self):
+        self.assertEqual(self.request("POST", "/api/session/check", headers={"X-Watch-Token": "wrong"})[0], 403)
+        client = self.websocket()
+        self.assertTrue(client.hello(self.controller.token)[1]["compatible"])
+        self.assertEqual(self.request("POST", "/api/session/check", {"action": "bad"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/session/check", {"action": "check"})[0], 200)
+        self.controller.tick()
+        command = json.loads(client.receive()[1])
+        self.assertEqual(command["config"]["mode"], "session")
+        client.send({"type": "sample_result", "id": command["id"], "context": CONTEXT,
+                     "errors": [], "observations": [], "completionReason": "complete"})
+        for _ in range(100):
+            if self.controller.activity == "idle": break
+            time.sleep(.005)
+        self.assertEqual(self.controller.session["status"], "valid")
+        self.assertEqual(self.controller.catalog.status, "empty")
+        self.assertFalse(self.controller.running)
 
     def test_health_contains_no_personal_data_and_rejects_cross_origin(self):
         status, headers, health = self.request("GET", "/api/health")
@@ -501,8 +590,8 @@ class ProductHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(state["activity"], "idle")
         self.assertFalse(state["alarm"]["active"])
-        self.assertEqual(state["targets"]["resolvedCount"], 0)
-        self.assertEqual(self.request("POST", "/api/start")[0], 400)
+        self.assertEqual(state["targets"]["resolvedCount"], 2)
+        self.assertEqual(self.request("POST", "/api/start")[0], 200)
 
 
 if __name__ == "__main__":

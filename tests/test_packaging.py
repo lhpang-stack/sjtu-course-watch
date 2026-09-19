@@ -17,7 +17,7 @@ class ExportTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.source = self.root / "resources" / "extension"
         self.source.mkdir(parents=True)
-        (self.source / "manifest.json").write_text('{"version":"2.0.5"}')
+        (self.source / "manifest.json").write_text('{"version":"2.14.0"}')
         (self.source / "reader.js").write_text("read only")
         (self.source / "test-reader.cjs").write_text("fixture")
         (self.source / "runtime.log").write_text("private")
@@ -110,11 +110,28 @@ class LauncherTests(unittest.TestCase):
                 with self.assertRaises(launcher.LaunchError):
                     launcher.probe(17888)
 
+    def test_timeout_checks_bind_instead_of_assuming_port_is_busy(self):
+        with patch.object(launcher.urllib.request, "build_opener") as opener, \
+             patch.object(launcher.socket, "create_connection", side_effect=TimeoutError), \
+             patch.object(launcher.socket, "socket") as sock:
+            opener.return_value.open.side_effect = OSError("no response")
+            self.assertIsNone(launcher.probe(17888))
+            sock.return_value.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 17888))
+
+    def test_timeout_with_failed_bind_still_rejects_collision(self):
+        with patch.object(launcher.urllib.request, "build_opener") as opener, \
+             patch.object(launcher.socket, "create_connection", side_effect=TimeoutError), \
+             patch.object(launcher.socket, "socket") as sock:
+            opener.return_value.open.side_effect = OSError("no response")
+            sock.return_value.__enter__.return_value.bind.side_effect = OSError("port busy")
+            with self.assertRaises(launcher.LaunchError):
+                launcher.probe(17888)
+
     def test_frozen_child_uses_bundled_executable_no_external_python(self):
         with patch.object(launcher.sys, "frozen", True, create=True), patch.object(launcher.sys, "executable", "/Applications/Watch.app/Contents/MacOS/SJTUCourseWatch"):
             cmd = launcher.child_command(Path("/tmp/test runtime"), 17888, True)
         self.assertEqual(cmd[:2], ["/Applications/Watch.app/Contents/MacOS/SJTUCourseWatch", "--serve"])
-        self.assertIn("/tmp/test runtime", cmd)
+        self.assertIn(str(Path("/tmp/test runtime")), cmd)
         self.assertIn("--no-audio", cmd)
 
 

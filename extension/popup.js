@@ -27,7 +27,7 @@ $('dashboard').addEventListener('click', () => chrome.tabs.create({url: 'http://
 $('restore').addEventListener('click', async () => {
   try {
     await send({type: 'popup_restore'});
-    $('message').textContent = '已重新打开专用课程页面。加载完成后，请回控制台重新读取课程目录。';
+    $('message').textContent = '已恢复工作页。加载完成后，请回控制台点击“检查连接”。';
     await refresh();
   } catch (error) { $('message').textContent = error.message; }
 });

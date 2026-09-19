@@ -1,5 +1,6 @@
 'use strict';
 
+// Legacy DOM scanner regression harness. Production now dispatches scanResponses.
 // The actual reader runs in a Node VM. No browser, school requests, or real timers.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -270,6 +271,7 @@ function makeHarness(options = {}) {
     }},
   });
   const source = fs.readFileSync(path.join(__dirname, 'reader.js'), 'utf8')
+    .replace('scanResponses(operation, message.config)', 'scanSelection(operation, message.config)')
     .replace('  chrome.runtime.onMessage.addListener',
       '  globalThis.testHooks = {scanSelection, waitFor, startCategory, runtimeRequest: typeof runtimeRequest === "function" ? runtimeRequest : null};\n  chrome.runtime.onMessage.addListener');
   vm.runInContext(source, context, {filename: 'reader.js'});

@@ -1,8 +1,8 @@
 'use strict';
 
 const BRIDGE = 'ws://127.0.0.1:17321/bridge';
-const VERSION = '2.0.5';
-const PROTOCOL = 'catalog_monitor_v2';
+const VERSION = '2.14.0';
+const PROTOCOL = 'catalog_monitor_v4';
 const PAGES = Object.freeze({
   selection: 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default'
 });
@@ -84,7 +84,7 @@ async function duringSample(action, sample, until = sample.deadlineAt, timeoutMe
 function roleForTab(id) { return Object.keys(PAGES).find(role => ownedTabs[role] === id); }
 function validScanStatus(status) {
   return status && typeof status.category === 'string' && status.category.length <= 120 &&
-    ['category', 'reset', 'query', 'more', 'details', 'publish', 'finish'].includes(status.step);
+    ['category', 'reset', 'query', 'more', 'details', 'reuse', 'publish', 'finish'].includes(status.step);
 }
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const classId = value => typeof value === 'string' && ID.test(value) ? (/^[A-Fa-f0-9]{32}$/.test(value) ? value.toLowerCase() : value) : null;
@@ -94,10 +94,12 @@ function idList(values, pattern = null, max = 10000) {
   return Array.isArray(values) && values.length <= max && values.every(value => boundedString(value, 250) && value.length > 0 && (!pattern || pattern.test(value))) && new Set(values).size === values.length;
 }
 function validateConfig(config) {
-  if (!config || !['catalog', 'availability'].includes(config.mode) ||
+  if (!config || !['catalog', 'availability', 'session'].includes(config.mode) ||
       (config.selectionUrl && config.selectionUrl !== PAGES.selection)) throw failure('dom', '仅支持个人课程目录和目标课程监测配置。');
+  if(config.mode==='session' && (!boundedString(config.sessionRunId,150)||!config.sessionRunId||!['open','check'].includes(config.sessionAction)))throw failure('dom','连接检查配置无效。');
   if (config.expectedContextKey !== undefined && !/^[a-f0-9]{64}$/.test(config.expectedContextKey)) throw failure('context', '课程目录身份标识不正确。');
   if (config.mode === 'catalog' && (!boundedString(config.catalogRunId, 150) || !config.catalogRunId)) throw failure('dom', '目录同步缺少任务标识。');
+  if(config.cachedClasses && (typeof config.cachedClasses!=='object'||Array.isArray(config.cachedClasses)||Object.keys(config.cachedClasses).length>10000||Object.entries(config.cachedClasses).some(([id,s])=>!classId(id)||! /^[a-f0-9]{32}$/.test(s))))throw failure('context','目录缓存索引无效。');
   if (config.mode === 'availability') {
     if (!boundedString(config.monitorRunId, 150) || !config.monitorRunId) throw failure('dom', '监测任务缺少本轮标识。');
     if (!idList(config.targets?.categoryIds) || !idList(config.targets?.classIds, ID) ||
@@ -126,6 +128,13 @@ function validObservations(values) {
       categoryId: row.categoryId, displayState: row.displayState};
   });
 }
+function validQueryRefs(refs = {}) {
+  if(!refs || typeof refs!=='object' || Array.isArray(refs) || Object.keys(refs).length>100)throw failure('dom','课程查询索引无效。');
+  return Object.fromEntries(Object.entries(refs).map(([category,r])=>{
+    if(!boundedString(category,250)||!r||!classId(r.courseId)||!boundedString(r.cxbj,20)||!boundedString(r.fxbj,20))throw failure('dom','课程查询索引字段无效。');
+    return [category,{courseId:r.courseId,cxbj:r.cxbj,fxbj:r.fxbj}];
+  }));
+}
 function validCatalog(value) {
   if (!value || !Array.isArray(value.categories) || value.categories.length > 200 ||
       !value.categories.every(category => category && boundedString(category.id, 250) && category.id && boundedString(category.label, 120) && category.label) ||
@@ -134,6 +143,13 @@ function validCatalog(value) {
   if (categoryIds.size !== value.categories.length || value.completedCategoryIds.some(id => !categoryIds.has(id)) ||
       value.complete && value.completedCategoryIds.length !== categoryIds.size) throw failure('dom', '课程目录完整性状态不正确。');
   const courses = value.courses.map(course => {
+    if(course?.reuse===true) {
+      if(!classId(course.id)||!CODE.test(course.code)||!boundedString(course.className,150)||!boundedString(course.name,300)||
+        !idList(course.categoryIds)||!course.categoryIds.length||course.categoryIds.some(id=>!categoryIds.has(id))||
+        !Number.isFinite(course.observedAt)||!(course.selection===null||Number.isSafeInteger(course.selection)&&course.selection>=0&&course.selection<=1000000))throw failure('dom','目录复用数据无效。');
+      return {reuse:true,id:classId(course.id),code:course.code,className:course.className,name:course.name,
+        categoryIds:course.categoryIds,selection:course.selection,observedAt:course.observedAt,queryRefs:validQueryRefs(course.queryRefs)};
+    }
     if (!course || !classId(course.id) || !CODE.test(course.code) || !boundedString(course.className, 150) ||
         !idList(course.categoryIds) || !course.categoryIds.length || course.categoryIds.some(id => !categoryIds.has(id)) ||
         !Array.isArray(course.categoryLabels) || course.categoryLabels.length !== course.categoryIds.length ||
@@ -148,7 +164,7 @@ function validCatalog(value) {
     return {id: classId(course.id), code: course.code, className: course.className, ...Object.fromEntries(strings.map(key => [key, course[key]])),
       categoryIds: [...course.categoryIds], categoryLabels: [...course.categoryLabels], credits: course.credits,
       selection: course.selection, capacity: course.capacity, displayState: course.displayState, detailsComplete: course.detailsComplete,
-      detailFields: {...course.detailFields}, observedAt: course.observedAt};
+      detailFields: {...course.detailFields}, observedAt: course.observedAt, queryRefs:validQueryRefs(course.queryRefs)};
   });
   return {categories: value.categories.map(category => ({id: category.id, label: category.label})), courses,
     completedCategoryIds: [...value.completedCategoryIds], complete: value.complete};
@@ -200,8 +216,14 @@ async function connect() {
     }
   };
   current.onerror = () => { if (socket === current) lastError = '本机程序尚未启动，或连接已中断。'; };
-  current.onclose = () => {
+  current.onclose = (event = {}) => {
     if (socket !== current) return;
+    const knownReasons = ['authentication failed', 'invalid bridge message', 'heartbeat timeout'];
+    const diagnostic = {at: Date.now(), code: Number.isInteger(event.code) ? event.code : null,
+      clean: event.wasClean === true, reason: knownReasons.includes(event.reason) ? event.reason : 'unspecified',
+      phase: activeSample ? 'query' : connected ? 'connected' : 'connecting', busy};
+    chrome.storage.local.set({lastBridgeDisconnect: diagnostic}).catch(() => {});
+    lastError = `浏览器连接已关闭（代码 ${diagnostic.code ?? '未知'}）；请检查本机运行记录。`;
     cancelActive();
     connected = false; socket = null; clearInterval(heartbeat); publishBadge(); scheduleReconnect();
   };
@@ -276,13 +298,13 @@ async function waitForReader(tabId, role, sample) {
     const tab = await duringSample(() => chrome.tabs.get(tabId).catch(() => { throw failure('network', '监测标签页已被关闭。'); }), sample, until, '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
     const url = tab.url || tab.pendingUrl || '';
     if (tab.status === 'complete' && !expectedPage(url, role)) {
-      throw failure('auth', '监测页已离开课程页面。请在监测页完成登录，然后在控制台继续。');
+      throw failure(/jaccount|login|auth|cas/i.test(url)?'auth':'identity', '工作页尚未进入选课页面，请点击控制台“连接学校”，完成登录后检查连接。');
     }
     if (tab.status === 'complete' && expectedPage(url, role)) {
       try {
         const answer = await duringSample(() => chrome.tabs.sendMessage(tabId, {type: 'watch_probe', role}), sample, until, '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
         if (answer?.ok) {
-          if (answer.protocol !== PROTOCOL || answer.version !== VERSION) throw failure('dom', '监测页脚本版本较旧，请刷新扩展专用监测页后再开始。');
+          if (answer.protocol !== PROTOCOL || answer.version !== VERSION) throw failure('version', '监测页脚本版本较旧，请刷新扩展专用监测页后再开始。');
           return;
         }
         if (answer?.kind === 'auth') throw failure('auth', answer.message);
@@ -293,7 +315,7 @@ async function waitForReader(tabId, role, sample) {
   throw failure('network', '课程页面未能在 18 秒内就绪，请检查网络与登录状态。');
 }
 async function ensureFreshIdentity(tabId, config, sample) {
-  const key = config.mode + ':' + (config.mode === 'catalog' ? config.catalogRunId : config.monitorRunId);
+  const key = config.mode + ':' + (config.mode === 'catalog' ? config.catalogRunId : config.mode==='session'?config.sessionRunId:config.monitorRunId);
   const periodic = config.mode === 'availability' && identitySweepFinished && Date.now() - identityRefreshedAt >= 300000;
   if (identityTaskKey === key && !periodic) return;
   assertActive(sample);
@@ -359,9 +381,20 @@ async function runSample(message, sourceSocket) {
     if (config.sampleTimeoutSeconds !== undefined && (!Number.isFinite(config.sampleTimeoutSeconds) || config.sampleTimeoutSeconds < 30 || config.sampleTimeoutSeconds > 600)) throw failure('dom', '采样超时配置超出范围。');
     const duration = (config.sampleTimeoutSeconds || 180) * 1000;
     sample.deadlineAt = startedAt * 1000 + duration - 5000;
-    sample.readerDeadlineAt = startedAt * 1000 + Math.min(150000, Math.max(10000, duration - 30000));
+    sample.readerDeadlineAt = startedAt * 1000 + Math.min(150000, Math.max(10000, duration - (config.mode === 'session' ? 10000 : 30000)));
     assertActive(sample);
     const selectionTab = await duringSample(() => getOwnedTab('selection', sample), sample);
+    let page = await duringSample(()=>chrome.tabs.get(selectionTab),sample);
+    if(config.mode==='session') {
+      // Only the extension-owned page may be navigated. Leave a login form intact.
+      const url=new URL(page.url||PAGES.selection);
+      if(!expectedPage(page.url,'selection') && url.hostname!=='jaccount.sjtu.edu.cn' && !/login|auth|cas/i.test(url.pathname))
+        await duringSample(()=>chrome.tabs.update(selectionTab,{url:PAGES.selection}),sample);
+      if(config.sessionAction==='open')await duringSample(()=>chrome.tabs.update(selectionTab,{active:true}),sample);
+      page=await duringSample(()=>chrome.tabs.get(selectionTab),sample);
+    }
+    response.workPage={state:expectedPage(page.url,'selection')?'selection':/jaccount|login|auth|cas/i.test(page.url||'')?'login':'other'};
+    if(response.workPage.state!=='selection' && page.status==='complete')throw failure('auth','请在工作页完成学校登录，然后点击控制台“检查连接”。');
     await ensureFreshIdentity(selectionTab, config, sample);
     const batch = await readBatch(selectionTab, config, sample);
     assertActive(sample);
@@ -372,6 +405,7 @@ async function runSample(message, sourceSocket) {
     response.scope = batch.scope;
     response.context = validContext(batch.context);
     if (batch.catalog) response.catalog = validCatalog(batch.catalog);
+    if(config.mode==='session' && (batch.catalog||batch.observations.length))throw failure('dom','连接检查不得返回课程读数。');
     if (config.expectedContextKey && response.context.key !== config.expectedContextKey || sample.context && response.context.key !== sample.context.key) throw failure('context', '学校账号、学期或轮次发生变化。');
     if (config.mode === 'catalog' && (!response.catalog || response.observations.length) || config.mode === 'availability' && response.catalog) throw failure('dom', '完成消息类型与当前任务不匹配。');
     if (config.mode === 'availability') {
@@ -387,6 +421,7 @@ async function runSample(message, sourceSocket) {
   } catch (error) {
     response.observations = []; delete response.catalog;
     if (sample.config?.mode === 'availability') identitySweepFinished = true;
+    if(error.kind==='auth')response.workPage={state:'login'};
     if (!sample.cancelled) lastError = error.message;
     response.errors.push({id: '*', kind: error.kind || 'dom', message: String(error.message).slice(0, 250)});
   } finally {

@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from detector import Detector
 
@@ -29,12 +29,12 @@ ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
-VERSION = "2.0.5"
-BRIDGE_PROTOCOL = "catalog_monitor_v2"
+VERSION = "2.14.0"
+BRIDGE_PROTOCOL = "catalog_monitor_v4"
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {
     "mode": "selection_drop", "categoriesAll": True,
-    "intervalSeconds": 15, "sampleTimeoutSeconds": 180,
+    "intervalSeconds": 5, "sampleTimeoutSeconds": 180,
     "selectionUrl": SELECTION_URL,
 }
 DEFAULT_ALARM_SETTINGS = {"volumePercent": 85}
@@ -58,7 +58,7 @@ def validate_config(previous, patch):
         raise ValueError("配置包含不支持的字段")
     config = copy.deepcopy(previous)
     config.update(patch)
-    for key, low, high in (("intervalSeconds", 10, 3600), ("sampleTimeoutSeconds", 30, 600)):
+    for key, low, high in (("intervalSeconds", 2, 3600), ("sampleTimeoutSeconds", 30, 600)):
         value = config[key]
         if not number(value) or not low <= value <= high:
             raise ValueError(f"{key} 必须在 {low}–{high} 之间")
@@ -77,7 +77,7 @@ def migrate_config(saved):
     if legacy:
         config = copy.deepcopy(DEFAULT_CONFIG)
         interval = saved.get("intervalSeconds")
-        if number(interval) and 10 <= interval <= 3600:
+        if number(interval) and 2 <= interval <= 3600:
             config["intervalSeconds"] = interval
         return config, True
     return validate_config(DEFAULT_CONFIG, saved), False
@@ -102,7 +102,7 @@ def normalize_scope(scope):
 
 def normalize_scan_status(value):
     if (not isinstance(value, dict) or not isinstance(value.get("step"), str)
-            or value["step"] not in {"category", "reset", "query", "more", "details", "publish", "finish"}):
+            or value["step"] not in {"category", "reset", "query", "more", "details", "reuse", "publish", "finish"}):
         return None
     category = value.get("category", "")
     if not isinstance(category, str):
@@ -131,6 +131,8 @@ class NativeAlarm:
         self.closed = threading.Event()
         self.process_lock = threading.RLock()
         self.audio_process = None
+        self.notification_process = None
+        self.notification_error = None
         self.sound_error = None
         self.generation = 0
         self.thread = threading.Thread(target=self._loop, daemon=True, name="watch-alarm")
@@ -138,15 +140,27 @@ class NativeAlarm:
 
     def activate(self, title, message):
         self.resume()
-        if sys.platform == "darwin":
-            def notify():
-                script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+        from platform_services import start_notification
+        with self.process_lock:
+            self._stop_notification()
+            self.notification_error = None
+            # Automated --no-audio runs must not show native notifications.
+            if not self.no_audio:
                 try:
-                    subprocess.run(["/usr/bin/osascript", "-e", script, title[:200], message[:500]],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-            threading.Thread(target=notify, daemon=True).start()
+                    self.notification_process = start_notification(title, message)
+                except OSError as exc:
+                    self.notification_error = f"系统通知未能启动（{type(exc).__name__}）。"
+
+    def _stop_notification(self):
+        process = self.notification_process
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=1)
+        self.notification_process = None
 
     def set_volume(self, percent):
         with self.process_lock:
@@ -164,6 +178,7 @@ class NativeAlarm:
         self.active.clear()
         with self.process_lock:
             self.generation += 1
+            self._stop_notification()
         self._stop_audio()
 
     def acknowledge(self):
@@ -171,10 +186,12 @@ class NativeAlarm:
 
     def status(self):
         with self.process_lock:
+            if self.notification_process and self.notification_process.poll() not in (None, 0):
+                self.notification_error = "系统通知未能显示，请检查系统通知设置。"
             return {"sounding": self.active.is_set() and not self.no_audio and self.volume_percent > 0
                     and self.sound_error is None and not self.closed.is_set()
                     and self.audio_process is not None and self.audio_process.poll() is None,
-                    "soundError": self.sound_error}
+                    "soundError": self.sound_error, "notificationError": self.notification_error}
 
     def _stop_audio(self):
         with self.process_lock:
@@ -204,8 +221,8 @@ class NativeAlarm:
             if self.volume_percent == 0:
                 self.closed.wait(0.25)
                 continue
-            if sys.platform != "darwin":
-                self._set_error("当前系统无法使用 macOS 音频播放器。")
+            if sys.platform not in {"darwin", "win32"}:
+                self._set_error("当前系统没有可用的原生音频实现。")
                 self.closed.wait(1)
                 continue
             if not self.sound_path.is_file():
@@ -217,9 +234,8 @@ class NativeAlarm:
                 with self.process_lock:
                     if not self.active.is_set() or self.closed.is_set():
                         continue
-                    self.audio_process = subprocess.Popen(
-                        ["/usr/bin/afplay", "-v", f"{self.volume_percent / 100:.2f}", str(self.sound_path)],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    from platform_services import start_audio
+                    self.audio_process = start_audio(self.sound_path, self.volume_percent)
                     process = self.audio_process
                     generation = self.generation
                     self.sound_error = None
@@ -246,6 +262,8 @@ class NativeAlarm:
         self.closed.set()
         self.active.set()
         self._stop_audio()
+        with self.process_lock:
+            self._stop_notification()
         self.thread.join(timeout=3)
 
 
@@ -593,6 +611,7 @@ class Controller:
             "sounding": self.alarm["active"] and self.snooze_deadline is None and self.alarm_settings["volumePercent"] > 0,
             "soundError": None}
         self.alarm["soundError"] = status.get("soundError")
+        self.alarm["notificationError"] = status.get("notificationError")
         self.alarm["sounding"] = self.alarm["active"] and self.snooze_deadline is None and self.alarm_settings["volumePercent"] > 0
         self.alarm["nativeSounding"] = bool(status.get("sounding")) and self.alarm["sounding"]
 
@@ -800,6 +819,7 @@ class Controller:
             self.pending = None
             delay = self.config["intervalSeconds"]
             if self.failures:
+                delay = max(15, delay)
                 transient_first = self.failures == 1 and self.last_error and self.last_error["kind"] in {"dom", "network"}
                 if not transient_first:
                     delay = min(300, delay * 2 ** min(self.failures, 4))
@@ -881,6 +901,13 @@ class WebSocketPeer:
         self.connection, self.stream = connection, stream
         self.write_lock = threading.Lock()
         self.closed = False
+        self.close_code = None
+        self.close_reason = None
+        self.frames_received = 0
+        self.bytes_received = 0
+        self.last_frame = None
+        self.fragment = None
+        self.fragmented_messages = 0
 
     def send_frame(self, opcode, payload=b""):
         if self.closed:
@@ -905,26 +932,72 @@ class WebSocketPeer:
             raise EOFError()
         return data
 
-    def receive(self):
+    def _receive_frame(self):
         first, second = self._read(2)
         opcode, length = first & 15, second & 127
-        if not first & 128 or first & 112 or not second & 128:
-            raise WebSocketError("unmasked, fragmented or reserved frame")
+        self.last_frame = {"opcode": opcode, "bytes": None, "final": bool(first & 128), "masked": bool(second & 128)}
+        if first & 112 or not second & 128:
+            raise WebSocketError("unmasked or reserved frame")
+        if opcode not in {0, 1, 8, 9, 10}:
+            raise WebSocketError("unsupported opcode")
+        if opcode >= 8 and (not first & 128 or length > 125):
+            raise WebSocketError("fragmented or oversized control frame")
         if length == 126:
             length = struct.unpack("!H", self._read(2))[0]
         elif length == 127:
             length = struct.unpack("!Q", self._read(8))[0]
+        self.last_frame["bytes"] = length
         if length > MAX_FRAME or (opcode >= 8 and length > 125):
             raise WebSocketError("frame too large")
-        if opcode not in {1, 8, 9, 10}:
-            raise WebSocketError("unsupported opcode")
+        if opcode == 0 and self.fragment is None:
+            raise WebSocketError("continuation without a message")
+        if opcode == 1 and self.fragment is not None:
+            raise WebSocketError("new message before final continuation")
+        # Bound the complete message before reading or allocating its next part.
+        # Fragmentation must not bypass the existing 1 MiB bridge limit.
+        if opcode == 0 and len(self.fragment) + length > MAX_FRAME:
+            raise WebSocketError("message too large")
         mask = self._read(4)
         raw = self._read(length)
-        return opcode, bytes(value ^ mask[index % 4] for index, value in enumerate(raw))
+        self.frames_received += 1
+        self.bytes_received += length
+        return opcode, bytes(value ^ mask[index % 4] for index, value in enumerate(raw)), bool(first & 128)
+
+    def receive(self):
+        """Return a complete text message or an interleaved control frame.
+
+        RFC 6455 section 5.4 permits arbitrary frame boundaries, including in
+        the middle of a UTF-8 character. Control frames remain immediately
+        visible to the handler while the data message is being assembled.
+        """
+        try:
+            while True:
+                opcode, payload, final = self._receive_frame()
+                if opcode >= 8:
+                    if opcode == 8:
+                        self.fragment = None
+                    return opcode, payload
+                if opcode == 1:
+                    if final:
+                        payload.decode("utf-8")
+                        return 1, payload
+                    self.fragment = bytearray(payload)
+                else:
+                    self.fragment.extend(payload)
+                    if final:
+                        message = bytes(self.fragment)
+                        self.fragment = None
+                        message.decode("utf-8")
+                        self.fragmented_messages += 1
+                        return 1, message
+        except (OSError, EOFError, ValueError, WebSocketError):
+            self.fragment = None
+            raise
 
     def close(self, code=1000, reason=""):
         if self.closed:
             return
+        self.close_code, self.close_reason = code, reason
         try:
             self.send_frame(8, struct.pack("!H", code) + reason.encode("utf-8")[:100])
         except OSError:
@@ -986,6 +1059,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Referrer-Policy", "same-origin")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
 
@@ -999,8 +1074,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/health":
             self._reply(200, {"product": "sjtu-course-watch", "version": VERSION, "protocol": BRIDGE_PROTOCOL})
             return
-        if self.path == "/api/state":
-            self._reply(200, self.server.controller.state())
+        if urlsplit(self.path).path == "/api/state":
+            controller = self.server.controller
+            version = parse_qs(urlsplit(self.path).query).get("catalogVersion", [None])[0]
+            self._reply(200, controller.state(catalog_version=version) if hasattr(controller, "catalog") else controller.state())
             return
         if self.path == "/assets/alarm.wav":
             audio_path = ROOT / "assets" / "alarm.wav"
@@ -1023,6 +1100,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._same_origin(require=True) or not self.server.controller.authenticated(self.headers.get("X-Watch-Token")):
+            # Closing a Windows socket with an unread request body can reset the
+            # connection before the client receives our 403. Discard only a
+            # bounded, explicitly sized body, without parsing or executing it.
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not self.headers.get("Transfer-Encoding") and 0 <= length <= MAX_BODY:
+                    self.connection.settimeout(1)
+                    self.rfile.read(length)
+            except (ValueError, OSError):
+                pass
             self.close_connection = True
             self._reply(403, {"error": "origin or pairing token rejected"})
             return
@@ -1047,16 +1134,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._reply(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
+            elif self.path == "/api/session/check" and hasattr(controller, "check_session"):
+                if set(payload) - {"action"}:
+                    raise ValueError("连接参数无效")
+                controller.check_session(payload.get("action", "check"))
             elif self.path == "/api/config":
                 controller.configure(payload.get("config", payload))
             elif self.path in {"/api/catalog/sync", "/api/catalog/cancel", "/api/targets"} and hasattr(controller, "sync_catalog"):
                 if self.path == "/api/targets":
                     controller.set_targets(payload)
-                elif payload:
-                    raise ValueError("this command does not accept parameters")
                 elif self.path == "/api/catalog/sync":
-                    controller.sync_catalog()
+                    if set(payload) - {"refreshDetails"} or not isinstance(payload.get("refreshDetails", False), bool):
+                        raise ValueError("目录更新参数无效")
+                    controller.sync_catalog(refresh_details=payload.get("refreshDetails", False))
                 else:
+                    if payload:
+                        raise ValueError("this command does not accept parameters")
                     controller.cancel_catalog()
             elif self.path == "/api/ack" and hasattr(controller, "activity"):
                 if set(payload) - {"eventId"}:
@@ -1111,6 +1204,7 @@ class Handler(BaseHTTPRequestHandler):
         peer = WebSocketPeer(self.connection, self.rfile)
         controller = self.server.controller
         registered = False
+        diagnostic = {"phase": "hello", "outcome": "closed"}
         try:
             self.connection.settimeout(5)
             opcode, payload = peer.receive()
@@ -1123,12 +1217,15 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(None)
             controller.connect(peer, extension.group(1), hello.get("protocol"), hello.get("version"))
             registered = True
+            diagnostic["phase"] = "receiving"
             peer.send_json({"type": "hello_ack", "connected": True, "compatible": controller.compatible,
                             "protocol": BRIDGE_PROTOCOL, "version": VERSION,
                             "message": "" if controller.compatible else "扩展版本不兼容，请重新加载课程观察扩展。"})
             while not peer.closed:
                 opcode, payload = peer.receive()
                 if opcode == 8:
+                    diagnostic["outcome"] = "remote_close"
+                    diagnostic["remoteCode"] = struct.unpack("!H", payload[:2])[0] if len(payload) >= 2 else None
                     break
                 if opcode == 9:
                     peer.send_frame(10, payload)
@@ -1149,12 +1246,24 @@ class Handler(BaseHTTPRequestHandler):
                     peer.send_json({"type": "pong", "at": controller.clock()})
                 else:
                     raise WebSocketError("unsupported command")
-        except (WebSocketError, ValueError, UnicodeError):
+        except (WebSocketError, ValueError, UnicodeError) as exc:
+            diagnostic.update(outcome="protocol_error", errorType=type(exc).__name__)
+            if isinstance(exc, WebSocketError):
+                diagnostic["protocolError"] = str(exc)[:100]
             peer.close(1008, "invalid bridge message")
-        except (OSError, EOFError):
-            pass
+        except (OSError, EOFError) as exc:
+            diagnostic.update(outcome="transport_error", errorType=type(exc).__name__,
+                              errno=getattr(exc, "errno", None), winerror=getattr(exc, "winerror", None))
         finally:
             if registered:
+                with controller.lock:
+                    controller._event({"kind": "bridge_diagnostic", "title": "浏览器连接诊断",
+                        "message": "浏览器连接结束；技术信息不包含课程正文或凭据。",
+                        "transport": {**diagnostic, "localCode": peer.close_code,
+                            "localReason": peer.close_reason, "frames": peer.frames_received,
+                            "bytes": peer.bytes_received, "lastFrame": peer.last_frame,
+                            "fragmentedMessages": peer.fragmented_messages,
+                            "heartbeatAgeSeconds": max(0, round(controller.monotonic() - controller.last_pong, 1))}})
                 controller.disconnect(peer)
             peer.close()
 

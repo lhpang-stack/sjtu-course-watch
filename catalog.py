@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import math
 import re
 
@@ -45,6 +47,11 @@ def context(value):
             "round": text(value.get("round", ""), 160), "accountLabel": text(value.get("accountLabel", ""), 120)}
 
 
+def cache_signature(value):
+    raw = json.dumps([value["code"], value["className"]], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
 def course(value):
     if not isinstance(value, dict):
         raise ValueError("缺少有效教学班标识")
@@ -81,6 +88,15 @@ def course(value):
     at = value.get("observedAt")
     if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at < 0):
         raise ValueError("课程详情时间无效")
+    refs = value.get("queryRefs", {})
+    if not isinstance(refs, dict) or len(refs) > MAX_CATEGORIES:
+        raise ValueError("课程查询索引无效")
+    result["queryRefs"] = {}
+    for category_id, ref in refs.items():
+        if category_id not in result["categoryIds"] or not isinstance(ref, dict):
+            raise ValueError("课程查询索引分类无效")
+        result["queryRefs"][category_id] = {"courseId": text(ref.get("courseId"), 128, True),
+            "cxbj": text(ref.get("cxbj"), 20), "fxbj": text(ref.get("fxbj"), 20)}
     result["observedAt"] = at
     return result
 
@@ -93,11 +109,22 @@ class Catalog:
         self.status = "empty"
         self.updated_at = None
         self.error = None
+        self.refresh_seen = None
+        self.revision = 0
 
-    def snapshot(self, *, detached=True):
+    def begin_refresh(self):
+        self.status = "syncing"
+        self.error = None
+        self.refresh_seen = {}
+        for category in self.categories.values():
+            category["complete"] = False
+
+    def snapshot(self, *, detached=True, include_courses=True):
         value = {"status": self.status, "context": self.context, "updatedAt": self.updated_at,
-                              "categories": list(self.categories.values()), "courses": list(self.courses.values()),
+                              "categories": list(self.categories.values()),
                               "error": self.error}
+        if include_courses:
+            value["courses"] = list(self.courses.values())
         # The persistence caller holds the controller lock for serialization.
         # Public snapshots remain detached so UI/test callers cannot mutate storage.
         return copy.deepcopy(value) if detached else value
@@ -131,13 +158,28 @@ class Catalog:
                 raise ValueError("课程分类格式无效")
             key, label = text(item.get("id"), 500, True), text(item.get("label"), 150, True)
             categories[key] = {"id": key, "label": label, "complete": categories.get(key, {}).get("complete", False)}
+        refresh_seen = copy.deepcopy(self.refresh_seen)
         for value in incoming_courses:
+            if not isinstance(value, dict):
+                raise ValueError("教学班格式无效")
+            if value.get("reuse") is True:
+                previous = courses.get(class_id(value.get("id")))
+                if not previous or not previous["detailsComplete"] or any(previous[k] != value.get(k) for k in ("code", "className")):
+                    raise ValueError("复用教学班身份不匹配，需要补读详情")
+                value = {**previous, **value, "displayState": "unknown", "detailsComplete": True}
+                value["detailFields"] = dict(previous["detailFields"])
+                value["detailFields"]["已选人数"] = str(value["selection"]) if value.get("selection") is not None else "未能确认"
+                value["detailFields"]["详情来源"] = "复用本机目录；实时余量由监测重新查询"
             item = course(value)
+            if refresh_seen is not None:
+                for category_id in item["categoryIds"]:
+                    refresh_seen.setdefault(category_id, set()).add(item["id"])
             if not set(item["categoryIds"]) <= categories.keys():
                 raise ValueError("教学班引用了未发现的分类")
             previous = courses.get(item["id"])
             if previous:
                 item["categoryIds"] = list(dict.fromkeys(previous["categoryIds"] + item["categoryIds"]))
+                item["queryRefs"] = {**previous.get("queryRefs", {}), **item.get("queryRefs", {})}
                 # A later collapsed row must not erase already fetched details.
                 if previous["detailsComplete"] and not item["detailsComplete"]:
                     merged = copy.deepcopy(previous)
@@ -149,16 +191,44 @@ class Catalog:
             if key not in categories:
                 raise ValueError("完成标记引用了未知分类")
             categories[key]["complete"] = True
+            if refresh_seen is not None:
+                seen = refresh_seen.get(key, set())
+                for cid, old in list(courses.items()):
+                    if key in old["categoryIds"] and cid not in seen:
+                        updated = copy.deepcopy(old)
+                        updated["categoryIds"] = [k for k in old["categoryIds"] if k != key]
+                        updated["categoryLabels"] = [categories[k]["label"] for k in updated["categoryIds"]]
+                        updated.get("queryRefs", {}).pop(key, None)
+                        if updated["categoryIds"]:
+                            courses[cid] = updated
+                        else:
+                            del courses[cid]
         if len(categories) > MAX_CATEGORIES or len(courses) > MAX_COURSES:
             raise ValueError("目录超过本轮软件支持的安全上限")
         complete = batch.get("complete") is True
+        if complete and refresh_seen is not None:
+            current_ids = {c["id"] for c in incoming}
+            categories = {k: v for k, v in categories.items() if k in current_ids}
+            retained = {}
+            for cid, old in courses.items():
+                members = [k for k in old["categoryIds"] if k in current_ids]
+                if members:
+                    updated = copy.deepcopy(old)
+                    updated.update(categoryIds=members, categoryLabels=[categories[k]["label"] for k in members])
+                    updated["queryRefs"] = {k: v for k, v in updated.get("queryRefs", {}).items() if k in members}
+                    retained[cid] = updated
+            courses = retained
         if complete and (not categories or not all(c["complete"] for c in categories.values()) or
                          not all(c["detailsComplete"] for c in courses.values())):
             raise ValueError("分类、分页或教学班详情尚未全部读取，不能标记为完整目录")
         status = "complete" if complete else "syncing"
         changed = (categories != self.categories or status != self.status or self.error is not None or
-                   any(courses[key] != self.courses.get(key) for key in {class_id(v.get("id")) for v in incoming_courses}))
+                   len(courses) != len(self.courses) or
+                   any(courses.get(key) != self.courses.get(key) for key in {class_id(v.get("id")) for v in incoming_courses}))
+        if changed:
+            self.revision += 1
         self.categories, self.courses = categories, courses
+        self.refresh_seen = refresh_seen
         self.updated_at = now
         self.status = status
         self.error = None

@@ -1,0 +1,21 @@
+'use strict';
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {request}=require('./query-transport.js');
+const reply=(status,text)=>async()=>({status,ok:status>=200&&status<300,text:async()=>text});
+test('only fixed reads, no credentials in parameters and no request on cancellation',async()=>{
+ let calls=0;const fetcher=async(url,opt)=>{calls++;assert.match(url,/PartDisplay/);assert.equal(opt.redirect,'error');assert.equal(opt.credentials,'same-origin');return {status:200,ok:true,text:async()=>'{}'};};
+ await request('list',{kspage:'1'},{fetcher});
+ await assert.rejects(request('enrol',{}, {fetcher}));
+ await assert.rejects(request('list',{do_jxb_id:'secret'}, {fetcher}));
+ const ac=new AbortController();ac.abort();await assert.rejects(request('list',{}, {fetcher,signal:ac.signal}));assert.equal(calls,1);
+});
+test('classify HTTP, session and malformed JSON without exposing body',async()=>{
+ for(const [status,body,kind] of [[401,'secret','auth'],[429,'secret','rate_limit'],[503,'secret','network'],[200,'请重新登录','auth'],[200,'<html>secret</html>','dom']]) await assert.rejects(request('list',{}, {fetcher:reply(status,body)}),e=>e.kind===kind&&!e.message.includes('secret'));
+});
+test('abort interrupts response body read and transport errors remain sanitized',async()=>{
+ const ac=new AbortController();
+ const fetcher=async(url,options)=>({status:200,ok:true,text:()=>new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Error('private-response'))))});
+ const pending=request('list',{}, {fetcher,signal:ac.signal});setTimeout(()=>ac.abort(),5);
+ await assert.rejects(pending,e=>e.kind==='busy'&&!e.message.includes('private-response'));
+ await assert.rejects(request('list',{}, {fetcher,timeoutMs:5}),e=>e.kind==='network');
+});

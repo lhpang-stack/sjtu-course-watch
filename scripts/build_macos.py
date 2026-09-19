@@ -16,7 +16,7 @@ import venv
 from make_app_icon import generate as generate_icon
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.0.5"
+VERSION = "2.14.0"
 
 
 def run(command, **kwargs):
@@ -38,6 +38,8 @@ def main():
     stage = ROOT / "build" / "release-resources"
     licenses = stage / "licenses"
     licenses.mkdir(parents=True, exist_ok=True)
+    for notice in (ROOT / "static").glob("opencc-*.txt"):
+        shutil.copyfile(notice, licenses / notice.name)
     generate_icon(stage / "app.icns")
     python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     if python_license.exists():
@@ -49,7 +51,7 @@ def main():
     source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in source_files if p.is_file() and not p.name.startswith("test-")}
     info = {"product": "sjtu-course-watch", "version": VERSION,
-            "architecture": "arm64", "python": platform.python_version(),
+            "revision": "unified-2.14.0", "architecture": "arm64", "python": platform.python_version(),
             "builder": "PyInstaller 6.22.3", "builtOnMacOS": platform.mac_ver()[0],
             "developerIdSigned": bool(os.environ.get("SJTU_CODESIGN_IDENTITY")),
             "notarized": False, "sourceHashes": source_hashes}
@@ -58,7 +60,7 @@ def main():
     build_env = {**os.environ, "PYINSTALLER_CONFIG_DIR": str(ROOT / "build" / "pyinstaller-cache")}
     run([build_python, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", appdist,
          "--workpath", ROOT / "build" / "pyinstaller", ROOT / "packaging" / "SJTUCourseWatch.spec"], cwd=ROOT, env=build_env)
-    app = appdist / "SJTU Course Watch.app"
+    app = appdist / "SJTU选课助手.app"
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
     release = ROOT / "build" / "release-folder" / f"SJTU-Course-Watch-{VERSION}-macOS-arm64"
     if release.exists():

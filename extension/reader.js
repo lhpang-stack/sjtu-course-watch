@@ -2,8 +2,8 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.0.5';
-  const PROTOCOL = 'catalog_monitor_v2';
+  const VERSION = '2.14.0';
+  const PROTOCOL = 'catalog_monitor_v4';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';
   const fail = (kind, message) => Object.assign(new Error(message), {kind});
@@ -293,16 +293,41 @@
     checkPage(operation);
     const value = id => String(document.getElementById(id)?.value || '').trim();
     const account = value('xh_id') || value('xh');
-    const body = document.body?.innerText || '';
+    const body = (Array.from(document.querySelectorAll('h5')).map(e=>e.textContent).find(t=>/学年/.test(t)) || document.body?.innerText || '').replace(/\s+/g,' ');
     const termMatch = body.match(/(\d{4}-\d{4})\s*学年\s*([123])\s*学期/);
     const roundMatch = body.match(/学期\s*([^（）\n]{1,40}?)\s*[（(]选课时间[：:]/);
     const term = termMatch ? `${termMatch[1]}-${termMatch[2]}` : '';
     const round = roundMatch?.[1]?.trim() || value('xkzgmc');
-    if (!account || !term || !round) throw fail('context', '无法核验当前学校账号、学期或选课轮次，请重新打开专用选课页后读取目录。');
+    if (!account || !term || !round) throw fail('identity', '学校页面信息尚未就绪：缺少'+[!account?'账号标识':'',!term?'选课学期':'',!round?'选课阶段':''].filter(Boolean).join('、')+'。请点击连接学校，待页面加载后检查连接。');
     const input = new TextEncoder().encode(JSON.stringify([account, term, round]));
     const hash = await bounded(operation, () => crypto.subtle.digest('SHA-256', input));
     const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    return {key, term, round, accountLabel: '账号 ••••' + account.slice(-4)};
+    return {key, term, round, accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
+  }
+  async function readyContext(operation) {
+    const until=Math.min(operation.deadlineAt,Date.now()+8000);
+    while(true){
+      try{return await readContext(operation);}catch(error){
+        if(error.kind!=='identity'||Date.now()>=until)throw error;
+        await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,300)));
+      }
+    }
+  }
+  async function checkSession(operation) {
+    operation.context=await readyContext(operation);
+    const choices=categories(true);
+    if(!choices.length)throw fail('identity','学校页面尚未显示选课类别，请等待加载后检查连接。');
+    const tab=document.getElementById(choices[0].id),base=SJTUQueryContext.snapshot(document),args=SJTUQueryContext.categoryArgs(tab);
+    const controller=new AbortController(),wake=()=>{try{checkOperation(operation);}catch{controller.abort();}};
+    wakeups.add(wake);
+    const timer=setTimeout(()=>controller.abort(),Math.max(0,operation.deadlineAt-Date.now()));
+    try{
+      const raw=await SJTUQueryTransport.request('category',SJTUQueryContext.display(base,args),{signal:controller.signal});
+      const template=document.createElement('template');template.innerHTML=raw;
+      SJTUQueryContext.combine(base,args,SJTUQueryContext.snapshot(template.content));
+      await assertContext(operation);
+      return {context:operation.context,observations:[],errors:[],scope:{categories:[],rowsSeen:0,partial:false},completionReason:'complete'};
+    }finally{clearTimeout(timer);wakeups.delete(wake);controller.abort();}
   }
   async function assertContext(operation) {
     if (!operation.context) return;
@@ -524,15 +549,24 @@
     const tasks = choices.filter(category => selectedCategories.has(category.id)).map(category => ({category, keyword: '', targetIds: null, key: category.id}));
     const groups = new Map();
     for (const course of config.targetCourses || []) {
-      const id = classId(course.id);
-      if (!id || !selectedClasses.has(id) || course.categoryIds.some(id => selectedCategories.has(id))) continue;
-      const category = course.categoryIds.map(id => available.get(id)).find(Boolean);
-      if (!category) throw fail('context', '目标教学班所属分类已不可见，请重新同步目录。');
-      const key = category.id + ':' + course.code;
-      if (!groups.has(key)) groups.set(key, {category, keyword: course.code, targetIds: new Set(), key});
-      groups.get(key).targetIds.add(id);
+      const id=classId(course.id);
+      if (!id || !selectedClasses.has(id) || course.categoryIds.some(c=>selectedCategories.has(c))) continue;
+      if (!groups.has(course.code)) groups.set(course.code, []);
+      groups.get(course.code).push({...course,id});
     }
-    tasks.push(...groups.values());
+    for (const [code, rows] of groups) {
+      const remaining=new Map(rows.map(r=>[r.id,r]));
+      while(remaining.size) {
+        let best=null,members=[];
+        for(const category of choices) {
+          const covered=[...remaining.values()].filter(r=>r.categoryIds.includes(category.id));
+          if(covered.length>members.length){best=category;members=covered;}
+        }
+        if(!best)throw fail('context','目标教学班所属分类已不可见，请重新同步目录。');
+        tasks.push({category:best,keyword:code,targetIds:new Set(members.map(r=>r.id)),key:best.id+':'+code});
+        for(const row of members)remaining.delete(row.id);
+      }
+    }
     if (!tasks.length) throw fail('dom', '请先选择需要监测的课程类别或教学班。');
     return tasks;
   }
@@ -544,7 +578,7 @@
     const batchScope = () => ({categories: [...tally.categories], rowsSeen: tally.seen.size, enrolledExcluded: 0, partial: true});
     let completionReason = 'complete', exhausted = false, tasks = [];
     try {
-      operation.context = await readContext(operation);
+      operation.context = await readyContext(operation);
       if (config.expectedContextKey && config.expectedContextKey !== operation.context.key) throw fail('context', '当前学校账号、学期或轮次与课程目录不同，请重新同步。');
       const choices = await waitFor(operation, () => { const list = categories(true); return list.length ? list : null; }, '未找到可访问的课程分类。');
       tasks = buildTasks(config, choices);
@@ -657,6 +691,142 @@
       context: operation.context, ...(catalog ? {catalog} : {}), scanStatus: operation.scanStatus, completionReason};
   }
 
+  let responseRun = null;
+  let lastReadAt = 0;
+  async function scanResponses(operation, config) {
+    operation.mode = config.mode;
+    operation.context = await readyContext(operation);
+    if (config.expectedContextKey && operation.context.key !== config.expectedContextKey) throw fail('context', '学校账号、学期或轮次已改变，请重新读取目录。');
+    const choices = categories(true);
+    if (!choices.length) throw fail('context', '未找到当前账号可见的课程类别。');
+    const catalog = config.mode === 'catalog';
+    const tasks = buildTasks(config, choices);
+    const selected = tasks.map(t=>({...t.category, taskKey:t.key, keyword:t.keyword}));
+    const runId = catalog ? config.catalogRunId : config.monitorRunId;
+    if (!runId) throw fail('context', '缺少本次读取任务标识。');
+    const key = JSON.stringify([operation.context.key, config.mode, runId, selected, config.targets || null]);
+    if (!responseRun || responseRun.key !== key) responseRun = {key, state: SJTUQueryRunner.create(selected), cache: config.cachedContextKey===operation.context.key?{...config.cachedClasses}:{}};
+    const state = responseRun.state;
+    const seen = new Set(), categoryNames = new Set();
+    const scope = () => ({categories:[...categoryNames], rowsSeen:seen.size, enrolledExcluded:0, partial:true});
+    const catalogBatch = (courses, completed = [...state.completed], complete = false) => ({categories:choices,courses,completedCategoryIds:completed,complete});
+    const controller = new AbortController();
+    const wake = () => {try {checkOperation(operation);} catch {controller.abort();}};
+    wakeups.add(wake);
+    const deadline = setTimeout(()=>controller.abort(), Math.max(0,operation.deadlineAt-Date.now()));
+    const request = async(kind, params) => {
+      checkPage(operation); await assertContext(operation);
+      const wait = Math.max(0, 250-(Date.now()-lastReadAt));
+      if (wait) await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,wait)));
+      let result;
+      try { result = await SJTUQueryTransport.request(kind,params,{signal:controller.signal}); }
+      catch(error) {checkOperation(operation);throw error;}
+      finally {lastReadAt=Date.now();}
+      checkPage(operation); await assertContext(operation);
+      return result;
+    };
+    const plainText = raw => {
+      // A template is inert: no scripts or resource loads, and never inserted into the page.
+      const template=document.createElement('template');
+      template.innerHTML=String(raw).replace(/<br\s*\/?>/gi,'\n');
+      template.content.querySelectorAll('script,style').forEach(e=>e.remove());
+      return template.content.textContent.trim();
+    };
+    const publish = async(category, records, completed) => {
+      await assertContext(operation);
+      await setStep(operation,category,'publish');
+      const targets = new Set((config.targets?.classIds || []).map(classId));
+      const all = config.targets?.categoryIds?.includes(category.id);
+      const observations = catalog ? [] : records.filter(r=>all||targets.has(r.id)).map(r=>({
+        id:r.id,code:r.code,name:r.name,className:r.className,selection:r.selection,
+        capacity:r.capacity>0?r.capacity:null,displayState:r.displayState,selectionAt:r.observedAt,
+        category:category.label,categoryId:category.id,
+      }));
+      for (const row of records) seen.add(row.id);
+      categoryNames.add(category.label);
+      const chunks=[];let chunk=[],bytes=0;
+      for(const item of catalog?records:observations) {
+        const size=new TextEncoder().encode(JSON.stringify(item)).length;
+        if(size>450000)throw fail('dom','单个课程详情超过允许大小。');
+        if(chunk.length&&(chunk.length>=(catalog?100:20)||bytes+size>450000)){chunks.push(chunk);chunk=[];bytes=0;}
+        chunk.push(item);bytes+=size;
+      }
+      if(chunk.length||!chunks.length)chunks.push(chunk);
+      for(const part of chunks) {
+        const answer=await runtimeRequest(operation,{type:'watch_batch',context:operation.context,
+          observations:catalog?[]:part,scope:scope(),scanStatus:operation.scanStatus,
+          ...(catalog?{catalog:catalogBatch(part,completed)}:{})});
+        if(!answer?.ok)throw fail(answer?.kind||'network',answer?.message||'课程批次未被确认接收。');
+      }
+    };
+    const contexts=new Map();
+    let result, completionReason='complete';
+    try {
+      result=await SJTUQueryRunner.run(state,{
+        batchPublish:catalog,
+        check:()=>checkPage(operation),
+        context:async category=>{
+          if(contexts.has(category.id))return contexts.get(category.id);
+          await setStep(operation,category,'category');
+          const tab=document.getElementById(category.id);
+          if(!tab)throw fail('context','课程类别已经变化。');
+          const args=SJTUQueryContext.categoryArgs(tab),base=SJTUQueryContext.snapshot(document);
+          const raw=await request('category',SJTUQueryContext.display(base,args));
+          const template=document.createElement('template');template.innerHTML=raw;
+          const values=SJTUQueryContext.combine(base,args,SJTUQueryContext.snapshot(template.content));
+          contexts.set(category.id,values);return values;
+        },
+        list:async(category,context,start)=>{
+          await setStep(operation,category,start===1?'query':'more');
+          const {params,size}=SJTUQueryContext.list(context,start,category.keyword);
+          const page=SJTUQueryData.parseList(await request('list',params),start,size);
+          const observedAt=Date.now()/1000;
+          for(const course of page.courses)course.observedAt=observedAt;
+          return page;
+        },
+        details:async(category,context,course)=>{
+          if(!catalog && !config.targets.categoryIds.includes(category.id)) {
+            const targets=new Set(config.targets.classIds.map(classId));
+            if(!course.rows.some(r=>targets.has(r.jxb_id)))return [];
+          }
+          const params=SJTUQueryContext.detail(context,course);
+          if(catalog) {
+            const signatures=await Promise.all(course.rows.map(async row=>{
+              const hash=await bounded(operation,()=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([row.kch,row.jxbmc]))));
+              return [...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+            }));
+            if(course.rows.every((r,i)=>responseRun.cache[r.jxb_id]===signatures[i])) {
+              await setStep(operation,category,'reuse');
+              return course.rows.map(r=>({reuse:true,id:r.jxb_id,code:r.kch,className:r.jxbmc,name:plainText(r.kcmc),
+                categoryIds:[category.id],categoryLabels:[category.label],selection:SJTUQueryData.integer(r.yxzrs),
+                observedAt:course.observedAt,queryRefs:{[category.id]:{courseId:course.requestId,cxbj:String(r.cxbj),fxbj:String(r.fxbj)}}}));
+            }
+          }
+          await setStep(operation,category,'details');
+          if(category.keyword)params['filter_list[0]']=category.keyword;
+          const data=await request('detail',params);
+          return SJTUQueryData.mergeDetails(course,data,category,plainText,Date.now()/1000,(row,detail)=>SJTUQueryContext.displayState(context,row,detail));
+        },
+        publish:async(category,records)=>{
+          if(records.length)await publish(category,records);
+          if(catalog)for(const row of records) {
+            const hash=await bounded(operation,()=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([row.code,row.className]))));
+            responseRun.cache[row.id]=[...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+          }
+        },
+        complete:category=>publish(category,[],[...state.completed,category.id]),
+      });
+    } catch(error) {
+      if(error.kind!=='budget')throw error;
+      completionReason='budget'; result={errors:[],complete:false};
+    } finally {clearTimeout(deadline);wakeups.delete(wake);controller.abort();}
+    if(result.complete && !catalog)responseRun=null; // Every monitoring sweep reads new lists and limits.
+    return {observations:[],errors:result.errors,context:operation.context,
+      scope:{...scope(),partial:!result.complete},completionReason,
+      scanStatus:{category:operation.scanStatus?.category||'',step:result.complete?'finish':operation.scanStatus?.step||'query'},
+      ...(catalog?{catalog:catalogBatch([], [...state.completed], result.complete)}:{})};
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !message) return;
     if (message.type === 'watch_pulse') {
@@ -679,7 +849,7 @@
     }
     const operation = {id: message.opId, cancelled: false, managed: true, deadlineAt: Number.isFinite(message.deadlineAt) ? message.deadlineAt : Date.now()};
     activeOperation = operation;
-    scanSelection(operation, message.config)
+    (message.config.mode==='session'?checkSession(operation):scanResponses(operation, message.config))
       .then(value => reply({ok: true, value}), error => reply({ok: false, kind: error.kind || 'dom', message: String(error.message).slice(0, 250)}))
       .finally(() => { operation.finished = true; if (activeOperation === operation) activeOperation = null; for (const wake of wakeups) wake(); })
       .catch(() => {}); // A page or extension reload may close the reply port.

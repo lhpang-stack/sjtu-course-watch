@@ -2,35 +2,72 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import secrets
 
-from catalog import Catalog, context as normalize_context
+from catalog import Catalog, context as normalize_context, cache_signature
 from server import (Controller, MAX_OBSERVATIONS, SELECTION_URL, atomic_json, normalize_count,
-                    normalize_scan_status, normalize_scope, number)
+                    normalize_scan_status, normalize_scope, number, VERSION)
 
 
 class ProductController(Controller):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.state_epoch = secrets.token_hex(8)
         self.activity = "idle"
         self.session = {"status": "unknown", "contextKey": None, "checkedAt": None,
-                        "message": "连接扩展后读取课程目录，以确认学校登录。"}
+                        "message": "请先点击“连接学校”，确认登录后使用课程库。"}
         self.catalog = Catalog()
         self.catalog_run_id = None
         self.monitor_run_id = None
+        self.monitor_started_mono = None
+        self.monitor_elapsed = 0.0
+        self.session_run_id = None
+        self.session_action = "check"
+        self.work_page = None
         self.targets = {"categoryIds": [], "classIds": [], "resolvedCount": 0}
         self.selected_ids = set()
         self.observations = {}
         self.acknowledged_events = set()
         self.storage_error = None
+        self.catalog_cache = {}
+        self.catalog_cache_context = None
+        self.catalog_context_confirmed = False
+        self.catalog_progress = {"reused": 0, "fetched": 0}
+        self.catalog_progress_ids = set()
         if self.runtime and (self.runtime / "catalog.json").exists():
             try:
                 self.catalog.load(json.loads((self.runtime / "catalog.json").read_text(encoding="utf-8")))
             except (OSError, ValueError, TypeError, KeyError):
                 self.catalog = Catalog()
                 self.catalog.error = "上次目录未能完整恢复，请重新读取。"
+
+        if self.runtime and self.catalog.status == "complete":
+            try:
+                saved = json.loads((self.runtime / "targets.json").read_text(encoding="utf-8"))
+                if saved.get("contextKey") == (self.catalog.context or {}).get("key"):
+                    self.targets, self.selected_ids = self.catalog.resolve(saved["targets"])
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                pass
+
+    def _persist_targets(self):
+        if self.runtime:
+            try:
+                atomic_json(self.runtime / "targets.json", {
+                    "contextKey": (self.catalog.context or {}).get("key"),
+                    "targets": {key: self.targets[key] for key in ("categoryIds", "classIds")}})
+            except OSError:
+                self.storage_error = "监测队列无法保存，请检查本机数据目录。"
+
+    def _reconcile_targets(self):
+        if self.catalog.status != "complete":
+            return
+        value = {"categoryIds": [key for key in self.targets["categoryIds"] if key in self.catalog.categories],
+                 "classIds": [key for key in self.targets["classIds"] if key in self.catalog.courses]}
+        self.targets, self.selected_ids = self.catalog.resolve(value)
+        self._persist_targets()
 
     def _persist_catalog(self):
         if self.runtime:
@@ -45,7 +82,6 @@ class ProductController(Controller):
     def _failure(self, kind, message):
         if kind == "internal":
             self.activity = "idle"
-            self._clear_targets()
             if self.catalog.status == "syncing":
                 self.catalog.status = "partial"
                 self.catalog_run_id = None
@@ -58,6 +94,7 @@ class ProductController(Controller):
         self.catalog_run_id = None
         self._cancel_pending("catalog_interrupted", "failed")
         self.activity = "idle"
+        self._finish_monitor_timer()
         self.running = False
         try:
             self._persist_catalog()
@@ -70,17 +107,78 @@ class ProductController(Controller):
         if self.alarm["active"]:
             raise ValueError("请先确认并关闭当前提醒")
 
-    def sync_catalog(self):
+    def check_session(self, action="check"):
+        with self.lock:
+            if action not in {"check", "open"}:
+                raise ValueError("连接操作无效")
+            if self.activity != "idle" or self.pending:
+                raise ValueError("请先结束当前任务")
+            if self.alarm["active"] and self.alarm.get("kind") not in {"availability", "test"}:
+                self._silence_alarm()
+            self._ready()
+            self.session_run_id = secrets.token_hex(16)
+            self.session_action = action
+            self.activity = "session"
+            self.session.update(status="checking", message="正在核验学校登录，不读取课程库。")
+            self.auth_paused = False
+            self.last_error = None
+            self.next_sample = self.monotonic()
+
+    def _session_result(self, message):
+        errors = self._errors(message)
+        page = message.get("workPage")
+        if isinstance(page, dict) and page.get("state") in {"selection", "login", "other"}:
+            self.work_page = {"state": page["state"]}
+        try:
+            if errors:
+                raise ValueError(str(errors[0].get("message", "学校连接检查失败"))[:300])
+            if message.get("catalog") is not None or message.get("observations") or message.get("completionReason") != "complete":
+                raise ValueError("连接检查返回了不匹配的数据，未采用")
+            ctx = normalize_context(message.get("context"))
+            changed = bool(self.catalog.context and ctx["key"] != self.catalog.context["key"])
+            if changed:
+                self._clear_targets()
+                self.catalog = Catalog()
+            self.catalog.context = ctx
+            self._persist_catalog()
+            self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
+                            "message": "连接已确认，账号或选课阶段已变化，请更新课程库。" if changed else
+                            "学校连接已确认，可复用本机课程库。" if self.catalog.status == "complete" else "学校连接已确认，请读取课程库。"}
+            self.auth_paused = False
+            self.last_error = None
+            self.failures = 0
+            self._finish_cycle("complete", "session", False)
+        except (ValueError, TypeError, OSError) as error:
+            kind = errors[0].get("kind") if errors else "identity"
+            status = {"auth": "expired", "identity": "identity_error", "context": "identity_error",
+                      "version": "upgrade_required", "network": "connection_error"}.get(kind, "connection_error")
+            self.session.update(status=status, checkedAt=self.clock(), message=str(error)[:300])
+            self.auth_paused = status == "expired"
+            self.last_error = {"kind": kind or "identity", "message": str(error)[:300], "at": self.clock()}
+            self._finish_cycle("failed", "session")
+        self.pending = None
+        self.activity = "idle"
+        self._finish_monitor_timer()
+        self.running = False
+        return True
+
+    def sync_catalog(self, refresh_details=False):
         with self.lock:
             self._ready()
-            if self.activity in {"catalog", "monitor"}:
+            if self.activity in {"catalog", "monitor", "session"}:
                 raise ValueError("请先停止当前读取或监测")
             self._cancel_pending()
-            self._clear_targets()
-            self.catalog = Catalog()
-            self.catalog.status = "syncing"
+            self.catalog_cache = {cid: cache_signature(c) for cid, c in self.catalog.courses.items() if c["detailsComplete"]}
+            if refresh_details:
+                self.catalog_cache = {}
+            self.catalog_cache_context = self.catalog.context["key"] if self.catalog.context else None
+            self.catalog_context_confirmed = False
+            self.catalog_progress = {"reused": 0, "fetched": 0}
+            self.catalog_progress_ids = set()
+            self.catalog.begin_refresh()
             self.catalog_run_id = secrets.token_hex(16)
             self.activity = "catalog"
+            self._finish_monitor_timer()
             self.running = False
             self.auth_paused = False
             self.failures = 0
@@ -99,12 +197,19 @@ class ProductController(Controller):
         self.targets = {"categoryIds": [], "classIds": [], "resolvedCount": 0}
         self.selected_ids = set()
         self.observations = {}
+        self._persist_targets()
 
     def set_targets(self, value):
         with self.lock:
             if self.activity != "idle" or self.pending or self.alarm["active"]:
                 raise ValueError("请先停止当前任务并关闭提醒，再选择监测对象")
             self.targets, self.selected_ids = self.catalog.resolve(value)
+            self._persist_targets()
+
+    def _finish_monitor_timer(self):
+        if self.monitor_started_mono is not None:
+            self.monitor_elapsed = max(0, self.monotonic() - self.monitor_started_mono)
+            self.monitor_started_mono = None
 
     def start(self):
         with self.lock:
@@ -117,6 +222,8 @@ class ProductController(Controller):
                 raise ValueError("请至少选择一个有教学班的类别或一个教学班")
             self.activity, self.running = "monitor", True
             self.monitor_run_id = secrets.token_hex(16)
+            self.monitor_started_mono = self.monotonic()
+            self.monitor_elapsed = 0.0
             self.auth_paused = False
             self.failures = 0
             self.last_error = None
@@ -126,17 +233,23 @@ class ProductController(Controller):
 
     def stop(self):
         with self.lock:
+            if self.activity == "session":
+                self._cancel_pending("cancelled", "cancelled")
+                self.activity = "idle"
+                self.session.update(status="unknown", message="已取消连接检查，课程库与目标草稿保留。")
+                return
             if self.activity == "catalog" and self.catalog.status == "syncing":
                 self.catalog.status = "partial"
                 self._persist_catalog()
             self.activity = "alert" if self.alarm["active"] else "idle"
+            self._finish_monitor_timer()
             self.running = False
             self._cancel_pending()
-            self._clear_targets()
+            self._persist_targets()
 
     def configure(self, patch):
         with self.lock:
-            if self.activity in {"catalog", "monitor", "alert"}:
+            if self.activity in {"catalog", "monitor", "alert", "session"}:
                 raise ValueError("请先停止当前任务并关闭提醒，再修改设置")
             # Keep the old persisted configuration schema for safe migration.
             super().configure(patch)
@@ -146,11 +259,16 @@ class ProductController(Controller):
             if self.peer and self.peer is not peer and self.activity == "catalog":
                 self._invalidate_catalog_run("浏览器连接被替换，部分批次无法确认，请重新读取目录。")
             super().connect(peer, extension_id, protocol, version)
+            if version is not None and version != VERSION:
+                self.compatible = False
             if not self.compatible:
+                self._finish_monitor_timer()
+                self.running = False
+                self._cancel_pending("incompatible", "failed")
                 self.activity = "idle"
                 if self.catalog.status == "syncing":
                     self.catalog.status = "partial"
-                self.session.update(status="unknown", message="浏览器组件与本机软件版本不匹配。")
+                self.session.update(status="unknown", message="浏览器组件与本机软件版本不匹配，请重新加载连接器。")
 
     def disconnect(self, peer):
         with self.lock:
@@ -161,13 +279,21 @@ class ProductController(Controller):
                 self._invalidate_catalog_run("浏览器连接中断，无法确认全部目录批次；请重新读取目录。")
             super().disconnect(peer)
             self.session.update(status="unknown", message="浏览器已断开；重新连接后必须收到新的页面数据才能确认登录。")
+            if self.activity == "session":
+                self.activity = "idle"
             if was_catalog:
                 self._failure("disconnected", "浏览器连接中断，目录任务已停止；连接恢复后请重新读取目录。")
 
     def _accept_context(self, value):
         ctx = normalize_context(value)
         expected = self.catalog.context
+        if expected and ctx["key"] != expected["key"] and self.activity == "catalog" and not self.catalog_context_confirmed:
+            self._clear_targets()
+            self.catalog = Catalog()
+            self.catalog.begin_refresh()
+            expected = None
         if expected and ctx["key"] != expected["key"]:
+            self._finish_monitor_timer()
             self.running = False
             self._cancel_pending("context_changed", "failed")
             self._clear_targets()
@@ -178,26 +304,31 @@ class ProductController(Controller):
                             "message": "学校账号、学期或选课轮次发生变化，请重新读取个人课程目录。"}
             self._failure("auth", self.session["message"])
             return False
+        if self.activity == "catalog":
+            self.catalog_context_confirmed = True
         self.catalog.context = ctx
         self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
                         "message": "当前登录已通过学校页面读取确认。"}
         return True
 
     def _auth_error(self, errors):
-        auth = next((error for error in errors if error.get("kind") in {"auth", "context"}), None)
+        auth = next((error for error in errors if error.get("kind") in {"auth", "context", "identity", "version"}), None)
         if not auth:
             return False
+        self._finish_monitor_timer()
         self.running = False
         self.auth_paused = True
         self._cancel_pending("auth", "failed")
         if self.catalog.status == "syncing":
             self.catalog.status = "partial"
             self._persist_catalog()
-        self._clear_targets()
+        self.observations = {}  # Keep the target draft, never reuse its old readings.
         self.activity = "idle"
-        self.session.update(status="expired", checkedAt=self.clock(),
-                            message="学校登录需重新确认，请在专用选课页完成登录，再重新读取目录。")
-        self._failure("auth", self.session["message"] + str(auth.get("message", ""))[:300])
+        kind = auth.get("kind")
+        self.auth_paused = kind == "auth"
+        status = "expired" if kind == "auth" else "upgrade_required" if kind == "version" else "identity_error"
+        self.session.update(status=status, checkedAt=self.clock(), message=str(auth.get("message", "学校连接需重新检查"))[:300])
+        self._failure(kind, self.session["message"])
         return True
 
     def _accept_catalog(self, message):
@@ -210,6 +341,10 @@ class ProductController(Controller):
             raise ValueError("目录批次缺少账号上下文")
         if self.catalog.merge(batch, self.clock()):
             self._persist_catalog()
+        for item in batch.get("courses", []):
+            if item["id"] not in self.catalog_progress_ids:
+                self.catalog_progress_ids.add(item["id"])
+                self.catalog_progress["reused" if item.get("reuse") else "fetched"] += 1
         count = len(batch.get("courses", []))
         self.pending["catalogBatches"] += 1
         self.pending["accepted_rows"] += count
@@ -264,7 +399,8 @@ class ProductController(Controller):
 
     def _availability_alert(self, courses):
         # Freeze the event and stop all page work immediately. Acknowledgement
-        # then clears the selection; no further observation can re-arm it.
+        # retains the queue; only an explicit new start can re-arm it.
+        self._finish_monitor_timer()
         self.running = False
         self._cancel_pending("availability", "complete")
         self.activity = "alert"
@@ -272,17 +408,20 @@ class ProductController(Controller):
         message = f"{first['name']} · {first['teachers'] or '教师待定'} · {first['schedule'] or '时间待定'}，当前 {first['selection']}/{first['capacity']}。"
         if len(courses) > 1:
             message += f" 同批共 {len(courses)} 个目标教学班未满。"
-        message += "本次监测已暂停，确认后结束；请自行前往选课。"
         event = {"id": secrets.token_hex(16), "courses": courses}
         self._alert("availability", "目标教学班出现未满名额", message, details=event)
         self.alarm["courses"] = copy.deepcopy(courses)
 
     def _receive(self, peer, message, final=False):
         with self.lock:
-            if not self._matching_cycle(peer, message) or self.activity not in {"catalog", "monitor"}:
+            if not self._matching_cycle(peer, message) or self.activity not in {"catalog", "monitor", "session"}:
                 return False
-            if (self.monotonic() - self.pending["monotonic"] >= self.config["sampleTimeoutSeconds"] or
-                    self.clock() - self.pending["startedAt"] >= self.config["sampleTimeoutSeconds"]):
+            limit = 60 if self.activity == "session" else self.config["sampleTimeoutSeconds"]
+            if (self.monotonic() - self.pending["monotonic"] >= limit or
+                    self.clock() - self.pending["startedAt"] >= limit):
+                if self.activity == "session":
+                    self._session_result({"errors": [{"kind": "network", "message": "连接检查已超时，请重新检查。"}]})
+                    return False
                 if self.activity == "catalog":
                     self._invalidate_catalog_run("目录读取超过本轮时限，无法确认全部批次，请重新读取目录。")
                 else:
@@ -290,6 +429,8 @@ class ProductController(Controller):
                 self._failure("network", "收到超过本轮时限的旧数据，已丢弃；将重新读取。")
                 self.next_sample = self.monotonic() + min(300, 15 * 2 ** min(self.failures, 4))
                 return False
+            if self.activity == "session":
+                return self._session_result(message) if final else True
             self._accept_progress_metadata(message)
             errors = self._errors(message)
             if self._auth_error(errors):
@@ -346,6 +487,7 @@ class ProductController(Controller):
                 self._complete_recovery(pending)
             self.pending = None
             if catalog_done and not all_errors:
+                self._reconcile_targets()
                 self.activity = "idle"
                 self._event({"kind": "catalog_complete", "title": "个人课程目录已就绪",
                              "message": f"已读取 {len(self.catalog.categories)} 个类别、{len(self.catalog.courses)} 个教学班。"})
@@ -376,12 +518,14 @@ class ProductController(Controller):
                 if len(self.acknowledged_events) > 1000:
                     self.acknowledged_events = {event_id}
                 self._event({"kind": "availability_acknowledged", "eventId": event_id,
-                             "title": "已确认，监测已结束", "message": "再次监测请重新选择对象并开始。"})
+                             "title": "本轮监测已结束", "message": "监测队列已保留，可直接开始下一轮监测。"})
             elif event_id is not None:
                 raise ValueError("当前没有对应的课程提醒")
             test_only = self.alarm["active"] and self.alarm["kind"] == "test"
-            self._silence_alarm()
             if test_only:
+                self._event({"kind": "test_ended", "title": "本轮测试已结束", "message": ""})
+            self._silence_alarm()
+            if test_only or (not self.running and self.alarm.get("kind") in {"auth", "identity", "context", "version"}):
                 return
             self.stop()
 
@@ -389,15 +533,22 @@ class ProductController(Controller):
         return self.acknowledge(event_id)
 
     def _sample_config(self):
+        if self.activity == "session":
+            return {"mode": "session", "sessionRunId": self.session_run_id, "sessionAction": self.session_action,
+                    "selectionUrl": SELECTION_URL, "sampleTimeoutSeconds": 60}
         config = {"mode": "catalog" if self.activity == "catalog" else "availability",
                   "selectionUrl": SELECTION_URL, "intervalSeconds": self.config["intervalSeconds"],
                   "sampleTimeoutSeconds": self.config["sampleTimeoutSeconds"], "catalogRunId": self.catalog_run_id}
-        if self.catalog.context:
-            config["expectedContextKey"] = self.catalog.context["key"]
+        if self.activity != "catalog" or self.catalog_context_confirmed:
+            if self.catalog.context:
+                config["expectedContextKey"] = self.catalog.context["key"]
+        if self.activity == "catalog":
+            config["cachedClasses"] = self.catalog_cache
+            config["cachedContextKey"] = self.catalog_cache_context
         if self.activity == "monitor":
             config["monitorRunId"] = self.monitor_run_id
             config["targets"] = {key: self.targets[key] for key in ("categoryIds", "classIds")}
-            config["targetCourses"] = [{key: self.catalog.courses[cid][key] for key in ("id", "code", "categoryIds")}
+            config["targetCourses"] = [{key: self.catalog.courses[cid][key] for key in ("id", "code", "categoryIds", "queryRefs")}
                                        for cid in self.targets["classIds"]
                                        if not set(self.catalog.courses[cid]["categoryIds"]) & set(self.targets["categoryIds"])]
         return copy.deepcopy(config)
@@ -418,10 +569,15 @@ class ProductController(Controller):
                     self.disconnect(peer)
                     peer.close()
                     return
-            if self.activity not in {"catalog", "monitor"} or not peer or not self.compatible:
+            if self.activity not in {"catalog", "monitor", "session"} or not peer or not self.compatible:
                 return
             if self.pending:
-                if now - self.pending["monotonic"] >= self.config["sampleTimeoutSeconds"]:
+                if now - self.pending["monotonic"] >= (60 if self.activity == "session" else self.config["sampleTimeoutSeconds"]):
+                    if self.activity == "session":
+                        self._cancel_pending("timeout", "failed")
+                        self.session.update(status="connection_error", message="连接检查超时，请检查网络后重试。")
+                        self.activity = "idle"
+                        return
                     was_catalog = self.activity == "catalog"
                     if was_catalog:
                         self._invalidate_catalog_run("目录读取超时，无法确认全部批次，请重新读取目录。")
@@ -442,13 +598,27 @@ class ProductController(Controller):
                 self.disconnect(peer)
                 peer.close()
 
-    def state(self):
+    def _finish_cycle(self, outcome, reason, partial=True):
+        super()._finish_cycle(outcome, reason, partial)
+        if self.pending and self.last_cycle:
+            self.last_cycle["uniqueTargets"] = len(self.pending.get("accepted_ids", set()))
+
+    def state(self, catalog_version=None):
         with self.lock:
             value = super().state()
+            revision = json.dumps([self.state_epoch, self.catalog.revision, self.catalog.status,
+                                   self.catalog.context, self.catalog.error], sort_keys=True)
+            version = hashlib.sha256(revision.encode()).hexdigest()[:24]
             value.update(product="sjtu-course-watch", activity=self.activity,
-                         session=copy.deepcopy(self.session), catalog=self.catalog.snapshot(),
-                         targets=copy.deepcopy(self.targets), observations=list(copy.deepcopy(self.observations).values()),
-                         storageError=self.storage_error)
+                         session=copy.deepcopy(self.session), catalog=self.catalog.snapshot(include_courses=catalog_version != version),
+                         catalogVersion=version,
+                         monitorTimer={"elapsedSeconds": max(0, self.monotonic() - self.monitor_started_mono) if self.monitor_started_mono is not None else self.monitor_elapsed,
+                                       "active": self.monitor_started_mono is not None and self.running},
+                         targets=copy.deepcopy(self.targets), observations=[{k: row[k] for k in ("id", "selection", "capacity", "displayState", "selectionAt")}
+                                       for row in self.observations.values()],
+                         workPage=copy.deepcopy(self.work_page), storageError=self.storage_error, catalogProgress=copy.deepcopy(self.catalog_progress))
+            if value["pending"]:
+                value["pending"]["uniqueTargets"] = len(self.pending.get("accepted_ids", set()))
             value["config"]["mode"] = "availability"
             value["detector"]["warnings"] = []
             if self.activity == "catalog" and not self.pending:

@@ -12,8 +12,8 @@ import tempfile
 import time
 import urllib.request
 
-VERSION = "2.0.5"
-PROTOCOL = "catalog_monitor_v2"
+VERSION = "2.14.0"
+PROTOCOL = "catalog_monitor_v4"
 
 
 def require(condition, message):
@@ -102,6 +102,17 @@ def main():
                 require(bool(token), "Fresh installation did not create its own local pairing token")
                 require(b"<!doctype html>" in request(base, "/").lower(), "Dashboard was not bundled")
                 require(len(request(base, "/app.js")) > 1000, "Dashboard script missing")
+                for asset in ("/i18n.js", "/locales.js", "/opencc.js"):
+                    require(len(request(base, asset)) > 1000, f"Localization resource missing: {asset}")
+                html = request(base, "/").decode("utf-8")
+                require('value="fr"' in html and 'value="zh-TW"' in html and 'value="ja"' not in html and 'value="de"' not in html, "Four-language selector mismatch")
+                require('id="courseDialog"' in html and 'id="themeSetting"' in html, "New UI controls missing")
+                require('class="monitorQueue"' in html and 'id="processIcon"' in html and "系统日程" in html, "Queue and status UI missing")
+                require('id="monitorElapsed"' in html and 'id="pairingGuide"' in html, "Timer or pairing guide missing")
+                require(state.get("monitorTimer") == {"active": False, "elapsedSeconds": 0}, "Fresh timer must be idle")
+                require('id="headerMonitorActions"' in html and 'id="themeSettingOptions"' in html, "Header controls or custom menu missing")
+                require('class="card monitorControls"' not in html and 'id="systemVersion"' not in html and 'id="componentVersions"' not in html, "Removed UI returned")
+                require('<details class="technical"' not in html, "Diagnostics must remain expanded")
                 require(request(base, "/assets/alarm.wav")[:4] == b"RIFF", "Alarm resource missing")
                 extension = runtime.parent / "browser-extension"
                 manifest = json.loads((extension / "manifest.json").read_text())
@@ -119,6 +130,16 @@ def main():
                 require(process.returncode == 0, "App service failed to quit cleanly")
                 state = None
                 wait_closed(base)
+                # Seed synthetic saved targets to exercise restoration in the bundled binary.
+                context_key = "1" * 64
+                (runtime / "catalog.json").write_text(json.dumps({
+                    "status": "complete", "context": {"key": context_key, "term": "synthetic", "round": "test", "accountLabel": "test"},
+                    "updatedAt": 1000, "categories": [{"id": "test-category", "label": "测试类别", "complete": True}],
+                    "courses": [{"id": "test-class", "code": "TEST100", "name": "测试课程", "className": "synthetic-class",
+                                 "categoryIds": ["test-category"], "detailsComplete": True, "teachers": "测试教师", "schedule": "测试时间"}]
+                }), encoding="utf-8")
+                (runtime / "targets.json").write_text(json.dumps({"contextKey": context_key,
+                    "targets": {"categoryIds": [], "classIds": ["test-class"]}}), encoding="utf-8")
                 # Exercise the actual detached launcher after extraction, also without Python on PATH.
                 started = subprocess.run(common + ["--headless"], cwd=work, env=env,
                                          stdout=log, stderr=log, timeout=90)
@@ -126,10 +147,17 @@ def main():
                 state = wait_state(base)
                 require(state.get("token") == token, "Reopening the app lost pairing data")
                 require(not state.get("running"), "Reopening the app unexpectedly resumed monitoring")
+                require(state.get("targets", {}).get("classIds") == ["test-class"], "Reopening lost saved queue")
+                require(state.get("targets", {}).get("resolvedCount") == 1, "Saved queue did not resolve")
+                for endpoint in ("/api/stop", "/api/ack"):
+                    request(base, endpoint, {}, token)
+                    restored = json.loads(request(base, "/api/state"))
+                    require(restored.get("targets", {}).get("classIds") == ["test-class"], endpoint + " cleared queue")
+                    require(not restored.get("running"), endpoint + " started monitoring")
                 request(base, "/api/quit", {}, token)
                 state = None
                 wait_closed(base)
-            print("Package smoke passed: extract → bundled runtime → idle dashboard/resources → stable bridge export → duplicate launch → quit → detached restart → pairing retained → quit.")
+            print("Package smoke passed: extract → bundled runtime → idle dashboard/resources → stable bridge export → duplicate launch → quit → detached restart → pairing and queue retained → stop/ack retain queue → quit.")
             return 0
         except Exception:
             if log_path.exists():
