@@ -2,7 +2,7 @@
   'use strict';
   if (globalThis.__sjtuCourseWatchReader) return;
   globalThis.__sjtuCourseWatchReader = true;
-  const VERSION = '2.15.0';
+  const VERSION = '1.0.0';
   const PROTOCOL = 'catalog_monitor_v4';
   const clean = value => String(value || '').replace(/\s+/g, '').trim();
   const text = element => element?.textContent?.trim() || '';

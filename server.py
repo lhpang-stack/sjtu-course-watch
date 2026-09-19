@@ -24,13 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 from detector import Detector
+from version import VERSION, PROTOCOL
 
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
-VERSION = "2.15.0"
-BRIDGE_PROTOCOL = "catalog_monitor_v4"
+BRIDGE_PROTOCOL = PROTOCOL
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {
     "mode": "selection_drop", "categoriesAll": True,

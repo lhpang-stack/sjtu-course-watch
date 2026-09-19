@@ -17,7 +17,7 @@ class ExportTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.source = self.root / "resources" / "extension"
         self.source.mkdir(parents=True)
-        (self.source / "manifest.json").write_text('{"version":"2.15.0"}')
+        (self.source / "manifest.json").write_text('{"version":"1.0.0"}')
         (self.source / "reader.js").write_text("read only")
         (self.source / "test-reader.cjs").write_text("fixture")
         (self.source / "runtime.log").write_text("private")

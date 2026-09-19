@@ -1,3 +1,4 @@
+const APP_VERSION = require('../../extension/manifest.json').version;
 'use strict';
 
 // Execute the real worker in a VM with a deterministic clock and Chrome mocks.
@@ -68,7 +69,7 @@ function tracked(promise) {
 }
 
 const PAGE = 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default';
-const PROBE_OK = {ok: true, version: '2.15.0', protocol: 'catalog_monitor_v4'};
+const PROBE_OK = {ok: true, version: APP_VERSION, protocol: 'catalog_monitor_v4'};
 const SCAN_OK = {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 0, enrolledExcluded: 0, partial: false}, completionReason: 'complete'}};
 
 async function makeHarness(options = {}) {
@@ -150,7 +151,7 @@ async function makeHarness(options = {}) {
     },
     status(opId) { return {type: 'watch_scan_status', opId, scanStatus: {category: '公共选修课', step: 'more'}}; },
   };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'worker.js'), 'utf8'), context, {filename: 'worker.js'});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../extension', 'worker.js'), 'utf8'), context, {filename: 'worker.js'});
   await evaluate('ready');
   await clock.microtasks();
   evaluate('socket = mockSocket; connected = true');

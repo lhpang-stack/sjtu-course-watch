@@ -15,6 +15,7 @@ from launcher import VERSION, PROTOCOL
 
 
 def main():
+    subprocess.run([sys.executable, str(ROOT / "scripts/sync_version.py"), "--check"], check=True)
     if sys.platform != 'win32' or platform.machine().upper() not in {'AMD64', 'X86_64'}:
         raise SystemExit('Build this package on Windows x64.')
     stage = ROOT / 'build' / 'windows-resources'
@@ -24,7 +25,7 @@ def main():
     if not python_license.is_file():
         raise SystemExit('Python LICENSE.txt is required.')
     shutil.copyfile(python_license, licenses / 'Python-LICENSE.txt')
-    for notice in (ROOT / 'static').glob('opencc-*.txt'):
+    for notice in (ROOT / 'licenses').glob('*.txt'):
         shutil.copyfile(notice, licenses / notice.name)
     distribution = importlib.metadata.distribution('pyinstaller')
     copying = next(distribution.locate_file(p) for p in distribution.files if str(p).endswith('COPYING.txt'))
@@ -33,7 +34,7 @@ def main():
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in sorted(files) if p.is_file() and not p.name.startswith(('test-', 'verify_'))}
     info = {'product': 'sjtu-course-watch', 'version': VERSION, 'protocol': PROTOCOL,
-            'revision': 'unified-2.15.0', 'platform': 'Windows x64', 'python': platform.python_version(),
+            'revision': f'v{VERSION}', 'platform': 'Windows x64', 'python': platform.python_version(),
             'builder': importlib.metadata.version('pyinstaller'), 'signed': False, 'sourceHashes': hashes}
     (stage/'build-info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
     env = {**os.environ, 'PYINSTALLER_CONFIG_DIR': str(ROOT/'build/pyinstaller-windows-cache')}

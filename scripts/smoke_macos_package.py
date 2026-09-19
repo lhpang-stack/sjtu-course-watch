@@ -12,8 +12,9 @@ import tempfile
 import time
 import urllib.request
 
-VERSION = "2.15.0"
-PROTOCOL = "catalog_monitor_v4"
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from version import VERSION, PROTOCOL
 
 
 def require(condition, message):

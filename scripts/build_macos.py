@@ -16,7 +16,8 @@ import venv
 from make_app_icon import generate as generate_icon
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.15.0"
+sys.path.insert(0, str(ROOT))
+from version import VERSION
 
 
 def run(command, **kwargs):
@@ -24,6 +25,7 @@ def run(command, **kwargs):
 
 
 def main():
+    subprocess.run([sys.executable, str(ROOT / "scripts/sync_version.py"), "--check"], check=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "releases")
     parser.add_argument("--skip-smoke", action="store_true", help="Only for debugging; not a validated release")
@@ -38,7 +40,7 @@ def main():
     stage = ROOT / "build" / "release-resources"
     licenses = stage / "licenses"
     licenses.mkdir(parents=True, exist_ok=True)
-    for notice in (ROOT / "static").glob("opencc-*.txt"):
+    for notice in (ROOT / "licenses").glob("*.txt"):
         shutil.copyfile(notice, licenses / notice.name)
     generate_icon(stage / "app.icns")
     python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
@@ -51,7 +53,7 @@ def main():
     source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in source_files if p.is_file() and not p.name.startswith("test-")}
     info = {"product": "sjtu-course-watch", "version": VERSION,
-            "revision": "unified-2.15.0", "architecture": "arm64", "python": platform.python_version(),
+            "revision": f"v{VERSION}", "architecture": "arm64", "python": platform.python_version(),
             "builder": "PyInstaller 6.22.3", "builtOnMacOS": platform.mac_ver()[0],
             "developerIdSigned": bool(os.environ.get("SJTU_CODESIGN_IDENTITY")),
             "notarized": False, "sourceHashes": source_hashes}

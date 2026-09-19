@@ -1,4 +1,4 @@
-# Local sessions, pairing credentials, configuration and observation history
+# Local credentials, settings and runtime data
 runtime/
 .env
 .env.*
@@ -6,28 +6,21 @@ runtime/
 *.log
 *.pid
 
-# Python and JavaScript development artifacts
+# Development environments and test output
 __pycache__/
 *.py[cod]
-.venv/
-.venv-build/
+.venv*
 venv/
 node_modules/
 .pytest_cache/
 .coverage
 htmlcov/
 
-# Distribution and local editor files
-dist/
+# Build output and editor files
 build/
+dist/
 *.zip
 *.dmg
 .DS_Store
 .idea/
 .vscode/
-
-# All native platform build environments
-.venv*/
-# Local build environments may be symlinks on the integration host
-.venv-build
-.venv-windows
