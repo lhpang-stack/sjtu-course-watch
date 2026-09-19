@@ -270,7 +270,7 @@ function makeHarness(options = {}) {
       },
     }},
   });
-  const source = fs.readFileSync(path.join(__dirname, '../../extension', 'reader.js'), 'utf8')
+  const source = fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension', 'reader.js'), 'utf8')
     .replace('scanResponses(operation, message.config)', 'scanSelection(operation, message.config)')
     .replace('  chrome.runtime.onMessage.addListener',
       '  globalThis.testHooks = {scanSelection, waitFor, startCategory, runtimeRequest: typeof runtimeRequest === "function" ? runtimeRequest : null};\n  chrome.runtime.onMessage.addListener');

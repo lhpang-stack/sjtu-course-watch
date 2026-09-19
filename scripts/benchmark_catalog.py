@@ -9,8 +9,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from catalog import Catalog
+sys.path.insert(0, str(ROOT / "src"))
+from sjtu_course_watch.catalog import Catalog
 
 
 def run(cls, optimized, size):
@@ -33,15 +33,27 @@ def run(cls, optimized, size):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--baseline-ref', default='583c54e')
+    parser.add_argument('--baseline-ref', help='Optional Git revision to compare against')
     parser.add_argument('--courses', type=int, default=1500)
     parser.add_argument('--repeats', type=int, default=3)
     args = parser.parse_args()
-    source = subprocess.check_output(['git', 'show', f'{args.baseline_ref}:catalog.py'], cwd=ROOT, text=True)
+    new = [run(Catalog, True, args.courses) for _ in range(args.repeats)]
+    if not args.baseline_ref:
+        print(json.dumps({'courses': args.courses, 'batchSize': 5, 'repeats': args.repeats,
+                          'seconds': round(statistics.median(x[0] for x in new), 3),
+                          'bytes': new[-1][1], 'schoolRequests': 0}))
+        return
+    source = None
+    for path in ['src/sjtu_course_watch/catalog.py', 'catalog.py']:
+        result = subprocess.run(['git', 'show', f'{args.baseline_ref}:{path}'], cwd=ROOT, text=True, capture_output=True)
+        if result.returncode == 0:
+            source = result.stdout
+            break
+    if source is None:
+        raise SystemExit('Catalog source not found at the requested Git revision')
     baseline = {'__name__': 'benchmark_baseline'}
     exec(compile(source, 'baseline-catalog.py', 'exec'), baseline)
     old = [run(baseline['Catalog'], False, args.courses) for _ in range(args.repeats)]
-    new = [run(Catalog, True, args.courses) for _ in range(args.repeats)]
     assert old[-1][2] == new[-1][2], 'Optimization changed directory output'
     before, after = statistics.median(x[0] for x in old), statistics.median(x[0] for x in new)
     print(json.dumps({'scope': 'synthetic merge + JSON serialization, excludes disk and school latency',

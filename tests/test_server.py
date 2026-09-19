@@ -13,8 +13,8 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from server import BRIDGE_PROTOCOL, VERSION, Controller, DEFAULT_CONFIG, MAX_BODY, MAX_FRAME, MAX_OBSERVATIONS, NativeAlarm, WatchServer, validate_config
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from sjtu_course_watch.server import BRIDGE_PROTOCOL, VERSION, Controller, DEFAULT_CONFIG, MAX_BODY, MAX_FRAME, MAX_OBSERVATIONS, NativeAlarm, WatchServer, validate_config
 
 
 class SilentNotifier:
@@ -612,7 +612,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual("dom", self.controller.last_error["kind"])
 
     def test_product_protocol_and_version_are_reported_and_legacy_is_rejected(self):
-        self.assertEqual(json.loads((Path(__file__).resolve().parents[1] / "extension/manifest.json").read_text())["version"], VERSION)
+        self.assertEqual(json.loads((Path(__file__).resolve().parents[1] / "src/sjtu_course_watch/resources/extension/manifest.json").read_text())["version"], VERSION)
         self.assertEqual("catalog_monitor_v4", BRIDGE_PROTOCOL)
         self.controller.connect(self.peer, "a" * 32, "selection_drop_v1")
         self.assertFalse(self.controller.state()["compatible"])
@@ -887,7 +887,7 @@ class NativeAlarmTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sound = Path(directory) / "alarm.wav"
             sound.write_bytes(b"test")
-            with patch("server.threading.Thread"):
+            with patch("sjtu_course_watch.server.threading.Thread"):
                 alarm = NativeAlarm(sound_path=sound)
             alarm.set_volume(85)
             alarm.resume()
@@ -898,7 +898,7 @@ class NativeAlarmTests(unittest.TestCase):
             def end_loop(seconds):
                 alarm.closed.set()
                 return True
-            with patch("server.sys.platform", "darwin"), patch("server.subprocess.Popen", return_value=process) as popen, patch.object(alarm.closed, "wait", side_effect=end_loop):
+            with patch("sjtu_course_watch.server.sys.platform", "darwin"), patch("sjtu_course_watch.server.subprocess.Popen", return_value=process) as popen, patch.object(alarm.closed, "wait", side_effect=end_loop):
                 alarm._loop()
             self.assertEqual(["/usr/bin/afplay", "-v", "0.85", str(sound)], popen.call_args.args[0])
             status = alarm.status()
@@ -908,7 +908,7 @@ class NativeAlarmTests(unittest.TestCase):
             alarm.close()
 
     def test_pause_terminates_audio_and_close_cleans_up(self):
-        with patch("server.threading.Thread"):
+        with patch("sjtu_course_watch.server.threading.Thread"):
             alarm = NativeAlarm()
         process = Mock()
         process.poll.return_value = None

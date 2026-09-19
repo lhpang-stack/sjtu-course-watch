@@ -12,8 +12,8 @@ import tempfile
 import time
 import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from launcher import VERSION
+sys.path.insert(0, str(ROOT / "src"))
+from sjtu_course_watch.launcher import VERSION
 
 
 
@@ -71,7 +71,7 @@ class WindowsExitWait:
 
 
 def run_check(launcher=None, timeout=30):
-    executable = Path(launcher or ROOT/'launcher.py').resolve()
+    executable = Path(launcher or ROOT/'scripts/run_app.py').resolve()
     packaged = executable.suffix.lower() == '.exe'
     command = [str(executable)] if packaged else [sys.executable, '-X', 'utf8', str(executable)]
     environment = {k: v for k, v in os.environ.items()

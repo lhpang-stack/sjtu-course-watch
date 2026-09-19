@@ -13,8 +13,8 @@ import time
 import urllib.request
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from version import VERSION, PROTOCOL
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from sjtu_course_watch.version import VERSION, PROTOCOL
 
 
 def require(condition, message):

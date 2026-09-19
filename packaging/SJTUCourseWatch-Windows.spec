@@ -2,13 +2,10 @@ from pathlib import Path
 
 root = Path(SPECPATH).parent
 stage = root / 'build' / 'windows-resources'
-bridge = [(str(p), 'extension') for p in (root / 'extension').iterdir()
-          if p.is_file() and not p.name.startswith('test-')
-          and (p.name == 'manifest.json' or p.suffix in {'.js', '.html', '.css', '.png', '.svg'})]
-a = Analysis([str(root / 'launcher.py')], pathex=[str(root)], binaries=[],
-    datas=[(str(root / 'static'), 'static'), (str(root / 'assets' / 'alarm.wav'), 'assets'),
-           (str(stage / 'licenses'), 'licenses'), (str(stage / 'build-info.json'), '.')] + bridge,
-    hiddenimports=['server', 'product', 'platform_paths', 'platform_services'],
+a = Analysis([str(root / 'scripts/run_app.py')], pathex=[str(root / "src")], binaries=[],
+    datas=[(str(root / 'src/sjtu_course_watch/resources'), 'sjtu_course_watch/resources'),
+           (str(stage / 'licenses'), 'licenses'), (str(stage / 'build-info.json'), '.')],
+    hiddenimports=['sjtu_course_watch.server', 'sjtu_course_watch.product', 'sjtu_course_watch.platform_paths', 'sjtu_course_watch.platform_services'],
     excludes=['tkinter', 'unittest', 'pydoc', 'test'], noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='SJTU选课助手',

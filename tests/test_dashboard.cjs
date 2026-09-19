@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const source = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../src/sjtu_course_watch/resources/web/app.js'), 'utf8');
 
 function element() {
   return {value:'',textContent:'',hidden:false,disabled:false,children:[],open:false,showModalCalls:0,closeCalls:0,focusCalls:0,listeners:{},

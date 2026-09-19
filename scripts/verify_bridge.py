@@ -6,7 +6,7 @@ import socket
 import struct
 from urllib.parse import urlsplit
 
-from launcher import VERSION, PROTOCOL
+from sjtu_course_watch.launcher import VERSION, PROTOCOL
 
 
 def verify_fragmented_bridge(base, token):

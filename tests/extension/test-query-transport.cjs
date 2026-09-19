@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test');const assert=require('node:assert/strict');
-const {request}=require('../../extension/query-transport.js');
+const {request}=require('../../src/sjtu_course_watch/resources/extension/query-transport.js');
 const reply=(status,text)=>async()=>({status,ok:status>=200&&status<300,text:async()=>text});
 test('only fixed reads, no credentials in parameters and no request on cancellation',async()=>{
  let calls=0;const fetcher=async(url,opt)=>{calls++;assert.match(url,/PartDisplay/);assert.equal(opt.redirect,'error');assert.equal(opt.credentials,'same-origin');return {status:200,ok:true,text:async()=>'{}'};};

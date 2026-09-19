@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const root=path.join(__dirname,'..','static');
+const root=path.join(__dirname,'..','src','sjtu_course_watch','resources','web');
 class Element{
  constructor(tag='DIV',attrs={}){this.nodeType=1;this.tagName=tag;this.attrs=attrs;this.childNodes=[];this.dataset={};this.value='';}
  append(node){node.parentElement=this;this.childNodes.push(node);return node;}

@@ -16,8 +16,8 @@ import venv
 from make_app_icon import generate as generate_icon
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from version import VERSION
+sys.path.insert(0, str(ROOT / "src"))
+from sjtu_course_watch.version import VERSION
 
 
 def run(command, **kwargs):
@@ -49,7 +49,7 @@ def main():
     else:
         raise SystemExit("Missing Python LICENSE.txt; release must retain the runtime license.")
     run([build_python, "-c", "import importlib.metadata,pathlib,shutil,sys; d=importlib.metadata.distribution('pyinstaller'); p=next(d.locate_file(f) for f in d.files if str(f).endswith('COPYING.txt')); shutil.copyfile(p,pathlib.Path(sys.argv[1])/'PyInstaller-COPYING.txt')", licenses])
-    source_files = sorted(set([*ROOT.glob("*.py"), *ROOT.glob("static/*"), *ROOT.glob("extension/*"), ROOT / "assets" / "alarm.wav"]))
+    source_files = sorted(p for p in (ROOT / "src").rglob("*") if p.is_file() and "__pycache__" not in p.parts)
     source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in source_files if p.is_file() and not p.name.startswith("test-")}
     info = {"product": "sjtu-course-watch", "version": VERSION,

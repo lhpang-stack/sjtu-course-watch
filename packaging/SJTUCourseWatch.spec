@@ -4,17 +4,13 @@ import os
 import runpy
 
 root = Path(SPECPATH).parent
-VERSION = runpy.run_path(str(root / "version.py"))["VERSION"]
+VERSION = runpy.run_path(str(root / "src/sjtu_course_watch/version.py"))["VERSION"]
 stage = root / "build" / "release-resources"
-bridge = [(str(p), "extension") for p in (root / "extension").iterdir()
-          if p.is_file() and not p.name.startswith("test-")
-          and (p.name == "manifest.json" or p.suffix in {".js", ".html", ".css", ".png", ".svg"})]
-a = Analysis([str(root / "launcher.py")], pathex=[str(root)],
-             binaries=[], datas=[(str(root / "static"), "static"),
-             (str(root / "assets" / "alarm.wav"), "assets"),
+a = Analysis([str(root / "scripts/run_app.py")], pathex=[str(root / "src")],
+             binaries=[], datas=[(str(root / "src/sjtu_course_watch/resources"), "sjtu_course_watch/resources"),
              (str(stage / "licenses"), "licenses"),
-             (str(stage / "build-info.json"), ".")] + bridge,
-             hiddenimports=["server", "product", "platform_paths", "platform_services"],
+             (str(stage / "build-info.json"), ".")],
+             hiddenimports=["sjtu_course_watch.server", "sjtu_course_watch.product", "sjtu_course_watch.platform_paths", "sjtu_course_watch.platform_services"],
              hookspath=[], hooksconfig={}, runtime_hooks=[],
              excludes=["tkinter", "unittest", "pydoc", "test"], noarchive=False)
 pyz = PYZ(a.pure)

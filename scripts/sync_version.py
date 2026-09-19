@@ -17,18 +17,18 @@ def main():
         parser.error('--set and --check are mutually exclusive')
     if args.set and not re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', args.set):
         parser.error('Version must be X.Y.Z with non-negative integer components')
-    source = ROOT/'version.py'
+    source = ROOT/'src/sjtu_course_watch/version.py'
     if args.set:
         source.write_text(re.sub(r'VERSION = "[^"]+"', f'VERSION = "{args.set}"', source.read_text(encoding='utf-8')), encoding='utf-8')
     version = runpy.run_path(str(source))['VERSION']
-    manifest_path = ROOT/'extension/manifest.json'
+    manifest_path = ROOT/'src/sjtu_course_watch/resources/extension/manifest.json'
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     if args.set:
         manifest['version'] = version
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     mismatches = [] if manifest['version'] == version else ['extension/manifest.json']
     for name in ['reader.js', 'worker.js']:
-        path = ROOT/'extension'/name
+        path = ROOT/'src/sjtu_course_watch/resources/extension'/name
         value = path.read_text(encoding='utf-8')
         if args.set:
             value = re.sub(r"const VERSION = '[^']+'", f"const VERSION = '{version}'", value)

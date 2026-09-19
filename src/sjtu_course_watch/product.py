@@ -7,8 +7,8 @@ import json
 import re
 import secrets
 
-from catalog import Catalog, context as normalize_context, cache_signature
-from server import (Controller, MAX_OBSERVATIONS, SELECTION_URL, atomic_json, normalize_count,
+from .catalog import Catalog, context as normalize_context, cache_signature
+from .server import (Controller, MAX_OBSERVATIONS, SELECTION_URL, atomic_json, normalize_count,
                     normalize_scan_status, normalize_scope, number, VERSION)
 
 
@@ -631,6 +631,6 @@ class ProductController(Controller):
             if self.activity == "catalog" and not self.pending:
                 value["retryInSeconds"] = max(0, self.next_sample - self.monotonic())
             if self.runtime:
-                from platform_paths import extension_path
+                from .platform_paths import extension_path
                 value["extensionPath"] = str(extension_path(self.runtime))
             return value

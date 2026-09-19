@@ -1,7 +1,7 @@
 """Incremental catalog tests: synthetic records only."""
 import copy
 import unittest
-from catalog import Catalog, cache_signature
+from sjtu_course_watch.catalog import Catalog, cache_signature
 from test_product import row, directory, CONTEXT, CATEGORIES
 
 class RefreshTests(unittest.TestCase):
@@ -51,8 +51,8 @@ class RefreshTests(unittest.TestCase):
 class ControllerCacheTests(unittest.TestCase):
     def setUp(self):
         from test_server import Clock, Peer, SilentNotifier
-        from product import ProductController
-        from server import BRIDGE_PROTOCOL
+        from sjtu_course_watch.product import ProductController
+        from sjtu_course_watch.server import BRIDGE_PROTOCOL
         self.clock=Clock()
         self.controller=ProductController(notifier=SilentNotifier(),clock=self.clock,monotonic=self.clock)
         self.peer=Peer();self.controller.connect(self.peer,'a'*32,BRIDGE_PROTOCOL)
@@ -77,7 +77,7 @@ class ControllerCacheTests(unittest.TestCase):
 
 class CompactStateTests(unittest.TestCase):
     def test_unchanged_catalog_omits_courses_and_mutation_invalidates_version(self):
-        from product import ProductController
+        from sjtu_course_watch.product import ProductController
         from test_server import SilentNotifier
         c=ProductController(notifier=SilentNotifier())
         try:
@@ -94,7 +94,7 @@ class CompactStateTests(unittest.TestCase):
         finally:c.close()
 
     def test_compact_state_version_is_unique_across_process_instances(self):
-        from product import ProductController
+        from sjtu_course_watch.product import ProductController
         from test_server import SilentNotifier
         a=ProductController(notifier=SilentNotifier());b=ProductController(notifier=SilentNotifier())
         try:self.assertIn('courses',b.state(catalog_version=a.state()['catalogVersion'])['catalog'])

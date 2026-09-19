@@ -2,7 +2,7 @@
 
 ## 共同维护两个平台
 
-从最新 `main` 创建 `codex/` 功能分支。共用课程、监测、界面和连接器代码；音频、通知与文件位置分别通过 `platform_services.py`、`platform_paths.py` 处理。
+从最新 `main` 创建 `codex/` 功能分支。共用课程、监测、界面和连接器代码；音频、通知与文件位置分别通过 应用包内的 `platform_services.py`、`platform_paths.py` 处理。
 
 每次提交执行：
 
@@ -29,3 +29,11 @@ python -X utf8 scripts/run_tests.py
 不把空列表、超时、缺失行等同于人数为零；只以有效新数据推进读取状态。保留取消、身份变化、迟到结果、重复确认等保护。
 
 自动化使用模拟数据、隔离端口和临时目录，不连接学校或播放真实闹钟。真实登录、长期监测和人工听音需单独验收，不能由自动构建通过替代。
+
+## 源码与资源位置
+
+运行代码统一放在 `src/sjtu_course_watch/`，内部使用相对导入。界面、扩展与音频分别放在包内 `resources/web/`、`resources/extension/`、`resources/audio/`。不要在根目录新增运行脚本或复制一份平台专属业务代码。
+
+跨平台源码启动入口为 `python scripts/run_app.py`，从任意工作目录使用该脚本的绝对路径也可启动。它只负责找到源码包，业务入口在 `sjtu_course_watch.launcher`。配置了 `src/` 为 Python 模块搜索路径的开发环境也可使用 `python -m sjtu_course_watch`。
+
+`run_tests.py` 会为测试子进程配置源码搜索路径。原生打包使用同一个启动入口，并按相同的包内资源路径收集文件，避免源码运行与安装包运行使用不同定位规则。
