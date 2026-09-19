@@ -11,9 +11,10 @@ import sys
 import tempfile
 import time
 import urllib.request
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from launcher import VERSION
 
-ROOT = Path(__file__).resolve().parent
 
 
 @contextmanager
@@ -78,7 +79,7 @@ def run_check(launcher=None, timeout=30):
     if packaged:
         environment['PATH'] = str(Path(os.environ.get('SystemRoot', r'C:\Windows'))/'System32')
     checks = []
-    report = {'mode': 'windows-extracted-package-smoke' if packaged else 'windows-source-smoke', 'revision': 'unified-' + VERSION,
+    report = {'mode': 'windows-extracted-package-smoke' if packaged else 'windows-source-smoke', 'revision': 'v' + VERSION,
         'platform': platform.platform(), 'architecture': platform.machine(),
         'python': platform.python_version(), 'schoolRequests': 0, 'checks': checks,
         'passed': False, 'notTested': ['real school login', 'actual catalog query', 'sound', 'long-running monitoring']}
@@ -210,7 +211,8 @@ def run_check(launcher=None, timeout=30):
 
 def main():
     report = run_check()
-    output = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent/'verification-online-windows.json'
+    output = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT/'build/verification-local.json'
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('PASS' if report['passed'] else 'FAILED - actual child startup diagnostics follow:')
     if not report['passed']:

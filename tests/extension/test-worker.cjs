@@ -1,3 +1,4 @@
+const APP_VERSION = require('../../extension/manifest.json').version;
 'use strict';
 // Dependency-free checks for tab ownership, request metadata filtering, and commands.
 const assert = require('node:assert/strict');
@@ -18,14 +19,14 @@ const chrome = {
     create: async options => { const tab = {id: 100 + created.length, status: 'complete', ...options}; created.push(tab); tabData.set(tab.id, tab); return tab; },
     get: async id => { if (!tabData.has(id)) throw Error('No tab'); return tabData.get(id); },
     update: async (id, changes) => Object.assign(tabData.get(id), changes),
-    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: '2.15.0', protocol: 'catalog_monitor_v4'}), onRemoved: event('removed')
+    reload: async id => { listeners.updated?.(id, {status:'loading'}); listeners.updated?.(id, {status:'complete'}); }, onUpdated:event('updated'), sendMessage: async () => ({ok: true, version: APP_VERSION, protocol: 'catalog_monitor_v4'}), onRemoved: event('removed')
   },
   action: {setBadgeText: () => {}, setBadgeBackgroundColor: () => {}},
   webRequest: {onBeforeRequest: event('before'), onCompleted: event('complete'), onErrorOccurred: event('error'), onBeforeRedirect: event('redirect')},
   alarms: {onAlarm: event('alarm'), create: () => {}}
 };
 const context = vm.createContext({chrome, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, crypto: require('node:crypto').webcrypto, WebSocket: class {static OPEN = 1; static CONNECTING = 0; constructor() { throw Error('Unexpected connection before pairing'); }}});
-vm.runInContext(fs.readFileSync(path.join(__dirname, 'worker.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../../extension', 'worker.js'), 'utf8'), context);
 const evaluate = code => vm.runInContext(code, context);
 (async () => {
   await evaluate('ready');
@@ -107,7 +108,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '2.15.0', protocol: 'catalog_monitor_v4'};
+    return {ok: true, version: APP_VERSION, protocol: 'catalog_monitor_v4'};
   };
   const firstRun = evaluate("runSample({id:'first',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
@@ -159,7 +160,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return {ok: true, value: {context: {key:'a'.repeat(64), term:'2026-2027-1', round:'第三轮', accountLabel:'测试账号'}, observations: [], errors: [], scope: {categories: ['公共选修课'], rowsSeen: 20, enrolledExcluded: 0, partial: false}}};
-    return {ok: true, version: '2.15.0', protocol: 'catalog_monitor_v4'};
+    return {ok: true, version: APP_VERSION, protocol: 'catalog_monitor_v4'};
   };
   await evaluate("runSample({id:'restart',config}, socket)");
   assert.equal(sent.at(-1).scope.rowsSeen, 20, 'A fresh batch succeeds immediately after cancellation');
@@ -194,7 +195,7 @@ const evaluate = code => vm.runInContext(code, context);
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_probe') return new Promise(() => {});
-    return {ok: true, version: '2.15.0', protocol: 'catalog_monitor_v4'};
+    return {ok: true, version: APP_VERSION, protocol: 'catalog_monitor_v4'};
   };
   const waitingRun = evaluate("runSample({id:'waiting',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_probe'));
@@ -215,12 +216,12 @@ const evaluate = code => vm.runInContext(code, context);
   evaluate("socket.readyState = 1; socket.onopen(); socket.onmessage({data: JSON.stringify({type:'hello_ack'})})");
   const hello = sent.findLast(item => item.type === 'hello');
   assert.equal(hello.protocol, 'catalog_monitor_v4');
-  assert.equal(hello.version, '2.15.0');
+  assert.equal(hello.version, APP_VERSION);
   messages.length = 0;
   chrome.tabs.sendMessage = async (id, message) => {
     messages.push(message);
     if (message.type === 'watch_scan') return new Promise(() => {});
-    return {ok: true, version: '2.15.0', protocol: 'catalog_monitor_v4'};
+    return {ok: true, version: APP_VERSION, protocol: 'catalog_monitor_v4'};
   };
   const disconnectedRun = evaluate("runSample({id:'disconnect',config}, socket)");
   await waitUntil(() => messages.some(message => message.type === 'watch_scan'));
@@ -254,7 +255,7 @@ const evaluate = code => vm.runInContext(code, context);
   const workId=owned.selection;
   tabData.get(workId).url='https://i.sjtu.edu.cn/xtgl/index_initMenu.html';
   chrome.tabs.sendMessage=async(id,message)=>{
-    if(message.type==='watch_probe')return {ok:true,version:'2.15.0',protocol:'catalog_monitor_v4'};
+    if(message.type==='watch_probe')return {ok:true,version:APP_VERSION,protocol:'catalog_monitor_v4'};
     if(message.type==='watch_scan')return {ok:true,value:{context:{key:'1'.repeat(64),term:'2026-2027-1',round:'第三轮',accountLabel:'123•••••789'},observations:[],errors:[],scope:{partial:false,categories:[],rowsSeen:0},completionReason:'complete'}};
     return {ok:true};
   };

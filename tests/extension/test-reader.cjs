@@ -30,7 +30,7 @@ const document = {documentElement: {}, title: '自主选课', body: {innerText: 
 const context = vm.createContext({document, location: {hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
   TextEncoder, getComputedStyle: element => element.style, MutationObserver: Observer, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
   chrome: {runtime: {id: 'reader-test', onMessage: {addListener() {}}, sendMessage: async message => { if (message.type === 'watch_batch') batches.push(message); return {ok: true}; }}}});
-const source = fs.readFileSync(path.join(__dirname, 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
+const source = fs.readFileSync(path.join(__dirname, '../../extension', 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
   '  globalThis.testHooks = {displayState, freshTracker, publishRows};\n  chrome.runtime.onMessage.addListener');
 vm.runInContext(source, context);
 const {displayState, freshTracker, publishRows} = context.testHooks;

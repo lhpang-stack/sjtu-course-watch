@@ -1,5 +1,5 @@
 'use strict';
-const {test}=require('node:test'),assert=require('node:assert/strict');const c=require('./query-context.js');
+const {test}=require('node:test'),assert=require('node:assert/strict');const c=require('../../extension/query-context.js');
 test('category calls parsed without evaluating school code',()=>{
  assert.deepEqual(c.categoryArgs({getAttribute:()=>"queryCourse(this,'11','ROUND','2026','MAJOR','QUAL');"}),{kklxdm:'11',xkkz_id:'ROUND',njdm_id:'2026',zyh_id:'MAJOR',xkkz_xh:'QUAL'});
  assert.throws(()=>c.categoryArgs({getAttribute:()=>"queryCourse(this,'11','R','Y','M','Q');steal()"}));

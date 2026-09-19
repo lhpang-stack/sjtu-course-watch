@@ -22,7 +22,7 @@ function harness({stall=false}={}) {
  getComputedStyle:()=>({display:'block',visibility:'visible'}),TextEncoder,URLSearchParams,AbortController,fetch:fetcher,
  crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout,setInterval,clearInterval,
  chrome:{runtime:{id:'test',onMessage:{addListener(fn){listener=fn;}},sendMessage:async m=>{messages.push(m);return {ok:true};}}}});
- for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname,name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
+ for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname, '../../extension',name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
  const dispatch=message=>new Promise(resolve=>listener(message,{id:'test'},resolve));
  const scan=config=>dispatch({type:'watch_scan',role:'selection',opId:'op',deadlineAt:Date.now()+15000,config});
  return {scan,dispatch,messages,requests,plan:(config,choices)=>context.testBuildTasks(config,choices)};
