@@ -10,8 +10,8 @@ import sys
 import time
 import urllib.request
 
-from platform_paths import export_extension, runtime_path
-from version import VERSION, PROTOCOL
+from .platform_paths import export_extension, runtime_path
+from .version import VERSION, PROTOCOL
 
 PRODUCT = "sjtu-course-watch"
 
@@ -67,7 +67,7 @@ def child_command(runtime, port, no_audio):
     if getattr(sys, "frozen", False):
         command = [sys.executable, "--serve"]
     else:
-        command = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--serve"]
+        command = [sys.executable, "-X", "utf8", "-m", "sjtu_course_watch", "--serve"]
     command += ["--runtime", str(runtime), "--port", str(port)]
     if no_audio:
         command.append("--no-audio")
@@ -83,6 +83,9 @@ def start_background(runtime, port=DEFAULT_PORT, no_audio=False):
     env = dict(os.environ)
     if getattr(sys, "frozen", False):
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    else:
+        source_root = str(Path(__file__).resolve().parents[1])
+        env["PYTHONPATH"] = source_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     with os.fdopen(log_fd, "ab") as log:
         process = subprocess.Popen(child_command(runtime, port, no_audio), cwd=runtime,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -124,7 +127,7 @@ def display_error(message, headless=False):
     if sys.stderr is not None:
         print(message, file=sys.stderr)
     if sys.platform == "win32" and not headless:
-        from platform_services import show_launch_error
+        from .platform_services import show_launch_error
         show_launch_error(message)
     if sys.platform == "darwin" and not headless:
         escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
@@ -154,7 +157,7 @@ def main(argv=None):
         extension = export_extension(runtime)
         os.environ["SJTU_WATCH_EXTENSION_PATH"] = str(extension)
         if args.serve:
-            import server
+            from . import server
             command = ["--runtime", str(runtime), "--port", str(args.port)]
             if args.no_audio:
                 command.append("--no-audio")

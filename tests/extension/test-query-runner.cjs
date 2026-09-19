@@ -1,5 +1,5 @@
 'use strict';
-const {test}=require('node:test');const assert=require('node:assert/strict');const {create,run}=require('../../extension/query-runner.js');
+const {test}=require('node:test');const assert=require('node:assert/strict');const {create,run}=require('../../src/sjtu_course_watch/resources/extension/query-runner.js');
 function setup() {
  const categories=[{id:'a',label:'A'},{id:'b',label:'B'}], state=create(categories), reads=[],saved=[];
  const hooks={check(){},context:async()=>({}),list:async(c,ctx,start)=>({courses:c.id==='a'?[{id:'1'},{id:'2'}]:[],next:start+10,terminal:true}),

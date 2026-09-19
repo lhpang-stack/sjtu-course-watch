@@ -23,10 +23,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
-from detector import Detector
-from version import VERSION, PROTOCOL
+from .detector import Detector
+from .version import VERSION, PROTOCOL
 
-ROOT = Path(__file__).resolve().parent
+from .platform_paths import resource_directory
+
+ROOT = resource_directory()
 MAX_BODY = 1_048_576
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
@@ -125,7 +127,7 @@ class NativeAlarm:
     """Repeat the dedicated alarm sound until acknowledged or paused."""
     def __init__(self, no_audio=False, sound_path=None):
         self.no_audio = no_audio
-        self.sound_path = Path(sound_path or ROOT / "assets" / "alarm.wav")
+        self.sound_path = Path(sound_path or ROOT / "audio" / "alarm.wav")
         self.volume_percent = 85
         self.active = threading.Event()
         self.closed = threading.Event()
@@ -140,7 +142,7 @@ class NativeAlarm:
 
     def activate(self, title, message):
         self.resume()
-        from platform_services import start_notification
+        from .platform_services import start_notification
         with self.process_lock:
             self._stop_notification()
             self.notification_error = None
@@ -234,7 +236,7 @@ class NativeAlarm:
                 with self.process_lock:
                     if not self.active.is_set() or self.closed.is_set():
                         continue
-                    from platform_services import start_audio
+                    from .platform_services import start_audio
                     self.audio_process = start_audio(self.sound_path, self.volume_percent)
                     process = self.audio_process
                     generation = self.generation
@@ -1080,7 +1082,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(200, controller.state(catalog_version=version) if hasattr(controller, "catalog") else controller.state())
             return
         if self.path == "/assets/alarm.wav":
-            audio_path = ROOT / "assets" / "alarm.wav"
+            audio_path = ROOT / "audio" / "alarm.wav"
             if audio_path.is_file():
                 self._reply(200, audio_path.read_bytes(), "audio/wav")
             else:
@@ -1275,7 +1277,7 @@ class WatchServer(ThreadingHTTPServer):
 
     def __init__(self, controller, port=17321, static_root=None):
         self.controller = controller
-        self.static_root = Path(static_root or ROOT / "static").resolve()
+        self.static_root = Path(static_root or ROOT / "web").resolve()
         self.slots = threading.BoundedSemaphore(32)
         super().__init__(("127.0.0.1", port), Handler)
         actual_port = self.server_address[1]
@@ -1305,8 +1307,8 @@ class WatchServer(ThreadingHTTPServer):
 
 
 def main(argv=None):
-    from platform_paths import runtime_path, export_extension
-    from product import ProductController
+    from .platform_paths import runtime_path, export_extension
+    from .product import ProductController
     parser = argparse.ArgumentParser(description="交大课程只读观察服务（仅本机）")
     parser.add_argument("--no-audio", action="store_true", help="禁用重复提示音，保留本地状态及系统通知")
     parser.add_argument("--runtime", type=Path, default=runtime_path(), help="本机私有数据目录")

@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import launcher
-import platform_paths
+from sjtu_course_watch import launcher
+from sjtu_course_watch import platform_paths
 
 
 class ExportTests(unittest.TestCase):

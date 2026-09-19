@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import Mock, patch
 import wave
 
-from platform_services import WaveHeader, WindowsWavePlayback, pcm_volume, start_notification
-from server import NativeAlarm
+from sjtu_course_watch.platform_services import WaveHeader, WindowsWavePlayback, pcm_volume, start_notification
+from sjtu_course_watch.server import NativeAlarm
 
 
 class WindowsAudioTests(unittest.TestCase):
@@ -57,8 +57,8 @@ class WindowsAudioTests(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(WaveHeader), 48 if ctypes.sizeof(ctypes.c_void_p) == 8 else 32)
 
     def test_windows_notification_treats_text_as_data(self):
-        with patch("platform_services.sys.platform", "win32"), patch("platform_services.subprocess.Popen") as spawn, \
-             patch("platform_services.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True):
+        with patch("sjtu_course_watch.platform_services.sys.platform", "win32"), patch("sjtu_course_watch.platform_services.subprocess.Popen") as spawn, \
+             patch("sjtu_course_watch.platform_services.subprocess.CREATE_NO_WINDOW", 0x08000000, create=True):
             title = "literal $(do-not-execute) ' 中文"
             start_notification(title, "message")
             self.assertEqual(spawn.call_args.kwargs["env"]["SJTU_NOTIFY_TITLE"], title)
@@ -66,14 +66,14 @@ class WindowsAudioTests(unittest.TestCase):
             self.assertIn("Hidden", spawn.call_args.args[0])
 
     def test_no_audio_tests_do_not_spawn_notification(self):
-        with patch("server.threading.Thread"), patch("platform_services.start_notification") as notify:
+        with patch("sjtu_course_watch.server.threading.Thread"), patch("sjtu_course_watch.platform_services.start_notification") as notify:
             alarm = NativeAlarm(no_audio=True)
             alarm.activate("test", "test")
             notify.assert_not_called()
             alarm.close()
 
     def test_confirmation_stops_owned_notification(self):
-        with patch("server.threading.Thread"):
+        with patch("sjtu_course_watch.server.threading.Thread"):
             alarm = NativeAlarm()
         process = Mock()
         process.poll.return_value = None

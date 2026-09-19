@@ -1,4 +1,4 @@
-const APP_VERSION = require('../../extension/manifest.json').version;
+const APP_VERSION = require('../../src/sjtu_course_watch/resources/extension/manifest.json').version;
 'use strict';
 
 // Execute the real worker in a VM with a deterministic clock and Chrome mocks.
@@ -151,7 +151,7 @@ async function makeHarness(options = {}) {
     },
     status(opId) { return {type: 'watch_scan_status', opId, scanStatus: {category: '公共选修课', step: 'more'}}; },
   };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../extension', 'worker.js'), 'utf8'), context, {filename: 'worker.js'});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension', 'worker.js'), 'utf8'), context, {filename: 'worker.js'});
   await evaluate('ready');
   await clock.microtasks();
   evaluate('socket = mockSocket; connected = true');

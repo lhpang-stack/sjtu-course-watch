@@ -4,10 +4,10 @@
 
 1.0.0 以当前双系统功能为基线。历史开发编号保留在 Git 历史中，不回写旧提交，不重置本机数据。
 
-`version.py` 是 Python 运行时、构建和包检查的版本来源。浏览器必须使用静态版本字段，由下列命令统一更新并校验：
+`src/sjtu_course_watch/version.py` 是 Python 运行时、构建和包检查的版本来源。浏览器必须使用静态版本字段，由下列命令统一更新并校验：
 
 ```sh
-python scripts/sync_version.py --set 1.0.0
+python scripts/sync_version.py --set 1.0.1
 python scripts/sync_version.py --check
 ```
 
@@ -47,3 +47,9 @@ Mac 脚本创建 `.venv-build` 并安装 `packaging/requirements-build.txt` 的�
 退出旧程序，替换应用或完整 Windows 文件夹；重新加载连接器并刷新学校工作页。程序会保留既有数据目录，拒绝把仍在运行的其他版本当成新版本使用。
 
 当前构建未提供 Apple Developer ID 公证或 Windows 发布者签名，版本设为 1.0.0 不改变这一状态。用户操作见 [使用指南](USAGE.md)。
+
+## 源码包与原生入口
+
+`packaging/` 中两份构建配置均以 `scripts/run_app.py` 为入口，从 `src/` 导入 `sjtu_course_watch`，把资源收集到安装包的 `sjtu_course_watch/resources/`。版本、声音、页面和连接器均来自同一个应用包。
+
+调整文件布局后，必须同时执行源码启动验证和两个原生包检查，确保后台子进程、资源导出以及从其他工作目录启动都正常。

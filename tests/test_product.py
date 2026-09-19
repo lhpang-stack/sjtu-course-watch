@@ -7,9 +7,9 @@ import threading
 import time
 import unittest
 
-from catalog import Catalog
-from product import ProductController
-from server import BRIDGE_PROTOCOL, WatchServer
+from sjtu_course_watch.catalog import Catalog
+from sjtu_course_watch.product import ProductController
+from sjtu_course_watch.server import BRIDGE_PROTOCOL, WatchServer
 from test_server import Clock, Peer, SilentNotifier
 import test_server
 

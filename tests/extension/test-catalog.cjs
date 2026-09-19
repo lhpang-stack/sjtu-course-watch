@@ -12,7 +12,7 @@ const context = vm.createContext({document, location: {hostname: 'i.sjtu.edu.cn'
   crypto: webcrypto, TextEncoder, Uint8Array, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask,
   getComputedStyle: e => e.style, MutationObserver: class {observe() {} disconnect() {}},
   chrome: {runtime: {id: 'catalog-test', onMessage: {addListener() {}}, sendMessage: async () => ({ok:true})}}});
-const source = fs.readFileSync(path.join(__dirname, '../../extension', 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
+const source = fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension', 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
   '  globalThis.hooks = {readContext, buildTasks, courseRow, observedRow, safeClick};\n  chrome.runtime.onMessage.addListener');
 vm.runInContext(source, context);
 const {readContext, buildTasks, courseRow, observedRow, safeClick} = context.hooks;

@@ -12,7 +12,7 @@ APP_NAME = "SJTU Course Watch"
 
 
 def resource_directory():
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parent / "resources"
 
 
 def data_directory():

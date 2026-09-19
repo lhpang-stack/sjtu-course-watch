@@ -4,8 +4,8 @@ import sys
 from pathlib import Path
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from detector import Detector
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from sjtu_course_watch.detector import Detector
 
 
 def sample(identifier="a", selection=35, at=1000, code=None, **overrides):

@@ -1,4 +1,4 @@
-const APP_VERSION = require('../../extension/manifest.json').version;
+const APP_VERSION = require('../../src/sjtu_course_watch/resources/extension/manifest.json').version;
 'use strict';
 // Dependency-free checks for tab ownership, request metadata filtering, and commands.
 const assert = require('node:assert/strict');
@@ -26,7 +26,7 @@ const chrome = {
   alarms: {onAlarm: event('alarm'), create: () => {}}
 };
 const context = vm.createContext({chrome, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, crypto: require('node:crypto').webcrypto, WebSocket: class {static OPEN = 1; static CONNECTING = 0; constructor() { throw Error('Unexpected connection before pairing'); }}});
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../../extension', 'worker.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension', 'worker.js'), 'utf8'), context);
 const evaluate = code => vm.runInContext(code, context);
 (async () => {
   await evaluate('ready');

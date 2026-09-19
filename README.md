@@ -2,7 +2,7 @@
 
 在自己的电脑上监测上海交通大学选课页面中的可见教学班。目标出现有效的未满名额时，发出弹窗与持续铃声，由用户自行前往学校页面选课。
 
-**当前版本：1.0.0。** 以已完成双系统整合的功能为起点重新编号，后续从此版本递增。本项目为非官方工具，不自动选课或退课。
+**当前版本：1.0.1。** 以 1.0.0 为统一起点，Mac 与 Windows 共同维护。本项目为非官方工具，不自动选课或退课。
 
 ## 下载与使用
 
@@ -10,8 +10,8 @@
 
 | 平台 | 安装包 |
 | --- | --- |
-| macOS · Apple Silicon | `SJTU-Course-Watch-1.0.0-macOS-arm64.zip` |
-| Windows · x64 | `SJTU-Course-Watch-1.0.0-Windows-x64.zip` |
+| macOS · Apple Silicon | `SJTU-Course-Watch-1.0.1-macOS-arm64.zip` |
+| Windows · x64 | `SJTU-Course-Watch-1.0.1-Windows-x64.zip` |
 
 程序自带运行时，无需安装 Python 或 Node.js。读取学校课程需要浏览器连接器和用户自己的学校登录会话，目前以 Chrome 为已验证方案。安装后在“学校连接”完成配对及登录，再到“监测中心”更新课程列表、选择目标并开始。
 
@@ -29,22 +29,32 @@
 
 ## 仓库结构
 
-| 位置 | 内容 |
-| --- | --- |
-| 根目录 Python 模块 | 启动器、本机服务、课程与监测逻辑、平台接口 |
-| `version.py` | 应用版本与桥接协议 |
-| `extension/` | 浏览器连接器运行文件 |
-| `static/`、`assets/` | 界面与声音资源 |
-| `tests/` | Python、界面、语言及浏览器扩展回归 |
-| `scripts/` | 测试、版本同步、构建与安装包验证 |
-| `packaging/` | 双平台构建配置与随包安装说明 |
-| `licenses/` | 第三方组件许可原文 |
-| `docs/` | 使用、架构与发布说明 |
+```text
+src/sjtu_course_watch/          应用源码包
+├── launcher.py                启动与进程管理
+├── server.py                  本机服务与通信
+├── product.py                 监测业务流程
+├── catalog.py / detector.py   课程数据与底层检测
+├── platform_*.py              系统接口与文件位置
+├── version.py                 共享版本与协议
+└── resources/                 随应用交付的资源
+    ├── web/                   助手界面与离线翻译
+    ├── extension/             浏览器连接器
+    └── audio/                 提醒声音
+scripts/                       开发启动、测试、构建与验证命令
+tests/                         Python、界面、语言和扩展测试
+packaging/                     Mac / Windows 打包配置与安装说明
+docs/                          使用、架构和发布说明
+licenses/                      第三方许可
+.github/                       双系统 CI 与 PR 模板
+```
+
+本机运行数据不在源码树中；构建中间文件与发布包分别放在被忽略的 `build/`、`dist/`。
 
 ## 开发
 
 ```sh
-python launcher.py
+python scripts/run_app.py
 python -X utf8 scripts/run_tests.py
 ```
 

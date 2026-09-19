@@ -1,8 +1,8 @@
 """Connection lifecycle uses synthetic messages only; no school or real browser."""
 import copy
 import unittest
-from product import ProductController
-from server import BRIDGE_PROTOCOL,VERSION
+from sjtu_course_watch.product import ProductController
+from sjtu_course_watch.server import BRIDGE_PROTOCOL,VERSION
 from test_product import directory,CONTEXT,row
 from test_server import Clock,Peer,SilentNotifier
 

@@ -5,7 +5,7 @@ import struct
 import unittest
 from unittest.mock import Mock
 
-from server import MAX_FRAME, WebSocketError, WebSocketPeer
+from sjtu_course_watch.server import MAX_FRAME, WebSocketError, WebSocketPeer
 
 
 def frame(payload=b'', opcode=1, final=True, masked=True, reserved=0):

@@ -10,8 +10,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from launcher import VERSION, PROTOCOL
+sys.path.insert(0, str(ROOT / "src"))
+from sjtu_course_watch.launcher import VERSION, PROTOCOL
 
 
 def main():
@@ -30,7 +30,8 @@ def main():
     distribution = importlib.metadata.distribution('pyinstaller')
     copying = next(distribution.locate_file(p) for p in distribution.files if str(p).endswith('COPYING.txt'))
     shutil.copyfile(copying, licenses / 'PyInstaller-COPYING.txt')
-    files = [*ROOT.glob('*.py'), *ROOT.glob('static/*'), *ROOT.glob('extension/*'), ROOT/'assets/alarm.wav']
+    files = sorted(p for p in (ROOT / "src").rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+    files.append(ROOT / "scripts/run_app.py")
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in sorted(files) if p.is_file() and not p.name.startswith(('test-', 'verify_'))}
     info = {'product': 'sjtu-course-watch', 'version': VERSION, 'protocol': PROTOCOL,

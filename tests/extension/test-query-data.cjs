@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {parseList, mergeDetails} = require('../../extension/query-data.js');
+const {parseList, mergeDetails} = require('../../src/sjtu_course_watch/resources/extension/query-data.js');
 const row = (n, suffix = '') => ({kch_id: `course${n}`, jxb_id: `class${n}${suffix}`, kcrow: String(n), kch: `TEST${n}`, kcmc:'测试课程', jxbmc:'测试班', yxzrs:'12', jxbxf:'2', do_jxb_id:'NEVER-STORE'});
 const response = rows => ({flag:'1', tmpList:rows, totalResult:0});
 const detail = row => ({jxb_id:row.jxb_id, jsxx:'PRIVATE-ID/老师/教授', sksj:'周一', jxdd:'教室', kkxymc:'学院', xqumc:'校区', kcxzmc:'选修', skfsmc:'中文', jxbrl:'30', do_jxb_id:'NEVER-STORE'});
