@@ -168,7 +168,7 @@ function renderCourses(){
  }
  $('shown').textContent=filtered.length+' 个教学班';$('pageLabel').textContent=(catalogPage+1)+' / '+pages+' 页';$('previousPage').disabled=catalogPage===0;$('nextPage').disabled=catalogPage>=pages-1;
 }
-const pages={help:['使用帮助','','stepHelp'],monitor:['监测中心','目标状态与提醒，一目了然。','stepMonitor'],records:['运行记录','查看提醒与异常记录。','stepRecords'],connection:['学校连接','连接浏览器，完成学校登录与恢复。','stepConnect'],account:['账户信息','查看关联身份与选课阶段。','stepAccount'],settings:['偏好设置','调整提示音与查询频率。','stepSettings']};
+const pages={monitor:['监测中心','','stepMonitor'],records:['运行记录','','stepRecords'],connection:['学校连接','','stepConnect']};
 function navigatePage(){
  const name=(location.hash||'#monitor').slice(1);activePage=Object.hasOwn(pages,name)?name:'monitor';
  $('headerMonitorActions').hidden=activePage!=='monitor';
@@ -248,25 +248,28 @@ function renderScanStatus(s,ready){
  else if(!catalogReady()){status='等待课程目录';detail='读取完整目录后，再选择类别或教学班。';}
  else if(s.session?.status!=='valid'){status='等待登录确认';detail='已保留课程仓库；点击“检查连接”确认学校登录。';}
  $('status').textContent=status;$('statusDetail').textContent=detail;
- const pending=s.pending,step=pending?.scanStatus;
- if(pending){const parts=[step?.category,scanSteps[step?.step],Number.isFinite(pending.elapsedSeconds)?'已用 '+Math.floor(pending.elapsedSeconds)+' 秒':'','已收到 '+(pending.accepted_rows||0)+' 条课程读数'];$('sampleState').textContent=parts.filter(Boolean).join(' · ');}
- else $('sampleState').textContent=(s.running||s.activity==='catalog')&&s.retryInSeconds>0?'距下轮查询约 '+Math.ceil(s.retryInSeconds)+' 秒':'当前无查询任务';
- const cycle=s.lastCycle,outcomes={complete:'正常完成',partial:'分批完成，剩余页面下轮继续',failed:'异常结束',cancelled:'已取消'};
- $('cycleDetail').textContent=cycle?'最近一轮 '+time(cycle.at)+' · '+(outcomes[cycle.outcome]||'已结束')+' · 收到 '+(cycle.acceptedRows||0)+' 条读数 · 耗时 '+Math.round(cycle.durationSeconds||0)+' 秒':'尚无完成记录';
+ const pending=s.pending,step=pending?.scanStatus,scope=s.scope||{},cycle=s.lastCycle;
+ const categories=[...new Set([...(pending?.scope?.categories||[]),step?.category].filter(Boolean))].join('、');
+ if(pending){
+  $('sampleState').textContent=[categories,scanSteps[step?.step]||'查询中',(pending.accepted_rows||0)+' 条结果',Math.floor(pending.elapsedSeconds||0)+' 秒'].filter(Boolean).join(' · ');
+ }else{
+  const parts=[cycle?'查询结束':'暂无查询'];
+  if(cycle){parts.push(time(cycle.at),(scope.categories||[]).join('、'),(cycle.uniqueTargets??cycle.acceptedRows??0)+' 个教学班');}
+  if((s.running||s.activity==='catalog')&&s.retryInSeconds>0)parts.push(Math.ceil(s.retryInSeconds)+' 秒后继续');
+  $('sampleState').textContent=parts.filter(Boolean).join(' · ');
+ }
 }
 function renderSession(s){
  const session=s.session||{},labels={unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
  $('connectionTitle').textContent=labels[session.status]||'等待检查';
- $('connectionDetail').textContent=session.message||LOGIN_RECOVERY;
+ $('connectionDetail').textContent=[session.message,session.status==='expired'?LOGIN_RECOVERY:''].filter(Boolean).join(' ')||LOGIN_RECOVERY;
  const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;
  $('checkSession').textContent=s.activity==='session'?'正在检查…':session.status==='valid'?'检查连接':'连接学校';$('cancelSession').hidden=s.activity!=='session';
- $('sessionStatus').textContent=labels[session.status]||'尚未检查';$('sessionMessage').textContent=[session.message||'读取目录时检查学校登录。',session.checkedAt?'最近检查 '+time(session.checkedAt):'',session.status==='expired'?LOGIN_RECOVERY:''].filter(Boolean).join(' · ');
  const context=s.catalog?.context||{};
  $('accountBadge').textContent=context.accountLabel?context.accountLabel.replace(/^(.{3})[•*]+(.{3})$/,'$1*****$2'):'待确认';
  $('termBadge').textContent=context.term||'待确认';
  $('roundBadge').textContent=context.round||'待确认';
- $('contextLabel').textContent=[context.accountLabel?.replace(/[•●·]/g,'*'),context.term,context.round].filter(Boolean).join(' · ');
 
 }
 let timerReceivedAt=0;
@@ -274,8 +277,9 @@ function renderMonitorTimer(){
  const timer=state?.monitorTimer;
  const elapsed=Math.max(0,Number(timer?.elapsedSeconds)||0)+(timer?.active&&!document.body.classList.contains?.('offline')?Math.max(0,Date.now()-timerReceivedAt)/1000:0);
  const total=Math.floor(elapsed),hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60;
- const language=globalThis.SJTUI18n?.locale()||'zh-CN',units=language==='en'||language==='fr'?['h ','min ','s']:['时','分','秒'];
- $('monitorElapsed').setAttribute('data-no-translate','');$('monitorElapsed').textContent=((hours?hours+units[0]:'')+(minutes?minutes+units[1]:'')+(seconds||!total?seconds+units[2]:'')).trim().replace('时',language==='zh-TW'?'時':'时');
+ const language=globalThis.SJTUI18n?.locale()||'zh-CN',units=language==='en'||language==='fr'?['h','min','s']:[language==='zh-TW'?'時':'时','分','秒'];
+ $('monitorElapsed').setAttribute('data-no-translate','');
+ $('monitorElapsed').textContent=[[hours,units[0]],[minutes,units[1]],[seconds,units[2]]].filter(([n],i)=>n||(!total&&i===2)).map(([n,u])=>n+' '+u).join('  ');
 }
 setInterval(renderMonitorTimer,250);
 function render(s){
@@ -297,7 +301,6 @@ function render(s){
  $('last').textContent=time(s.lastSuccess);$('cadence').textContent=s.lastCycle?'最近一轮耗时 '+Math.round(s.lastCycle.durationSeconds||0)+' 秒':'等待首轮完成';
  $('token').value=s.token||'';$('extensionPath').value=s.extensionPath||'';$('selectionLink').href=s.config?.selectionUrl||'https://i.sjtu.edu.cn/';if(!intervalDirty&&document.activeElement!==$('interval'))$('interval').value=s.config?.intervalSeconds??5;
  $('interval').disabled=busy();
- const scope=s.scope||{};$('scope').textContent='最近读取：'+((scope.categories||[]).join('、')||'尚无')+' · 本轮 '+(scope.rowsSeen||0)+' 个教学班'+(scope.partial?' · 继续分批读取':'');
  const alarm=s.alarm||{};
  if(!volumeEditing){$('volume').value=s.alarmSettings?.volumePercent??85;$('volumeLabel').textContent=$('volume').value+'%';}
  $('testSound').disabled=false;
@@ -380,29 +383,30 @@ refresh();setInterval(()=>refresh(),2000);
 let themeMode='system',themeDark=false;
 const systemTheme=window.matchMedia?.('(prefers-color-scheme: dark)');
 try{const saved=localStorage.getItem('sjtu-theme');if(['system','light','dark'].includes(saved))themeMode=saved;}catch{}
-function applyTheme(){themeDark=themeMode==='dark'||(themeMode==='system'&&!!systemTheme?.matches);$('themeSetting').value=themeMode;document.body.classList.toggle('darkTheme',themeDark);$('themeToggle').textContent=themeDark?'☀':'☾';$('themeToggle').setAttribute('aria-label',themeDark?'切换浅色主题':'切换深色主题');$('themeToggle').setAttribute('aria-pressed',String(themeDark));updatePreferenceMenus();}
+function applyTheme(){themeDark=themeMode==='dark'||(themeMode==='system'&&!!systemTheme?.matches);$('themeSetting').value=themeMode;document.body.classList.toggle('darkTheme',themeDark);$('themeToggle').textContent=themeDark?'☀':'☾';$('themeToggle').setAttribute('aria-label','主题');$('themeToggle').setAttribute('aria-pressed',String(themeDark));updatePreferenceMenus();}
 function setTheme(mode){themeMode=typeof mode==='boolean'?(mode?'dark':'light'):mode;applyTheme();try{localStorage.setItem('sjtu-theme',themeMode);}catch{}}
-$('themeToggle').onclick=()=>setTheme(!themeDark);
+
 $('themeSetting').onchange=()=>setTheme($('themeSetting').value);
 systemTheme?.addEventListener('change',()=>{if(themeMode==='system')applyTheme();});
 const preferenceOptions={themeSetting:[['system','跟随系统'],['light','浅色'],['dark','深色']],languageSetting:[['zh-CN','简体中文'],['zh-TW','繁體中文'],['en','English'],['fr','Français']]};
-function closePreferenceMenus(){for(const id of Object.keys(preferenceOptions)){$(id+'Options').hidden=true;$(id+'Button').setAttribute('aria-expanded','false');}}
+function preferenceTrigger(id){return $(id==='themeSetting'?'themeToggle':id+'Button');}
+function closePreferenceMenus(){for(const id of Object.keys(preferenceOptions)){$(id+'Options').hidden=true;preferenceTrigger(id).setAttribute('aria-expanded','false');}}
 function updatePreferenceMenus(){
  for(const [id,choices] of Object.entries(preferenceOptions)){
   const value=id==='themeSetting'?themeMode:(globalThis.SJTUI18n?.locale()||$('languageSetting').value||'zh-CN');
-  $(id+'Value').textContent=choices.find(item=>item[0]===value)?.[1]||'';
-  if(id==='languageSetting')$(id+'Value').setAttribute('data-no-translate','');
+  const selectedLabel=choices.find(item=>item[0]===value)?.[1]||'';
+  preferenceTrigger(id).title=(id==='themeSetting'?'主题':'语言设置')+' · '+selectedLabel;
   const list=$(id+'Options');list.replaceChildren();
   for(const [key,label] of choices){const option=document.createElement('button');option.type='button';option.textContent=label;option.setAttribute('role','option');option.setAttribute('aria-selected',String(key===value));option.tabIndex=key===value?0:-1;
    if(id==='languageSetting')option.setAttribute('data-no-translate','');
-   option.onclick=()=>{if(id==='themeSetting')setTheme(key);else globalThis.SJTUI18n?.change(key);closePreferenceMenus();updatePreferenceMenus();$(id+'Button').focus();};
-   option.onkeydown=e=>{const items=[...list.children],index=items.indexOf(option);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();}else if(e.key==='Escape'){e.preventDefault();closePreferenceMenus();$(id+'Button').focus();}else if(e.key==='Tab')closePreferenceMenus();};list.appendChild(option);
+   option.onclick=()=>{if(id==='themeSetting')setTheme(key);else globalThis.SJTUI18n?.change(key);closePreferenceMenus();updatePreferenceMenus();preferenceTrigger(id).focus();};
+   option.onkeydown=e=>{const items=[...list.children],index=items.indexOf(option);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();}else if(e.key==='Escape'){e.preventDefault();closePreferenceMenus();preferenceTrigger(id).focus();}else if(e.key==='Tab')closePreferenceMenus();};list.appendChild(option);
   }
  }
 }
 for(const id of Object.keys(preferenceOptions)){
- const open=()=>{const wasOpen=!$(id+'Options').hidden;closePreferenceMenus();if(!wasOpen){$(id+'Options').hidden=false;$(id+'Button').setAttribute('aria-expanded','true');[...$(id+'Options').children].find(e=>e.tabIndex===0)?.focus();}};
- $(id+'Button').onclick=open;$(id+'Button').onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open();}else if(e.key==='Escape')closePreferenceMenus();};
+ const open=()=>{const wasOpen=!$(id+'Options').hidden;closePreferenceMenus();if(!wasOpen){$(id+'Options').hidden=false;preferenceTrigger(id).setAttribute('aria-expanded','true');[...$(id+'Options').children].find(e=>e.tabIndex===0)?.focus();}};
+ preferenceTrigger(id).onclick=open;preferenceTrigger(id).onkeydown=e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open();}else if(e.key==='Escape')closePreferenceMenus();};
 }
 document.addEventListener?.('click',e=>{if(!e.target.closest?.('.customSelect'))closePreferenceMenus();});
 document.addEventListener?.('DOMContentLoaded',updatePreferenceMenus);
@@ -411,4 +415,4 @@ applyTheme();
 
 
 
-if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{updatePreferenceMenus();courseRenderKey=null;categoryRenderKey=null;monitorRenderKey=null;if(state){renderCatalog();renderMonitorTargets();}});
+if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{updatePreferenceMenus();renderMonitorTimer();courseRenderKey=null;categoryRenderKey=null;monitorRenderKey=null;if(state){renderCatalog();renderMonitorTargets();}});

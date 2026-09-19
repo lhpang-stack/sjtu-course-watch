@@ -16,7 +16,7 @@ import venv
 from make_app_icon import generate as generate_icon
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.14.0"
+VERSION = "2.15.0"
 
 
 def run(command, **kwargs):
@@ -51,7 +51,7 @@ def main():
     source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in source_files if p.is_file() and not p.name.startswith("test-")}
     info = {"product": "sjtu-course-watch", "version": VERSION,
-            "revision": "unified-2.14.0", "architecture": "arm64", "python": platform.python_version(),
+            "revision": "unified-2.15.0", "architecture": "arm64", "python": platform.python_version(),
             "builder": "PyInstaller 6.22.3", "builtOnMacOS": platform.mac_ver()[0],
             "developerIdSigned": bool(os.environ.get("SJTU_CODESIGN_IDENTITY")),
             "notarized": False, "sourceHashes": source_hashes}

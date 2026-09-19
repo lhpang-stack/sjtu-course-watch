@@ -13,7 +13,7 @@ import urllib.request
 from platform_paths import export_extension, runtime_path
 
 PRODUCT = "sjtu-course-watch"
-VERSION = "2.14.0"
+VERSION = "2.15.0"
 PROTOCOL = "catalog_monitor_v4"
 DEFAULT_PORT = 17321
 
