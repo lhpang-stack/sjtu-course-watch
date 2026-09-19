@@ -1,6 +1,23 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "查询状态": "Query status",
+    "提醒与轮询": "Alerts and polling",
+    "允许 2–3600 秒，查询完成后等待此时长再继续。": "Allowed: 2–3600 seconds. Wait this long after each query completes.",
+    "安装浏览器扩展，填写下方配对码。": "Install the browser extension and enter the pairing code below.",
+    "点击“连接学校”，在打开的工作页完成登录。": "Click Connect to school and sign in on the page that opens.",
+    "返回此页再次点击连接按钮，确认学号、学期与选课阶段。": "Return here and click the connection button again to confirm your student ID, term and enrollment phase.",
+    "首次使用或切换身份后，在监测中心更新课程列表。": "On first use or after switching accounts, update the course list in Monitoring.",
+    "暂无查询": "No queries yet",
+    "查询结束": "Query ended",
+    "查询中": "Querying",
+    "条结果": "results",
+    "秒后继续": "seconds until next query",
+    "查询完成": "Query complete",
+    "分批查询完成": "Query batch complete",
+    "查询失败": "Query failed",
+    "查询已取消": "Query cancelled",
+
     "在扩展中粘贴学校连接页的本机配对码，完成连接。升级后重新加载连接器。": "Paste the local pairing code into the extension to connect. Reload the extension after upgrading.",
     "跟随系统": "System",
     "提醒": "Alerts",
@@ -421,6 +438,23 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "查询状态": "État des requêtes",
+    "提醒与轮询": "Alertes et interrogation",
+    "允许 2–3600 秒，查询完成后等待此时长再继续。": "De 2 à 3600 secondes. Délai après la fin de chaque requête.",
+    "安装浏览器扩展，填写下方配对码。": "Installez l’extension du navigateur et saisissez le code d’association ci-dessous.",
+    "点击“连接学校”，在打开的工作页完成登录。": "Cliquez sur Connexion à l’université, puis connectez-vous dans la page ouverte.",
+    "返回此页再次点击连接按钮，确认学号、学期与选课阶段。": "Revenez ici et cliquez à nouveau sur le bouton de connexion pour vérifier votre identifiant étudiant, le semestre et la phase d’inscription.",
+    "首次使用或切换身份后，在监测中心更新课程列表。": "À la première utilisation ou après un changement de compte, actualisez la liste des cours dans Surveillance.",
+    "暂无查询": "Aucune requête",
+    "查询结束": "Requête terminée",
+    "查询中": "Requête en cours",
+    "条结果": "résultats",
+    "秒后继续": "secondes avant la prochaine requête",
+    "查询完成": "Requête terminée",
+    "分批查询完成": "Lot de requêtes terminé",
+    "查询失败": "Échec de la requête",
+    "查询已取消": "Requête annulée",
+
     "在扩展中粘贴学校连接页的本机配对码，完成连接。升级后重新加载连接器。": "Collez le code d’association local dans l’extension pour vous connecter. Rechargez l’extension après une mise à jour.",
     "跟随系统": "Système",
     "提醒": "Alertes",

@@ -33,7 +33,7 @@ def main():
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in sorted(files) if p.is_file() and not p.name.startswith(('test-', 'verify_'))}
     info = {'product': 'sjtu-course-watch', 'version': VERSION, 'protocol': PROTOCOL,
-            'revision': 'unified-2.14.0', 'platform': 'Windows x64', 'python': platform.python_version(),
+            'revision': 'unified-2.15.0', 'platform': 'Windows x64', 'python': platform.python_version(),
             'builder': importlib.metadata.version('pyinstaller'), 'signed': False, 'sourceHashes': hashes}
     (stage/'build-info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
     env = {**os.environ, 'PYINSTALLER_CONFIG_DIR': str(ROOT/'build/pyinstaller-windows-cache')}

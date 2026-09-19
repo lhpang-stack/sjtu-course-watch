@@ -602,6 +602,13 @@ class ProductController(Controller):
         super()._finish_cycle(outcome, reason, partial)
         if self.pending and self.last_cycle:
             self.last_cycle["uniqueTargets"] = len(self.pending.get("accepted_ids", set()))
+            if self.activity == "monitor" and not self.pending.get("cycleEventRecorded"):
+                self.pending["cycleEventRecorded"] = True
+                labels = {"complete": "查询完成", "partial": "分批查询完成", "failed": "查询失败", "cancelled": "查询已取消"}
+                self._event({"kind": "monitor_cycle", "cycleId": self.last_cycle["id"],
+                             "title": labels.get(outcome, "查询结束"),
+                             "message": f'{self.last_cycle["uniqueTargets"]} 个教学班 · {round(self.last_cycle["durationSeconds"])} 秒',
+                             "outcome": outcome})
 
     def state(self, catalog_version=None):
         with self.lock:

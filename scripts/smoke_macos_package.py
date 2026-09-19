@@ -12,7 +12,7 @@ import tempfile
 import time
 import urllib.request
 
-VERSION = "2.14.0"
+VERSION = "2.15.0"
 PROTOCOL = "catalog_monitor_v4"
 
 

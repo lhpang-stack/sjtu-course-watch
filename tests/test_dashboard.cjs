@@ -127,7 +127,7 @@ test('category outer padding browses but checkbox click does not',async()=>{
  c=h.get('categories').children[1];c.onclick({target:c.children[0]});assert.equal(h.get('browseCategory').value,'general');
 });
 test('theme toggle changes accessible action without any server mutation',async()=>{
- const h=await harness(),n=h.requests.length;h.get('themeToggle').onclick();assert.equal(h.get('themeToggle')['aria-label'],'切换浅色主题');h.get('themeToggle').onclick();assert.equal(h.get('themeToggle')['aria-label'],'切换深色主题');assert.equal(h.requests.length,n);
+ const h=await harness(),n=h.requests.length;h.get('themeToggle').onclick();h.get('themeSettingOptions').children[2].onclick();assert.equal(h.get('themeToggle')['aria-pressed'],'true');h.get('themeToggle').onclick();h.get('themeSettingOptions').children[1].onclick();assert.equal(h.get('themeToggle')['aria-pressed'],'false');assert.equal(h.requests.length,n);
 });
 test('native success keeps browser silent; native soundError starts ready fallback',async()=>{
   const h=await harness();await h.enable();
@@ -299,7 +299,7 @@ test('confirmation replaces an older polling request immediately',async()=>{
 test('partial progress after an error is labeled resumed, not completed',async()=>{
  const h=await harness();await h.render({active:false},{lastError:{kind:'network',at:990,message:'查询超时'},recovery:{errorAt:990,readingResumedAt:999,completedAt:null},pending:{accepted_rows:42,elapsedSeconds:12,scanStatus:{category:'主修课程',step:'more'}}});
  assert.equal(h.get('status').textContent,'已恢复读取');assert.match(h.get('statusDetail').textContent,/等待本轮收尾/);
- assert.match(h.get('sampleState').textContent,/主修课程 · 读取下一批课程 · 已用 12 秒 · 已收到 42/);
+ assert.match(h.get('sampleState').textContent,/主修课程 · 读取下一批课程 · 42 条结果 · 12 秒/);
 });
 test('repeated error is not hidden by an older recovery; retry time is visible',async()=>{
  const h=await harness();await h.render({active:false},{lastError:{kind:'network',at:1000,message:'再次超时'},recovery:{errorAt:990,readingResumedAt:999},retryInSeconds:16.2});
@@ -307,7 +307,7 @@ test('repeated error is not hidden by an older recovery; retry time is visible',
 });
 test('normal partial completion clears fault wording and keeps continuation visible',async()=>{
  const h=await harness();await h.render({active:false},{lastError:null,recovery:{errorAt:990,readingResumedAt:995,completedAt:999},lastCycle:{at:999,durationSeconds:149,acceptedRows:183,partial:true,outcome:'partial',completionReason:'budget'}});
- assert.equal(h.get('status').textContent,'监测中');assert.match(h.get('statusDetail').textContent,/已恢复正常/);assert.match(h.get('cycleDetail').textContent,/分批完成，剩余页面下轮继续/);
+ assert.equal(h.get('status').textContent,'监测中');assert.match(h.get('statusDetail').textContent,/已恢复正常/);assert.match(h.get('sampleState').textContent,/查询结束/);
 });
 test('paused and incompatible states do not masquerade as recovery',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle',lastError:{kind:'network',at:990,message:'查询超时'},recovery:{errorAt:990,readingResumedAt:999}});
@@ -402,7 +402,7 @@ test('catalog synchronization locks targets and settings while showing details p
 });
 test('expired school session cannot start even with complete catalogue and chosen targets',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle',session:{status:'expired'},targets:{categoryIds:['general'],classIds:[],resolvedCount:3}});
- assert.equal(h.get('start').disabled,true);await h.get('start').onclick();assert.equal(h.requests.some(r=>r.url==='/api/start'),false);assert.match(h.get('sessionStatus').textContent,/需要学校登录/);
+ assert.equal(h.get('start').disabled,true);await h.get('start').onclick();assert.equal(h.requests.some(r=>r.url==='/api/start'),false);assert.match(h.get('connectionTitle').textContent,/需要学校登录/);
 });
 test('browse filter changes visible cards without changing selected scope',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle'});h.run("chosenClasses.add('b');renderCatalog()");
@@ -431,7 +431,7 @@ test('card keyboard focus stays on the same choice after selection',async()=>{
  assert.equal(h.get('courses').children[1].children[0].focusCalls,1);
 });
 test('theme setting and toolbar stay synchronized without server mutations',async()=>{
- const h=await harness();const n=h.requests.length;h.get('themeSetting').value='dark';h.get('themeSetting').onchange();assert.equal(h.get('themeToggle')['aria-pressed'],'true');h.get('themeToggle').onclick();assert.equal(h.get('themeSetting').value,'light');assert.equal(h.requests.length,n);
+ const h=await harness();const n=h.requests.length;h.get('themeSetting').value='dark';h.get('themeSetting').onchange();assert.equal(h.get('themeToggle')['aria-pressed'],'true');h.get('themeToggle').onclick();h.get('themeSettingOptions').children[1].onclick();assert.equal(h.get('themeSetting').value,'light');assert.equal(h.requests.length,n);
 });
 test('details button keeps selection, filters redundant fields and strips titles',async()=>{
  const h=await harness(),c=catalog();c.courses[0].teachers='张三 / 副教授；李四 / 实验师';c.courses[0].notes='保留备注';c.courses[0].detailFields={'选课备注':'删除','教学模式':'删除','待释放容量':'0','实际释放时间':'0','目录读取时间':'删除','详情来源':'删除','教学地点':'删除','上课教师':'删除'};
@@ -490,7 +490,7 @@ test('cancel catalogue leaves browsable partial data but requires a fresh read b
  const h=await harness();await h.render({active:false},{running:false,activity:'catalog'});await h.get('cancelCatalog').onclick();assert.equal(h.get('cancelCatalog').hidden,true);assert.equal(h.get('syncCatalog').disabled,false);assert.equal(h.get('start').disabled,true);assert.match(h.get('catalogStatus').textContent,/尚不完整/);assert.equal(h.get('courses').children.length,3);
 });
 test('expired session explains the dedicated-tab recovery step',async()=>{
- const h=await harness();await h.render({active:false},{running:false,activity:'idle',session:{status:'expired',message:'学校登录已失效'}});assert.match(h.get('statusDetail').textContent,/连接学校/);assert.match(h.get('statusDetail').textContent,/检查连接/);assert.match(h.get('sessionMessage').textContent,/无需重新读取课程仓库/);
+ const h=await harness();await h.render({active:false},{running:false,activity:'idle',session:{status:'expired',message:'学校登录已失效'}});assert.match(h.get('statusDetail').textContent,/连接学校/);assert.match(h.get('statusDetail').textContent,/检查连接/);assert.match(h.get('connectionDetail').textContent,/无需重新读取课程仓库/);
 });
 test('identity strip and reuse process show live backend state',async()=>{
  const h=await harness();const c=catalog();c.context={accountLabel:'123•••••789',term:'2026-2027-1',round:'第三轮'};
@@ -502,10 +502,10 @@ test('identity strip and reuse process show live backend state',async()=>{
 test('page navigation preserves selected classes, alarm and performs no mutations',async()=>{
  const h=await harness();await h.render(alert(),{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});
  const posts=h.requests.filter(r=>r.method==='POST').length;
- for(const page of ['monitor','records','settings','connection','account','help']){
+ for(const page of ['monitor','records','connection']){
   h.run("location.hash='#"+page+"';navigatePage()");
   assert.equal(h.get('page-'+page).hidden,false);
-  for(const other of ['monitor','records','settings','connection','account','help'].filter(p=>p!==page))assert.equal(h.get('page-'+other).hidden,true);
+  for(const other of ['monitor','records','connection'].filter(p=>p!==page))assert.equal(h.get('page-'+other).hidden,true);
   assert.equal(h.get('refreshDialog').open,true);assert.equal(h.run('chosenClasses.has("a")'),true);
  }
  assert.equal(h.requests.filter(r=>r.method==='POST').length,posts);
@@ -529,12 +529,12 @@ test('connection in progress locks conflicting actions and offers cancellation',
 });
 test('monitor timer interpolates seconds then freezes and restores backend duration',async()=>{
  const h=await harness();await h.render({active:false},{monitorTimer:{elapsedSeconds:12.2,active:true}});
- assert.equal(h.get('monitorElapsed').textContent,'12秒');
- h.setTime(1002800);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').textContent,'15秒');
+ assert.equal(h.get('monitorElapsed').textContent,'12 秒');
+ h.setTime(1002800);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').textContent,'15 秒');
  await h.render({active:false},{running:false,monitorTimer:{elapsedSeconds:15,active:false}});
- h.setTime(1010000);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').textContent,'15秒');
+ h.setTime(1010000);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').textContent,'15 秒');
  await h.render({active:false},{running:true,monitorTimer:{elapsedSeconds:0,active:true}});
- assert.equal(h.get('monitorElapsed').textContent,'0秒');
+ assert.equal(h.get('monitorElapsed').textContent,'0 秒');
 });
 test('connection polls do not change the user guide expansion state',async()=>{
  const h=await harness();h.get('pairingGuide').open=true;h.get('setup').open=true;
@@ -544,14 +544,14 @@ test('connection polls do not change the user guide expansion state',async()=>{
 test('system theme follows live changes and toolbar override is explicit',async()=>{
  const h=await harness({'sjtu-theme':'system'});assert.equal(h.get('themeSetting').value,'system');
  h.systemThemeMock.matches=true;h.systemThemeMock.listener();assert.equal(h.get('themeToggle')['aria-pressed'],'true');
- h.get('themeToggle').onclick();assert.equal(h.get('themeSetting').value,'light');
+ h.get('themeToggle').onclick();h.get('themeSettingOptions').children[1].onclick();assert.equal(h.get('themeSetting').value,'light');
  h.systemThemeMock.matches=false;h.systemThemeMock.listener();assert.equal(h.get('themeSetting').value,'light');
  h.get('themeSetting').value='system';h.get('themeSetting').onchange();assert.equal(h.get('themeToggle')['aria-pressed'],'false');
 });
 test('custom menu selects theme, closes and returns focus',async()=>{
- const h=await harness();h.get('themeSettingOptions').hidden=true;h.get('themeSettingButton').onclick();assert.equal(h.get('themeSettingOptions').hidden,false);
+ const h=await harness();h.get('themeSettingOptions').hidden=true;h.get('themeToggle').onclick();assert.equal(h.get('themeSettingOptions').hidden,false);
  h.get('themeSettingOptions').children[2].onclick();assert.equal(h.get('themeSetting').value,'dark');
- assert.equal(h.get('themeSettingOptions').hidden,true);assert.equal(h.get('themeSettingButton')['aria-expanded'],'false');assert.ok(h.get('themeSettingButton').focusCalls);
+ assert.equal(h.get('themeSettingOptions').hidden,true);assert.equal(h.get('themeToggle')['aria-expanded'],'false');assert.ok(h.get('themeToggle').focusCalls);
 });
 test('queue details remain usable during monitoring without changing targets',async()=>{
  const h=await harness();await h.render({active:false},{running:true,activity:'monitor',targets:{categoryIds:['general'],classIds:[],resolvedCount:2},observations:[{id:'a',selection:19,capacity:20}]});
@@ -559,13 +559,23 @@ test('queue details remain usable during monitoring without changing targets',as
  assert.equal(h.get('courseDialog').open,true);assert.ok(h.get('courseDialogFields').children.some(n=>n.textContent==='19'));assert.equal(h.run('resolvedRows().length'),3);
 });
 test('monitor duration uses hours and minutes only when nonzero',async()=>{
- const h=await harness();for(const [seconds,expected] of [[0,'0秒'],[60,'1分'],[145,'2分25秒'],[3600,'1时'],[3601,'1时1秒'],[3661,'1时1分1秒']]){
+ const h=await harness();for(const [seconds,expected] of [[0,'0 秒'],[60,'1 分'],[145,'2 分  25 秒'],[3600,'1 时'],[3601,'1 时  1 秒'],[3661,'1 时  1 分  1 秒']]){
  await h.render({active:false},{running:false,monitorTimer:{elapsedSeconds:seconds,active:false}});assert.equal(h.get('monitorElapsed').textContent,expected);
  }
 });
 test('connected school button checks without reopening the work page',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle',session:{status:'valid'}});await h.get('checkSession').onclick();
  const post=h.requests.filter(r=>r.url==='/api/session/check').pop();assert.equal(JSON.parse(post.body).action,'check');
+});
+test('removed page bookmarks fall back to monitoring without changing targets',async()=>{
+ const h=await harness();await h.render({active:false},{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});
+ for(const page of ['account','settings','help']){h.run("location.hash='#"+page+"';navigatePage()");assert.equal(h.get('page-monitor').hidden,false);assert.equal(h.run('chosenClasses.has("a")'),true);}
+});
+test('language menu supports keyboard dismissal and does not call the server',async()=>{
+ const h=await harness(),n=h.requests.length;h.get('languageSettingOptions').hidden=true;
+ h.get('languageSettingButton').onclick();assert.equal(h.get('languageSettingOptions').children.length,4);
+ h.get('languageSettingOptions').children[0].onkeydown({key:'Escape',preventDefault(){}});
+ assert.equal(h.get('languageSettingOptions').hidden,true);assert.ok(h.get('languageSettingButton').focusCalls);assert.equal(h.requests.length,n);
 });
 (async()=>{
   let failures=0;
