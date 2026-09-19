@@ -50,6 +50,7 @@ def main():
         raise SystemExit("Missing Python LICENSE.txt; release must retain the runtime license.")
     run([build_python, "-c", "import importlib.metadata,pathlib,shutil,sys; d=importlib.metadata.distribution('pyinstaller'); p=next(d.locate_file(f) for f in d.files if str(f).endswith('COPYING.txt')); shutil.copyfile(p,pathlib.Path(sys.argv[1])/'PyInstaller-COPYING.txt')", licenses])
     source_files = sorted(p for p in (ROOT / "src").rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+    source_files.append(ROOT / "scripts/run_app.py")
     source_hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in source_files if p.is_file() and not p.name.startswith("test-")}
     info = {"product": "sjtu-course-watch", "version": VERSION,

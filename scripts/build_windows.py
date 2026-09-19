@@ -31,6 +31,7 @@ def main():
     copying = next(distribution.locate_file(p) for p in distribution.files if str(p).endswith('COPYING.txt'))
     shutil.copyfile(copying, licenses / 'PyInstaller-COPYING.txt')
     files = sorted(p for p in (ROOT / "src").rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+    files.append(ROOT / "scripts/run_app.py")
     hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in sorted(files) if p.is_file() and not p.name.startswith(('test-', 'verify_'))}
     info = {'product': 'sjtu-course-watch', 'version': VERSION, 'protocol': PROTOCOL,
