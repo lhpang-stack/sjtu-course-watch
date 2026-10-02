@@ -262,7 +262,7 @@ function renderScanStatus(s,ready){
 }
 function renderSession(s){
  const native=!!s.desktop;
- for(const id of ['pairingGuide','extensionPathRow','pairingTokenRow'])$(id).hidden=native;
+ for(const id of ['pairingGuide','extensionPathRow','pairingTokenRow','connectionBrowserLoginStep'])$(id).hidden=native;
  const firstStep=$('connectionLoginStep');
  if(firstStep)firstStep.textContent=native?'点击“连接学校”，在应用内完成学校登录。':'安装浏览器扩展，填写下方配对码。';
  const session=s.session||{},labels={unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
