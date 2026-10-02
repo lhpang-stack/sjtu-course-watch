@@ -1,5 +1,6 @@
 # The app carries Python, its native WebEngine and local translation models.
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files
 import os
 import runpy
 
@@ -10,7 +11,7 @@ a = Analysis([str(root / "scripts/run_app.py")], pathex=[str(root / "src")],
              binaries=[], datas=[(str(root / "src/sjtu_course_watch/resources"), "sjtu_course_watch/resources"),
              (str(root / "build/translation-models/models"), "sjtu_course_watch/resources/models"),
              (str(stage / "licenses"), "licenses"),
-             (str(stage / "build-info.json"), ".")],
+             (str(stage / "build-info.json"), ".")] + collect_data_files("opencc"),
              hiddenimports=["sjtu_course_watch.server", "sjtu_course_watch.product", "sjtu_course_watch.platform_paths", "sjtu_course_watch.platform_services"],
              hookspath=[], hooksconfig={}, runtime_hooks=[],
              excludes=["tkinter", "unittest", "pydoc", "test"], noarchive=False)

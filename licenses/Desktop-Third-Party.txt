@@ -30,3 +30,9 @@ Model distribution: https://github.com/argosopentech/argospm-index
 Pinned original archives and hashes: packaging/translation-models.json.
 
 These notices do not change the license of SJTU Course Watch itself.
+
+opencc-python-reimplemented 0.1.7
+Copyright Yichen Huang and contributors. Apache License 2.0.
+Source: https://github.com/yichen0831/opencc-python
+Uses the OpenCC dictionaries by BYVoid and contributors.
+The distribution's license notices are copied into the package licenses directory.

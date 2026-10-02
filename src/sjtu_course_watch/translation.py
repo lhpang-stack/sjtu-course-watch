@@ -43,6 +43,13 @@ class OfflineTranslator:
                 sentencepiece.SentencePieceProcessor(model_proto=(path / "sentencepiece.model").read_bytes()))
         return self.engines[pair]
 
+    def traditional(self, text):
+        from opencc import OpenCC
+        with self.lock:
+            if not hasattr(self, '_traditional'):
+                self._traditional = OpenCC('s2tw')
+            return self._traditional.convert(text)
+
     def _infer(self, values, pair):
         engine, tokenizer = self._engine(pair)
         encoded = [tokenizer.encode(value, out_type=str) for value in values]

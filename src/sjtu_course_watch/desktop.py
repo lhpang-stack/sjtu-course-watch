@@ -96,6 +96,22 @@ class DesktopController(ProductController):
         super().__init__(*args, **kwargs)
         from .translation import OfflineTranslator
         self.translator = OfflineTranslator()
+        if isinstance(self.notifier, NativeAlarm):
+            self.notifier.notification_formatter = self.format_notification
+
+    def format_notification(self, title, message):
+        from .startup_ui import read_locale
+        locale = read_locale(self.runtime)
+        try:
+            if locale == 'zh-TW':
+                return self.translator.traditional(title), self.translator.traditional(message)
+            if locale in {'en', 'fr'}:
+                return tuple(self.translator.translate([{'text': title}, {'text': message}], locale))
+            return title, message
+        except (ImportError, OSError, ValueError, RuntimeError):
+            return ('SJTU Course Watch', {'fr': 'Traduction indisponible. Consultez l’application.',
+                'en': 'Translation unavailable. See the application.',
+                'zh-TW': '翻譯暫時無法使用，請查看應用程式。'}.get(locale, '翻译暂时无法使用，请查看应用。'))
 
     def state(self, *args, **kwargs):
         result = super().state(*args, **kwargs)

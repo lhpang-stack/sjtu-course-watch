@@ -134,6 +134,8 @@ class NativeAlarm:
         self.process_lock = threading.RLock()
         self.audio_process = None
         self.notification_process = None
+        self.notification_formatter = None
+        self.notification_generation = 0
         self.notification_error = None
         self.sound_error = None
         self.generation = 0
@@ -142,18 +144,34 @@ class NativeAlarm:
 
     def activate(self, title, message):
         self.resume()
-        from .platform_services import start_notification
         with self.process_lock:
             self._stop_notification()
             self.notification_error = None
             # Automated --no-audio runs must not show native notifications.
             if not self.no_audio:
-                try:
-                    self.notification_process = start_notification(title, message)
-                except OSError as exc:
-                    self.notification_error = f"系统通知未能启动（{type(exc).__name__}）。"
+                generation = self.notification_generation
+                if self.notification_formatter:
+                    threading.Thread(target=self._translated_notification, args=(title, message, generation),
+                                     daemon=True, name="watch-notification-translation").start()
+                else:
+                    self._post_notification(title, message, generation)
+
+    def _translated_notification(self, title, message, generation):
+        title, message = self.notification_formatter(title, message)
+        self._post_notification(title, message, generation)
+
+    def _post_notification(self, title, message, generation):
+        from .platform_services import start_notification
+        with self.process_lock:
+            if generation != self.notification_generation or not self.active.is_set() or self.closed.is_set():
+                return
+            try:
+                self.notification_process = start_notification(title, message)
+            except OSError as exc:
+                self.notification_error = f"系统通知未能启动（{type(exc).__name__}）。"
 
     def _stop_notification(self):
+        self.notification_generation += 1
         process = self.notification_process
         if process and process.poll() is None:
             process.terminate()

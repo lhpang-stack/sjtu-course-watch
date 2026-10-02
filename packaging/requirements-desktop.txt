@@ -5,3 +5,4 @@ sentencepiece==0.2.1
 pypinyin==0.55.0
 numpy==2.3.3
 PyYAML==6.0.3
+opencc-python-reimplemented==0.1.7

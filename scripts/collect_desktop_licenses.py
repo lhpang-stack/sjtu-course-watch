@@ -8,7 +8,7 @@ import sys
 def main():
     destination = Path(sys.argv[1])
     destination.mkdir(parents=True, exist_ok=True)
-    for name in ['pypinyin', 'numpy', 'PyYAML']:
+    for name in ['pypinyin', 'numpy', 'PyYAML', 'opencc-python-reimplemented']:
         distribution = importlib.metadata.distribution(name)
         for entry in distribution.files:
             parts = Path(str(entry)).parts

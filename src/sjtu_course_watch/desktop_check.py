@@ -31,6 +31,7 @@ def run_check(output):
             def models():
                 try:
                     check("offline models bundled", controller.translator.available)
+                    check("native traditional translation bundled", controller.translator.traditional('课程监测') == '課程監測')
                     items = [{"text": "大学物理"}, {"text": "PHY1262大学物理"}]
                     for locale in ["en", "fr"]:
                         values = controller.translator.translate(items, locale)
