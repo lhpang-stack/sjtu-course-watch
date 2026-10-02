@@ -1125,6 +1125,12 @@ class Handler(BaseHTTPRequestHandler):
             payload = strict_json(self.rfile.read(length) or b"{}")
             self.connection.settimeout(10)
             controller = self.server.controller
+            if self.path == "/api/translate" and hasattr(controller, "translate_text"):
+                try:
+                    self._reply(200, {"translations": controller.translate_text(payload)})
+                except (RuntimeError, ImportError, OSError):
+                    self._reply(503, {"error": "Offline translation unavailable"})
+                return
             if self.path == "/api/quit":
                 if payload:
                     raise ValueError("this command does not accept parameters")

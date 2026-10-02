@@ -1,7 +1,7 @@
 'use strict';
 
 const BRIDGE = 'ws://127.0.0.1:17321/bridge';
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const PROTOCOL = 'catalog_monitor_v4';
 const PAGES = Object.freeze({
   selection: 'https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default'

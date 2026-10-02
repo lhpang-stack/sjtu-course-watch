@@ -1,4 +1,4 @@
-# The app carries Python, app resources and the small Chrome bridge.
+# The app carries Python, its native WebEngine and local translation models.
 from pathlib import Path
 import os
 import runpy
@@ -8,6 +8,7 @@ VERSION = runpy.run_path(str(root / "src/sjtu_course_watch/version.py"))["VERSIO
 stage = root / "build" / "release-resources"
 a = Analysis([str(root / "scripts/run_app.py")], pathex=[str(root / "src")],
              binaries=[], datas=[(str(root / "src/sjtu_course_watch/resources"), "sjtu_course_watch/resources"),
+             (str(root / "build/translation-models/models"), "sjtu_course_watch/resources/models"),
              (str(stage / "licenses"), "licenses"),
              (str(stage / "build-info.json"), ".")],
              hiddenimports=["sjtu_course_watch.server", "sjtu_course_watch.product", "sjtu_course_watch.platform_paths", "sjtu_course_watch.platform_services"],
@@ -26,7 +27,7 @@ app = BUNDLE(coll, name="SJTU选课助手.app", icon=str(stage / "app.icns"),
                  "CFBundleName": "SJTU选课助手",
                  "CFBundleShortVersionString": VERSION,
                  "CFBundleVersion": VERSION,
-                 "LSMinimumSystemVersion": "11.0",
-                 "LSUIElement": True,
+                 "LSMinimumSystemVersion": "14.0",
+                 "LSUIElement": False,
                  "NSHighResolutionCapable": True,
              })

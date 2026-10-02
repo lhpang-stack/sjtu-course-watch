@@ -8,6 +8,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from verify_online import run_check
+from check_packaged_desktop import check_desktop
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
             bundle.extractall(directory)
         binary = Path(directory)/'SJTU选课助手/SJTU选课助手.exe'
         report = run_check(binary)
+        report['desktop'] = check_desktop(binary, archive, directory)
         report['archiveSha256'] = hashlib.sha256(archive.read_bytes()).hexdigest()
     output = archive.with_suffix('.smoke.json')
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')

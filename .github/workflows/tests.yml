@@ -51,6 +51,7 @@ jobs:
           path: |
             dist/releases/*macOS-arm64.zip
             dist/releases/*macOS-arm64.zip.sha256
+            dist/releases/*macOS-arm64.desktop.json
           if-no-files-found: error
 
   package-windows:
@@ -73,4 +74,5 @@ jobs:
             dist/releases/*Windows-x64.zip
             dist/releases/*Windows-x64.zip.sha256
             dist/releases/*Windows-x64.smoke.json
+            dist/releases/*Windows-x64.desktop.json
           if-no-files-found: error

@@ -1,0 +1,32 @@
+Desktop dependencies and source availability
+
+PySide6 / shiboken6 / Qt 6.10.3
+Copyright The Qt Company Ltd. and respective contributors.
+Distributed under LGPL-3.0, with dynamically loaded, replaceable libraries.
+LGPL-3.0 and its incorporated GPL-3.0 terms are retained in this directory.
+Recipients may inspect, modify, and replace these libraries, including for
+debugging modifications. Application packaging does not restrict those rights.
+Unmodified corresponding sources and build instructions:
+https://download.qt.io/archive/qt/6.10/6.10.3/submodules/
+https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.10.3
+https://doc.qt.io/qtforpython-6/building_from_source/index.html
+https://doc.qt.io/qt-6.10/qtwebengine-licensing.html
+Chromium and other WebEngine notices are retained in QtWebEngine-Third-Party.txt.
+
+CTranslate2 4.7.1: MIT, copyright SYSTRAN and The OpenNMT Authors.
+https://github.com/OpenNMT/CTranslate2/tree/v4.7.1
+SentencePiece 0.2.1: Apache-2.0, copyright Google and contributors.
+https://github.com/google/sentencepiece/tree/v0.2.1
+pypinyin, NumPy, PyYAML: notices copied from their installed distributions.
+
+Argos Translate model packages zh_en 1.9 and en_fr 1.9
+Models are used locally. Model README and metadata are retained alongside
+the bundled model files. The model package README declares CC-BY-4.0:
+https://creativecommons.org/licenses/by/4.0/
+Training data attribution stated by the model README:
+Jörg Tiedemann and Santhosh Thottingal (2020), OPUS-MT — Building open
+translation services for the World, Proceedings of EAMT 2020.
+Model distribution: https://github.com/argosopentech/argospm-index
+Pinned original archives and hashes: packaging/translation-models.json.
+
+These notices do not change the license of SJTU Course Watch itself.

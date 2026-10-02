@@ -14,6 +14,7 @@ import sys
 import sysconfig
 import venv
 from make_app_icon import generate as generate_icon
+from prepare_translation_models import prepare as prepare_models
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -32,16 +33,18 @@ def main():
     args = parser.parse_args()
     if sys.platform != "darwin" or platform.machine() != "arm64":
         parser.error("This iteration builds on an Apple Silicon Mac only.")
-    build_python = ROOT / ".venv-build" / "bin" / "python"
+    build_python = ROOT / ".venv-native-build" / "bin" / "python"
     if not build_python.exists():
         venv.EnvBuilder(with_pip=True).create(build_python.parents[1])
     requirements = ROOT / "packaging" / "requirements-build.txt"
     run([build_python, "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "-r", requirements])
+    prepare_models()
     stage = ROOT / "build" / "release-resources"
     licenses = stage / "licenses"
     licenses.mkdir(parents=True, exist_ok=True)
     for notice in (ROOT / "licenses").glob("*.txt"):
         shutil.copyfile(notice, licenses / notice.name)
+    run([build_python, ROOT / 'scripts/collect_desktop_licenses.py', licenses])
     generate_icon(stage / "app.icns")
     python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     if python_license.exists():

@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from prepare_translation_models import prepare as prepare_models
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -18,6 +19,7 @@ def main():
     subprocess.run([sys.executable, str(ROOT / "scripts/sync_version.py"), "--check"], check=True)
     if sys.platform != 'win32' or platform.machine().upper() not in {'AMD64', 'X86_64'}:
         raise SystemExit('Build this package on Windows x64.')
+    prepare_models()
     stage = ROOT / 'build' / 'windows-resources'
     licenses = stage / 'licenses'
     licenses.mkdir(parents=True, exist_ok=True)
@@ -27,6 +29,7 @@ def main():
     shutil.copyfile(python_license, licenses / 'Python-LICENSE.txt')
     for notice in (ROOT / 'licenses').glob('*.txt'):
         shutil.copyfile(notice, licenses / notice.name)
+    subprocess.run([sys.executable, str(ROOT/'scripts/collect_desktop_licenses.py'), str(licenses)], check=True)
     distribution = importlib.metadata.distribution('pyinstaller')
     copying = next(distribution.locate_file(p) for p in distribution.files if str(p).endswith('COPYING.txt'))
     shutil.copyfile(copying, licenses / 'PyInstaller-COPYING.txt')

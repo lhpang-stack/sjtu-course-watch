@@ -1,0 +1,110 @@
+"""Offline validation of the actual embedded engine and bundled language models."""
+from __future__ import annotations
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+
+from .desktop import QApplication, QTimer, DesktopController, DesktopWindow
+from .server import NativeAlarm, WatchServer
+
+
+def run_check(output):
+    report = {"product": "sjtu-course-watch", "schoolRequestsMade": False, "checks": []}
+    def check(name, passed):
+        report["checks"].append({"name": name, "passed": bool(passed)})
+    app = QApplication.instance() or QApplication([])
+    app.setApplicationName("SJTU Course Watch validation")
+    window = controller = server = None
+    thread = None
+    model_thread = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="sjtu-native-check-") as temporary:
+            controller = DesktopController(runtime=Path(temporary), notifier=NativeAlarm(no_audio=True))
+            server = WatchServer(controller, port=0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            window = DesktopWindow(controller, server.server_address[1], Path(temporary))
+            ui_done = threading.Event()
+            models_done = threading.Event()
+            def models():
+                try:
+                    check("offline models bundled", controller.translator.available)
+                    items = [{"text": "大学物理"}, {"text": "PHY1262大学物理"}]
+                    for locale in ["en", "fr"]:
+                        values = controller.translator.translate(items, locale)
+                        check(f"{locale} inference works locally", bool(values[0].strip()) and
+                              not any("\u3400" <= letter <= "\u9fff" for letter in values[0]))
+                        check(f"{locale} preserves course identifiers", values[1].startswith("PHY1262"))
+                except Exception as error:
+                    check("offline translation engine " + type(error).__name__, False)
+                finally:
+                    models_done.set()
+            def loaded(ok):
+                check("embedded dashboard loads without external browser", ok)
+                if not ok:
+                    ui_done.set()
+                    return
+                def inspected(value):
+                    # Qt WebEngine reliably transfers primitive values; serialize
+                    # compound results explicitly across the JavaScript boundary.
+                    if isinstance(value, str):
+                        try:
+                            value = json.loads(value)
+                        except ValueError:
+                            value = None
+                    check("dashboard renders monitoring view", isinstance(value, list) and value[0] == "监测中心")
+                    check("dashboard cannot access school native channel", isinstance(value, list) and value[1] == "undefined")
+                    def shell_checked():
+                        check("native tabs follow French interface", window.tabs.tabText(1) == "Inscription aux cours")
+                        check("native chrome follows dark theme", window.chrome_state == ["fr", True])
+                        ui_done.set()
+                    window.dashboard.page().runJavaScript(
+                        "SJTUI18n.change('fr');document.body.classList.add('darkTheme')")
+                    QTimer.singleShot(1500, shell_checked)
+                window.dashboard.page().runJavaScript("JSON.stringify([document.getElementById('pageTitle')?.textContent,typeof qt])", inspected)
+            window.dashboard.loadFinished.connect(loaded)
+            check("native transport connected", controller.peer is window.peer)
+            check("school credentials are not persisted", window.school_profile.isOffTheRecord())
+            check("isolated reader installed", window.school.page().scripts().count() == 1)
+            check("school page untouched during check", window.school.url().isEmpty())
+            model_thread = threading.Thread(target=models, daemon=True)
+            model_thread.start()
+            deadline = time.monotonic() + 45
+            timer = QTimer(window)
+            timer.setInterval(100)
+            def finished():
+                if ui_done.is_set() and models_done.is_set():
+                    app.quit()
+                elif time.monotonic() >= deadline:
+                    check("desktop check completed within deadline", False)
+                    app.quit()
+            timer.timeout.connect(finished)
+            timer.start()
+            window.show()
+            app.exec()
+            window.close()
+            window.dispose_pages()
+            controller.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+            model_thread.join(timeout=3)
+            controller = server = window = None
+    except Exception as error:
+        check("desktop startup " + type(error).__name__, False)
+    finally:
+        if window:
+            window.close()
+            window.dispose_pages()
+        if controller:
+            controller.close()
+        if server:
+            server.shutdown()
+            server.server_close()
+        if thread:
+            thread.join(timeout=3)
+        report["passed"] = bool(report["checks"]) and all(item["passed"] for item in report["checks"])
+        Path(output).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0 if report["passed"] else 1

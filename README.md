@@ -4,6 +4,8 @@
 
 **当前版本：1.0.1。** 以 1.0.0 为统一起点，Mac 与 Windows 共同维护。本项目为非官方工具，不自动选课或退课。
 
+**1.1.0 正在开发验证，尚未正式发布。** 新客户端使用应用内置的学校登录与查询页面，不依赖外部浏览器或插件；课程文本通过随包模型在本机翻译为英语、法语。开发分支的包尚需学校真实环境验收。
+
 ## 下载与使用
 
 从 [Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) 下载对应平台的 ZIP：
@@ -52,6 +54,13 @@ licenses/                      第三方许可
 本机运行数据不在源码树中；构建中间文件与发布包分别放在被忽略的 `build/`、`dist/`。
 
 ## 开发
+
+```sh
+python -m pip install -r packaging/requirements-desktop.txt
+python scripts/prepare_translation_models.py
+```
+
+模型默认准备在 `build/translation-models/models`；源码运行需将 `SJTU_TRANSLATION_MODELS` 环境变量设为该绝对路径。发布包自带模型，无需设置此变量。
 
 ```sh
 python scripts/run_app.py
