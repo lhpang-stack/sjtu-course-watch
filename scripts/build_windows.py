@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from prepare_translation_models import prepare as prepare_models
+from make_app_icon import generate_windows
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -23,6 +24,7 @@ def main():
     stage = ROOT / 'build' / 'windows-resources'
     licenses = stage / 'licenses'
     licenses.mkdir(parents=True, exist_ok=True)
+    generate_windows(stage/'app.ico')
     python_license = Path(sys.base_prefix) / 'LICENSE.txt'
     if not python_license.is_file():
         raise SystemExit('Python LICENSE.txt is required.')

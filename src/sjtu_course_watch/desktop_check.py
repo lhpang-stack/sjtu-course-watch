@@ -39,6 +39,9 @@ def run_check(output):
                         check(f"{locale} preserves course identifiers", values[1].startswith("PHY1262"))
                 except Exception as error:
                     check("offline translation engine " + type(error).__name__, False)
+                    # Only an isolated runtime is used here, so diagnostics contain
+                    # dependency paths, never school identifiers or credentials.
+                    report["translationError"] = str(error)[:2000]
                 finally:
                     models_done.set()
             def loaded(ok):

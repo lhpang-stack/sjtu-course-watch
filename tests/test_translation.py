@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 import tempfile
+from unittest.mock import Mock, patch
 
 from sjtu_course_watch.translation import OfflineTranslator
 
@@ -51,6 +52,24 @@ class TranslationTests(unittest.TestCase):
             self.assertFalse(translator.available)
             with self.assertRaises(RuntimeError):
                 translator.translate([{"text": "课程"}], "en")
+
+    def test_windows_model_loading_keeps_unicode_paths_in_python(self):
+        with tempfile.TemporaryDirectory(prefix='翻译 模型 ') as directory:
+            root = Path(directory)
+            model = root / 'zh_en' / 'model'
+            model.mkdir(parents=True)
+            (model / 'model.bin').write_bytes(b'original-model')
+            (model / 'config.json').write_bytes(b'{}')
+            (root / 'zh_en' / 'sentencepiece.model').write_bytes(b'original-tokenizer')
+            backend, tokenizer = Mock(), Mock()
+            with patch.dict('sys.modules', {'ctranslate2': backend, 'sentencepiece': tokenizer}), \
+                 patch('sjtu_course_watch.translation.sys.platform', 'win32'):
+                OfflineTranslator(root)._engine('zh_en')
+            options = backend.Translator.call_args.kwargs
+            self.assertEqual(options['files']['model.bin'], b'original-model')
+            self.assertEqual(options['device'], 'cpu')
+            self.assertEqual(backend.Translator.call_args.args, ('zh_en',))
+            tokenizer.SentencePieceProcessor.assert_called_once_with(model_proto=b'original-tokenizer')
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import time
 
 from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot, QCoreApplication, QEvent
 from PySide6.QtNetwork import QNetworkProxyFactory
+from PySide6.QtGui import QIcon
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -121,6 +122,7 @@ class DesktopWindow(QMainWindow):
         self.wait_started = 0
         self.extra_views = []
         self.setWindowTitle("SJTU选课助手")
+        self.setWindowIcon(QIcon(str(resource_directory() / 'web/app-icon.png')))
         self.resize(1280, 880)
         self.tabs = QTabWidget(self)
         self.setCentralWidget(self.tabs)

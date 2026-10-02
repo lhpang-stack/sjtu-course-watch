@@ -10,5 +10,5 @@ a = Analysis([str(root / 'scripts/run_app.py')], pathex=[str(root / "src")], bin
     excludes=['tkinter', 'unittest', 'pydoc', 'test'], noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='SJTU选课助手',
-    debug=False, strip=False, upx=False, console=False, uac_admin=False)
+    debug=False, strip=False, upx=False, console=False, uac_admin=False, icon=str(stage/'app.ico'))
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='SJTU选课助手')

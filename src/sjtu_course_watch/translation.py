@@ -4,6 +4,7 @@ from collections import OrderedDict
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 
 from .platform_paths import resource_directory
@@ -29,10 +30,17 @@ class OfflineTranslator:
             import ctranslate2
             import sentencepiece
             path = self.models / pair
+            # Native narrow-path readers on Windows cannot reliably open a
+            # model inside a Chinese-named extraction directory. Python reads
+            # Unicode paths and passes the exact original model bytes instead.
+            options = {}
+            if sys.platform == 'win32':
+                options['files'] = {file.name: file.read_bytes()
+                                    for file in (path / 'model').iterdir() if file.is_file()}
             self.engines[pair] = (
-                ctranslate2.Translator(str(path / "model"), device="cpu", compute_type="int8",
-                                      inter_threads=1, intra_threads=2),
-                sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.model")))
+                ctranslate2.Translator(pair if options else str(path / "model"), device="cpu", compute_type="int8",
+                                      inter_threads=1, intra_threads=2, **options),
+                sentencepiece.SentencePieceProcessor(model_proto=(path / "sentencepiece.model").read_bytes()))
         return self.engines[pair]
 
     def _infer(self, values, pair):
@@ -75,8 +83,8 @@ class OfflineTranslator:
         chunks, indices = [], []
         for i in selected:
             # Bound token lengths without dropping long course notes.
-            for start in range(0, len(pieces[i]), 400):
-                chunks.append(pieces[i][start:start + 400])
+            for start in range(0, len(pieces[i]), 200):
+                chunks.append(pieces[i][start:start + 200])
                 indices.append(i)
         if chunks:
             translated = self._infer(chunks, "zh_en")
