@@ -190,6 +190,8 @@ class DesktopWindow(QMainWindow):
                 return
             self.chrome_state = value
             locale, dark = value
+            from .startup_ui import save_locale
+            save_locale(self.controller.runtime, locale)
             labels = {"zh-CN": ["SJTU选课助手", "学校教学信息服务网", "学校登录"],
                       "zh-TW": ["SJTU選課助手", "學校教學資訊服務網", "學校登入"],
                       "en": ["SJTU Course Watch", "School enrollment", "School sign-in"],

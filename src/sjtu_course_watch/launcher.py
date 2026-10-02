@@ -123,15 +123,15 @@ def open_dashboard(port=DEFAULT_PORT):
         webbrowser.open(url)
 
 
-def display_error(message, headless=False):
+def display_error(message, headless=False, title="SJTU选课助手未启动"):
     if sys.stderr is not None:
         print(message, file=sys.stderr)
     if sys.platform == "win32" and not headless:
         from .platform_services import show_launch_error
-        show_launch_error(message)
+        show_launch_error(message, title)
     if sys.platform == "darwin" and not headless:
         escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
-        subprocess.run(["/usr/bin/osascript", "-e", f'display alert "选课观察台未启动" message "{escaped}" as critical'], check=False)
+        subprocess.run(["/usr/bin/osascript", "-e", f'display alert "{title}" message "{escaped}" as critical'], check=False)
 
 
 def main(argv=None):
@@ -179,7 +179,12 @@ def main(argv=None):
                 open_dashboard(args.port)
         return 0
     except (LaunchError, OSError, RuntimeError, ImportError) as exc:
-        display_error(str(exc), args.headless or args.serve)
+        from .startup_ui import error_text, read_locale
+        if args.headless or args.serve:
+            display_error(str(exc), True)
+        else:
+            title, message = error_text(runtime, read_locale(runtime), str(exc), isinstance(exc, LaunchError))
+            display_error(message, title=title)
         return 1
 
 

@@ -159,8 +159,8 @@ try {
                             creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def show_launch_error(message):
+def show_launch_error(message, title="SJTU选课助手未启动"):
     if sys.platform == "win32":
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
-        user32.MessageBoxW(None, message, "SJTU选课助手未启动", 0x10)
+        user32.MessageBoxW(None, message, title, 0x10)
