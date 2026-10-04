@@ -6,8 +6,8 @@ import sys
 import tempfile
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from verify_online import run_check
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from verify_local_service import run_check
 from check_packaged_desktop import check_desktop
 
 

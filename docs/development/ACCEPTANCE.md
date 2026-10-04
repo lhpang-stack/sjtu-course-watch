@@ -9,7 +9,7 @@
 Mac 在终端运行，先将 `候选目录` 替换成实际解压目录：
 
 ```sh
-"候选目录/SJTU选课助手.app/Contents/MacOS/SJTU选课助手" --port 17322 --runtime "$TMPDIR/sjtu-standalone-trial"
+"候选目录/SJTU选课助手.app/Contents/MacOS/SJTUCourseWatch" --port 17322 --runtime "$TMPDIR/sjtu-standalone-trial"
 ```
 
 Windows 在 PowerShell 中进入解压后包含 EXE 的目录，运行：

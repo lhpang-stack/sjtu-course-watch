@@ -1,0 +1,3 @@
+# macOS builder only; end users do not install these dependencies.
+-r build-common.txt
+macholib==1.16.4

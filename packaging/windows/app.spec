@@ -1,7 +1,7 @@
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files
 
-root = Path(SPECPATH).parent
+root = Path(SPECPATH).parents[1]
 stage = root / 'build' / 'windows-resources'
 a = Analysis([str(root / 'scripts/run_app.py')], pathex=[str(root / "src")], binaries=[],
     datas=[(str(root / 'src/sjtu_course_watch/resources'), 'sjtu_course_watch/resources'),

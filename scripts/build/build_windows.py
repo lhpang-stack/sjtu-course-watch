@@ -10,10 +10,11 @@ import subprocess
 import sys
 from prepare_translation_models import prepare as prepare_models
 from make_app_icon import generate_windows
+from build_metadata import build_metadata
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from sjtu_course_watch.launcher import VERSION, PROTOCOL
+from sjtu_course_watch.version import VERSION
 
 
 def main():
@@ -31,31 +32,26 @@ def main():
     shutil.copyfile(python_license, licenses / 'Python-LICENSE.txt')
     for notice in (ROOT / 'licenses').glob('*.txt'):
         shutil.copyfile(notice, licenses / notice.name)
-    subprocess.run([sys.executable, str(ROOT/'scripts/collect_desktop_licenses.py'), str(licenses)], check=True)
+    subprocess.run([sys.executable, str(ROOT/'scripts/build/collect_desktop_licenses.py'), str(licenses)], check=True)
     distribution = importlib.metadata.distribution('pyinstaller')
     copying = next(distribution.locate_file(p) for p in distribution.files if str(p).endswith('COPYING.txt'))
     shutil.copyfile(copying, licenses / 'PyInstaller-COPYING.txt')
-    files = sorted(p for p in (ROOT / "src").rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-    files.append(ROOT / "scripts/run_app.py")
-    hashes = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-              for p in sorted(files) if p.is_file() and not p.name.startswith(('test-', 'verify_'))}
-    info = {'product': 'sjtu-course-watch', 'version': VERSION, 'protocol': PROTOCOL,
-            'revision': f'v{VERSION}', 'platform': 'Windows x64', 'python': platform.python_version(),
-            'builder': importlib.metadata.version('pyinstaller'), 'signed': False, 'sourceHashes': hashes}
+    info = build_metadata('Windows', 'x64')
+    info['signed'] = False
     (stage/'build-info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
     env = {**os.environ, 'PYINSTALLER_CONFIG_DIR': str(ROOT/'build/pyinstaller-windows-cache')}
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
                     '--distpath', str(ROOT/'dist/windows'), '--workpath', str(ROOT/'build/pyinstaller-windows'),
-                    str(ROOT/'packaging/SJTUCourseWatch-Windows.spec')], check=True, cwd=ROOT, env=env)
+                    str(ROOT/'packaging/windows/app.spec')], check=True, cwd=ROOT, env=env)
     bundle = ROOT/'dist/windows/SJTU选课助手'
-    shutil.copyfile(ROOT/'packaging/INSTALL-Windows.zh-CN.txt', bundle/'开始使用.txt')
+    shutil.copyfile(ROOT/'packaging/windows/INSTALL.zh-CN.txt', bundle/'开始使用.txt')
     releases = ROOT/'dist/releases'
     releases.mkdir(parents=True, exist_ok=True)
     name = f'SJTU-Course-Watch-{VERSION}-Windows-x64'
     archive = Path(shutil.make_archive(str(releases/name), 'zip', root_dir=bundle.parent, base_dir=bundle.name))
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix('.zip.sha256').write_text(f'{checksum}  {archive.name}\n', encoding='ascii')
-    subprocess.run([sys.executable, '-X', 'utf8', str(ROOT/'scripts/smoke_windows_package.py'), str(archive)], check=True)
+    subprocess.run([sys.executable, '-X', 'utf8', str(ROOT/'scripts/check/smoke_windows_package.py'), str(archive)], check=True)
     print(f'Validated package: {archive}')
 
 

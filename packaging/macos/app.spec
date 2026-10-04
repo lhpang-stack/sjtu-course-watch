@@ -4,7 +4,7 @@ from PyInstaller.utils.hooks import collect_data_files
 import os
 import runpy
 
-root = Path(SPECPATH).parent
+root = Path(SPECPATH).parents[1]
 VERSION = runpy.run_path(str(root / "src/sjtu_course_watch/version.py"))["VERSION"]
 stage = root / "build" / "release-resources"
 a = Analysis([str(root / "scripts/run_app.py")], pathex=[str(root / "src")],

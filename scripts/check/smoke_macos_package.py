@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from sjtu_course_watch.version import VERSION, PROTOCOL
 from check_packaged_desktop import check_desktop
 

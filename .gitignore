@@ -17,8 +17,8 @@ node_modules/
 htmlcov/
 
 # Build output and editor files
-build/
-dist/
+/build/
+/dist/
 *.zip
 *.dmg
 .DS_Store

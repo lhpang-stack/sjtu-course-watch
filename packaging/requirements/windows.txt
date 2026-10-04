@@ -1,0 +1,4 @@
+# Windows builder only; end users do not install these dependencies.
+-r build-common.txt
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
