@@ -9,6 +9,7 @@
 | 构建、版本、分支与发布 | [版本与发布](development/RELEASE.md) | 共用版本与两套交付包 |
 | 安装开发环境、提交修改 | [开发约定](../CONTRIBUTING.md) | 开发协作与测试入口 |
 | 查看已发生的版本变化 | [更新记录](../CHANGELOG.md) | 按版本记录，不复制到各指南 |
+| 查找历史资料、安装包和重建环境 | [本机空间与归档恢复](development/LOCAL-STORAGE.md) | 私有草稿归档与按需下载 |
 | 了解第三方来源 | [许可索引](../licenses/README.md) | 许可正文与随包声明 |
 
 安装包中的“开始使用.txt”来自 `packaging/macos/` 或 `packaging/windows/`，只保留对应平台的快速步骤。完整行为说明以用户指南为准，构建规则以发布说明为准。
