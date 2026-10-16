@@ -1,0 +1,8 @@
+# Embedded browser and native host, shared by both desktop releases.
+PySide6==6.10.3
+ctranslate2==4.7.1
+sentencepiece==0.2.1
+pypinyin==0.55.0
+numpy==2.3.3
+PyYAML==6.0.3
+opencc-python-reimplemented==0.1.7

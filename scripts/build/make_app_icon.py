@@ -58,3 +58,11 @@ def generate(output):
             suffix = '@2x' if scale == 2 else ''
             (folder / f'icon_{size}x{size}{suffix}.png').write_bytes(cache[resolution])
     subprocess.run(['/usr/bin/iconutil', '-c', 'icns', str(folder), '-o', str(output)], check=True)
+
+
+def generate_windows(output):
+    """ICO with a PNG frame, supported by Windows Vista and later."""
+    image = png(256)
+    header = struct.pack('<HHH', 0, 1, 1)
+    entry = struct.pack('<BBBBHHII', 0, 0, 0, 0, 1, 32, len(image), 22)
+    Path(output).write_bytes(header + entry + image)

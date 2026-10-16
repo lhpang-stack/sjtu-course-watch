@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from sjtu_course_watch.launcher import VERSION
 
@@ -79,7 +79,7 @@ def run_check(launcher=None, timeout=30):
     if packaged:
         environment['PATH'] = str(Path(os.environ.get('SystemRoot', r'C:\Windows'))/'System32')
     checks = []
-    report = {'mode': 'windows-extracted-package-smoke' if packaged else 'windows-source-smoke', 'revision': 'v' + VERSION,
+    report = {'mode': 'windows-extracted-package-smoke' if packaged else 'source-service-smoke', 'version': VERSION,
         'platform': platform.platform(), 'architecture': platform.machine(),
         'python': platform.python_version(), 'schoolRequests': 0, 'checks': checks,
         'passed': False, 'notTested': ['real school login', 'actual catalog query', 'sound', 'long-running monitoring']}
@@ -127,7 +127,7 @@ def run_check(launcher=None, timeout=30):
                     check('bundled localization resource ' + asset, len(request(asset)) > 1000)
                 manifest = json.loads((root/'browser-extension/manifest.json').read_text(encoding='utf-8'))
                 check('matching Chrome extension exported', manifest['version'] == VERSION)
-                from verify_bridge import verify_fragmented_bridge
+                from verify_extension_bridge import verify_fragmented_bridge
                 check('450 KB fragmented bridge messages and interleaved heartbeat', verify_fragmented_bridge(base, state['token']))
                 request('/api/quit', {}, state['token'])
                 check('quit shuts down service', process.wait(timeout=10) == 0)

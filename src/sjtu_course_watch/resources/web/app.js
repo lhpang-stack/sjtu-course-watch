@@ -8,6 +8,7 @@ let categoryRenderKey=null,courseRenderKey=null,categoryOptionsKey=null;
 const chosenCategories=new Set(),chosenClasses=new Set(),choiceControls=new Map();
 const PAGE_SIZE=40;
 const localized=value=>globalThis.SJTUI18n?.translate(value)??value;
+const translatedSearch=(value,kind)=>globalThis.SJTUI18n?.lookup?.(value,kind)??localized(value);
 const LOGIN_RECOVERY='点击“连接学校”打开工作页，完成登录后点击“检查连接”。同一账号与选课阶段无需重新读取课程仓库。';
 const browserAlarm=new Audio('/assets/alarm.wav');browserAlarm.loop=true;browserAlarm.preload='none';
 let audioReady=false,audioStarting=false,audioFailure='',localSilencedAlarm=null;
@@ -138,12 +139,12 @@ function showCourseDetails(row,reading,isLive){
  const dl=$('courseDialogFields');dl.replaceChildren();
  const excluded=new Set(['选课备注','教学模式','待释放容量','实际释放时间','目录读取时间','详情来源','教学地点','上课教师']);
  const fields=[['教学班',row.className],['任课老师',teacherNames(row.teachers)],['上课时间',display(row.schedule)],['上课地点',display(row.location)],['开课学院',row.department],['校区',row.campus],['学分',row.credits],['授课语言',row.teachingLanguage],['课程性质',row.courseType],['备注',row.notes],['已选人数',reading.selection],['容量',reading.capacity],...(isLive?[['本轮人数读取',time(reading.selectionAt)]]:[])];
- const known=new Set();for(const [name,val] of [...fields,...Object.entries(row.detailFields||{})]){if(excluded.has(name)||known.has(name))continue;known.add(name);if(val===null||val===undefined||val==='')continue;text(dl,'dt',name);const valueNode=text(dl,'dd',display(val));valueNode.setAttribute('data-school-text','');}
+ const known=new Set();for(const [name,val] of [...fields,...Object.entries(row.detailFields||{})]){if(excluded.has(name)||known.has(name))continue;known.add(name);if(val===null||val===undefined||val==='')continue;text(dl,'dt',name);const valueNode=text(dl,'dd',display(val));valueNode.setAttribute('data-school-text','');if(/教师|老师/.test(name))valueNode.setAttribute('data-translation-kind','name');else if(/上课时间/.test(name))valueNode.setAttribute('data-translation-kind','schedule');}
  if(!$('courseDialog').open)$('courseDialog').showModal();$('closeCourseDialog').focus();
 }
 function renderCourses(){
  const rows=state?.catalog?.courses||[],query=$('filter').value.trim().toLowerCase(),category=$('browseCategory').value,canEdit=editable();
- const filtered=rows.filter(row=>(!category||(row.categoryIds||[]).includes(category))&&[row.name,row.code,row.className,display(row.teachers),display(row.schedule),...(row.categoryLabels||[]),localized(row.name||''),localized(display(row.teachers)),localized(display(row.schedule)),localized((row.categoryLabels||[]).join(' '))].join(' ').toLowerCase().includes(query));
+ const filtered=rows.filter(row=>(!category||(row.categoryIds||[]).includes(category))&&[row.name,row.code,row.className,display(row.teachers),display(row.schedule),...(row.categoryLabels||[]),translatedSearch(row.name||''),translatedSearch([row.code,row.name].filter(Boolean).join(' · ')),translatedSearch(teacherNames(row.teachers),'name'),translatedSearch(display(row.schedule),'schedule'),localized((row.categoryLabels||[]).join(' '))].join(' ').toLowerCase().includes(query));
  const pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));catalogPage=Math.min(catalogPage,pages-1);
  const pageRows=filtered.slice(catalogPage*PAGE_SIZE,(catalogPage+1)*PAGE_SIZE);
  const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
@@ -160,7 +161,7 @@ function renderCourses(){
    article.onclick=toggle;label.onclick=event=>{event?.stopPropagation?.();toggle();};label.onkeydown=event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();toggle();}};
    const reading=latest.get(row.id)||row,prefix=latest.has(row.id)?'最近：':'目录时：';
    const content=text(label,'div','','courseContent'),top=text(content,'div','','courseTop');text(top,'span',[row.code,row.name||'课程名称待确认'].filter(Boolean).join(' · '),'courseName');const badge=text(top,'span',reading.displayState==='full'?'已满':availability(reading)?reading.selection+' / '+reading.capacity:'','courseState'+(reading.displayState==='full'?' full':availability(reading)?' available':''));badge.hidden=!badge.textContent;badge.title=prefix+(reading.selectionAt?time(reading.selectionAt):time(row.observedAt));
-   const identity=text(content,'div','','teacherTime');text(identity,'span',teacherNames(row.teachers)||'任课老师待确认');text(identity,'span',display(row.schedule)||'上课时间待确认');
+   const identity=text(content,'div','','teacherTime');text(identity,'span',teacherNames(row.teachers)||'任课老师待确认').setAttribute('data-translation-kind','name');text(identity,'span',display(row.schedule)||'上课时间待确认').setAttribute('data-translation-kind','schedule');
    const details=text(article,'button','查看教学班详情','courseDetailsButton');details.type='button';details.onclick=event=>{event?.stopPropagation?.();showCourseDetails(row,reading,latest.has(row.id));};
    if(!row.detailsComplete)text(content,'div','详情尚未完整读取','includedNote');
   }
@@ -192,7 +193,7 @@ function renderMonitorTargets(){
  if(!rows.length)text(scroller,'p','当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
  for(const row of rows){
   const line=text(scroller,'div','','queueRow');line.setAttribute('role','listitem');
-  for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');}
+  for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
   const details=text(line,'button','查看教学班详情','courseDetailsButton queueDetails');details.type='button';details.onclick=()=>{const reading=(state?.observations||[]).find(item=>item.id===row.id);const current=(state?.catalog?.courses||[]).find(item=>item.id===row.id)||row;showCourseDetails(current,reading||current,!!reading);};
   const remove=text(line,'button','×','queueRemove');remove.type='button';remove.disabled=!canEdit;remove.setAttribute('aria-label','移出监测队列：'+row.code+' '+row.name);remove.title='移出监测队列';choiceControls.set('queue:'+row.id,remove);
   remove.onclick=()=>{if(!editable())return;const index=queueOrder.indexOf(row.id);removeQueuedRow(row);queueChanged();const next=queueOrder[Math.min(index,queueOrder.length-1)];if(next)choiceControls.get('queue:'+next)?.focus();else $('queueHeading').focus();};
@@ -260,6 +261,10 @@ function renderScanStatus(s,ready){
  }
 }
 function renderSession(s){
+ const native=!!s.desktop;
+ for(const id of ['pairingGuide','extensionPathRow','pairingTokenRow','connectionBrowserLoginStep'])$(id).hidden=native;
+ const firstStep=$('connectionLoginStep');
+ if(firstStep)firstStep.textContent=native?'点击“连接学校”，在应用内完成学校登录。':'安装浏览器扩展，填写下方配对码。';
  const session=s.session||{},labels={unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
  $('connectionTitle').textContent=labels[session.status]||'等待检查';
  $('connectionDetail').textContent=[session.message,session.status==='expired'?LOGIN_RECOVERY:''].filter(Boolean).join(' ')||LOGIN_RECOVERY;
@@ -283,12 +288,13 @@ function renderMonitorTimer(){
 }
 setInterval(renderMonitorTimer,250);
 function render(s){
+ globalThis.SJTUI18n?.configureTranslation?.({token:s.token,available:!!s.offlineTranslation});
  if(s.catalog&&!Object.hasOwn(s.catalog,'courses')){
   if(!state?.catalog?.courses||s.catalogVersion!==state.catalogVersion)throw Error('课程仓库缓存已失效，请刷新页面');
   s={...s,catalog:{...s.catalog,courses:state.catalog.courses}};
  }
  stateGeneration++;state=s;timerReceivedAt=Date.now();renderMonitorTimer();failures=0;document.body.classList.remove('offline');const ready=s.connected&&s.compatible;
- $('bridge').textContent=ready?'浏览器已连接':s.connected?'请重新加载连接组件':'浏览器未连接';$('bridge').className='pill '+(ready?'good':'bad');
+ $('bridge').textContent=s.desktop?(ready?'内置查询器已就绪':'内置查询器未连接'):(ready?'浏览器已连接':s.connected?'请重新加载连接组件':'浏览器未连接');$('bridge').className='pill '+(ready?'good':'bad');
  syncDraft(s);renderScanStatus(s,ready);renderSession(s);renderCatalog();renderMonitorTargets();
  setProcessState(processState(s,ready),$('status').textContent);
  const scan=s.pending?.scanStatus;

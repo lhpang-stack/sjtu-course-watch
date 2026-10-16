@@ -1,63 +1,51 @@
 # SJTU选课助手
 
-在自己的电脑上监测上海交通大学选课页面中的可见教学班。目标出现有效的未满名额时，发出弹窗与持续铃声，由用户自行前往学校页面选课。
+在自己的电脑上监测上海交通大学当前身份可见的教学班。出现有效的未满名额时，用弹窗和铃声提醒；选课仍由用户在学校页面完成。
 
-**当前版本：1.0.1。** 以 1.0.0 为统一起点，Mac 与 Windows 共同维护。本项目为非官方工具，不自动选课或退课。
+Mac 与 Windows 共用源码，分别构建安装包。本项目是非官方工具，不自动选课或退课。
+
+<!-- version-status:start -->
+| 状态 | 版本 | 获取方式 |
+| --- | --- | --- |
+| 已发布 | 1.0.1 | [GitHub Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) |
+| 当前源码（候选版，待验收） | 1.1.0 | 当前分支；CI 安装包见 [构建与验收](docs/development/RELEASE.md) |
+<!-- version-status:end -->
 
 ## 下载与使用
 
-从 [Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) 下载对应平台的 ZIP：
+- **已发布的 1.0 系列**：从 [Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) 下载对应平台的 ZIP，按 [1.0 使用指南](docs/guides/LEGACY-1.0.md)安装。学校连接使用已验证的 Chrome 扩展方式。
+- **当前独立客户端候选版**：使用内置学校窗口，无需外部浏览器或插件；课程文字在本机离线翻译。先读 [客户端使用指南](docs/guides/USAGE.md)，试用步骤及反馈见 [实机验收](docs/development/ACCEPTANCE.md)。尚未正式发布。
 
-| 平台 | 安装包 |
+两种方式的课程库、监测队列、提醒流程与四语界面来自共享业务代码。停止或确认提醒后保留队列；失败、缺失或过期的读数不会被当作空余名额。
+
+## 仓库导航
+
+| 目录 | 内容 |
 | --- | --- |
-| macOS · Apple Silicon | `SJTU-Course-Watch-1.0.1-macOS-arm64.zip` |
-| Windows · x64 | `SJTU-Course-Watch-1.0.1-Windows-x64.zip` |
+| `src/sjtu_course_watch/` | 启动、原生窗口、本机服务、课程与监测业务、平台接口、翻译 |
+| `src/sjtu_course_watch/resources/` | 共用界面、只读查询器及兼容扩展、提醒声音 |
+| `scripts/` | 统一启动、回归与版本同步入口 |
+| `scripts/build/` | 两平台构建、模型准备、图标和许可收集、共用构建信息 |
+| `scripts/check/` | 源码服务、解压安装包与兼容扩展检查 |
+| `scripts/benchmarks/` | 使用合成数据的性能基准 |
+| `packaging/` | 平台打包配置、安装说明、固定依赖和模型清单 |
+| `docs/` | [说明文件索引](docs/README.md)：用户指南、架构、验收、发布 |
+| `tests/` | Python、界面、本机翻译、通信和扩展回归 |
+| `licenses/` | 需随包保留的第三方许可与声明 |
+| `.github/` | 双系统 CI 与 PR 模板 |
 
-程序自带运行时，无需安装 Python 或 Node.js。读取学校课程需要浏览器连接器和用户自己的学校登录会话，目前以 Chrome 为已验证方案。安装后在“学校连接”完成配对及登录，再到“监测中心”更新课程列表、选择目标并开始。
+`build/`、`dist/`、虚拟环境和个人运行数据均不提交到 Git。模型由固定清单下载并校验后随包提供，源码仓库不储存模型或 ZIP。第三方许可不作为开发残留删除。
 
-完整步骤见 [使用指南](docs/USAGE.md)。
-
-## 功能
-
-- 读取当前身份可见课程，支持分类浏览、搜索、教学班详情与增量更新。
-- 按类别或单个教学班加入同一监测队列；停止监测、确认提醒后保留队列。
-- 显示监测时长、最近有效读取、查询状态和系统日程。
-- 支持深色、浅色、跟随系统主题，以及简体中文、繁体中文、英语、法语界面。
-- 本机保存课程、队列和配对信息；不保存学校密码或 Cookie。
-
-英语、法语中没有可靠译名的学校课程文本保留原文。程序依赖电脑、本机服务、浏览器及学校会话持续可用；查询失败、缺失人数不会被当作空位。
-
-## 仓库结构
-
-```text
-src/sjtu_course_watch/          应用源码包
-├── launcher.py                启动与进程管理
-├── server.py                  本机服务与通信
-├── product.py                 监测业务流程
-├── catalog.py / detector.py   课程数据与底层检测
-├── platform_*.py              系统接口与文件位置
-├── version.py                 共享版本与协议
-└── resources/                 随应用交付的资源
-    ├── web/                   助手界面与离线翻译
-    ├── extension/             浏览器连接器
-    └── audio/                 提醒声音
-scripts/                       开发启动、测试、构建与验证命令
-tests/                         Python、界面、语言和扩展测试
-packaging/                     Mac / Windows 打包配置与安装说明
-docs/                          使用、架构和发布说明
-licenses/                      第三方许可
-.github/                       双系统 CI 与 PR 模板
-```
-
-本机运行数据不在源码树中；构建中间文件与发布包分别放在被忽略的 `build/`、`dist/`。
-
-## 开发
+## 开发入口
 
 ```sh
 python scripts/run_app.py
 python -X utf8 scripts/run_tests.py
+python scripts/sync_version.py --check
 ```
 
-源码服务使用 Python 标准库；测试另需 Node.js。开发流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，技术结构见 [架构说明](docs/ARCHITECTURE.md)，构建及版本流程见 [发布说明](docs/RELEASE.md)。所有产品改动从同一源码分别验证和构建 Mac、Windows 两套包。
+独立客户端启动需要 Qt 与本机翻译依赖；离线回归只需要 Python 和 Node.js，不需要学校账号、模型或 Qt。依赖安装、模型准备及两系统启动方式见 [开发约定](CONTRIBUTING.md)。
 
-[更新记录](CHANGELOG.md) · [第三方许可](licenses/README.md)
+`main` 保持已合入并通过检查的代码。独立客户端目前在 `codex/standalone-desktop` 与 [PR #8](https://github.com/lhpang-stack/sjtu-course-watch/pull/8) 中验收；分支和 CI 产物不等于正式 Release。标签、版本号和源码提交的对应规则见 [版本与发布](docs/development/RELEASE.md)。
+
+[更新记录](CHANGELOG.md) · [架构](docs/development/ARCHITECTURE.md) · [第三方许可](licenses/README.md)

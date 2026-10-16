@@ -1,6 +1,9 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "点击“连接学校”，在应用内完成学校登录。": "Click Connect to school and sign in inside the app.",
+    "内置查询器已就绪": "Built-in reader ready",
+    "内置查询器未连接": "Built-in reader disconnected",
     "查询状态": "Query status",
     "提醒与轮询": "Alerts and polling",
     "允许 2–3600 秒，查询完成后等待此时长再继续。": "Allowed: 2–3600 seconds. Wait this long after each query completes.",
@@ -438,6 +441,9 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "点击“连接学校”，在应用内完成学校登录。": "Cliquez sur Connexion à l’université et connectez-vous dans l’application.",
+    "内置查询器已就绪": "Lecteur intégré prêt",
+    "内置查询器未连接": "Lecteur intégré déconnecté",
     "查询状态": "État des requêtes",
     "提醒与轮询": "Alertes et interrogation",
     "允许 2–3600 秒，查询完成后等待此时长再继续。": "De 2 à 3600 secondes. Délai après la fin de chaque requête.",

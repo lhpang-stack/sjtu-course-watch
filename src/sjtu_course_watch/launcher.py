@@ -123,15 +123,15 @@ def open_dashboard(port=DEFAULT_PORT):
         webbrowser.open(url)
 
 
-def display_error(message, headless=False):
+def display_error(message, headless=False, title="SJTU选课助手未启动"):
     if sys.stderr is not None:
         print(message, file=sys.stderr)
     if sys.platform == "win32" and not headless:
         from .platform_services import show_launch_error
-        show_launch_error(message)
+        show_launch_error(message, title)
     if sys.platform == "darwin" and not headless:
         escaped = message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
-        subprocess.run(["/usr/bin/osascript", "-e", f'display alert "选课观察台未启动" message "{escaped}" as critical'], check=False)
+        subprocess.run(["/usr/bin/osascript", "-e", f'display alert "{title}" message "{escaped}" as critical'], check=False)
 
 
 def main(argv=None):
@@ -143,15 +143,26 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="SJTU选课助手")
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--headless", action="store_true", help="启动本机服务，不打开浏览器")
+    parser.add_argument("--desktop", action="store_true", help="启动独立客户端（默认）")
+    parser.add_argument("--desktop-check", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--runtime", type=Path, default=runtime_path(), help="个人运行数据目录")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="本机端口；浏览器连接默认使用 17321")
     parser.add_argument("--no-audio", action="store_true", help="测试时禁用本机声音")
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args(argv)
+    if args.desktop_check:
+        from .desktop_check import run_check
+        return run_check(args.desktop_check)
     if not 1 <= args.port <= 65535:
         parser.error("端口范围为 1–65535")
     runtime = args.runtime.expanduser().resolve()
     try:
+        if args.desktop or not (args.serve or args.headless):
+            if args.serve or args.headless:
+                parser.error("--desktop cannot be combined with --serve or --headless")
+            probe(args.port)
+            from .desktop import run_desktop
+            return run_desktop(runtime, args.port, args.no_audio)
         if not args.serve:
             probe(args.port)  # Check before modifying exports or spawning a process.
         extension = export_extension(runtime)
@@ -167,8 +178,13 @@ def main(argv=None):
             if not args.headless:
                 open_dashboard(args.port)
         return 0
-    except (LaunchError, OSError, RuntimeError) as exc:
-        display_error(str(exc), args.headless or args.serve)
+    except (LaunchError, OSError, RuntimeError, ImportError) as exc:
+        from .startup_ui import error_text, read_locale
+        if args.headless or args.serve:
+            display_error(str(exc), True)
+        else:
+            title, message = error_text(runtime, read_locale(runtime), str(exc), isinstance(exc, LaunchError))
+            display_error(message, title=title)
         return 1
 
 

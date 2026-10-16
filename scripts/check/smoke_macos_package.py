@@ -13,8 +13,9 @@ import time
 import urllib.request
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from sjtu_course_watch.version import VERSION, PROTOCOL
+from check_packaged_desktop import check_desktop
 
 
 def require(condition, message):
@@ -159,6 +160,7 @@ def main():
                 state = None
                 wait_closed(base)
             print("Package smoke passed: extract → bundled runtime → idle dashboard/resources → stable bridge export → duplicate launch → quit → detached restart → pairing and queue retained → stop/ack retain queue → quit.")
+            check_desktop(binary, archive, work)
             return 0
         except Exception:
             if log_path.exists():
