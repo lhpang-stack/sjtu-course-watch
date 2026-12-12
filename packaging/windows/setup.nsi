@@ -1,5 +1,7 @@
 Unicode true
 RequestExecutionLevel user
+AllowSkipFiles off
+Var Staging
 SetCompressor zlib
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -26,6 +28,21 @@ LangString Busy ${LANG_ENGLISH} "Close the app and retry."
 LangString Busy ${LANG_SIMPCHINESE} "请退出助手后重试。"
 LangString Busy ${LANG_TRADCHINESE} "請退出助手後重試。"
 
+LangString Failed ${LANG_ENGLISH} "Setup could not finish. Check free disk space and folder permissions, then retry."
+LangString Failed ${LANG_SIMPCHINESE} "安装未完成。请检查磁盘剩余空间和目录权限后重试。"
+LangString Failed ${LANG_TRADCHINESE} "安裝未完成。請檢查磁碟剩餘空間和目錄權限後重試。"
+
+Function .onInstFailed
+  StrCmp $Staging "" done
+  SetOutPath "$TEMP"
+  StrCpy $INSTDIR "$Staging"
+  !include "cleanup.nsh"
+  !include "directories.nsh"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  done:
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP|MB_OK "Windows x64 required"
@@ -40,15 +57,43 @@ Section
     MessageBox MB_ICONSTOP|MB_OK "$(Existing)"
     Abort
   empty:
+  ClearErrors
+  CreateDirectory "$LOCALAPPDATA\Programs"
+  IfErrors failed
+  GetTempFileName $0 "$LOCALAPPDATA\Programs"
+  IfErrors failed
+  Delete "$0"
+  IfErrors failed
+  StrCpy $Staging "$0"
+  StrCpy $INSTDIR "$Staging"
   SetOutPath "$INSTDIR"
+  IfErrors failed
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  IfErrors failed
+  File /r "payload\*"
+  IfErrors failed
+  SetOutPath "$TEMP"
+  StrCpy $INSTDIR "${DEST}"
+  Rename "$Staging" "$INSTDIR"
+  IfErrors failed
+  StrCpy $Staging "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\${APP}.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
-  File /r "payload\*"
+  IfErrors rollback
+  SetOutPath "$INSTDIR"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP}.exe"
+  IfErrors rollback
+  StrCpy $Staging ""
+  Goto done
+  rollback:
+    DeleteRegKey HKCU "${KEY}"
+  failed:
+    MessageBox MB_ICONSTOP|MB_OK "$(Failed)"
+    Abort
+  done:
 SectionEnd
 
 Section "Uninstall"
@@ -62,7 +107,13 @@ Section "Uninstall"
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(Busy)" IDRETRY retry
     Abort
   cleanup:
+  ClearErrors
   !include "cleanup.nsh"
+  IfErrors 0 finished
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(Busy)" IDRETRY cleanup
+    Abort
+  finished:
+  !include "directories.nsh"
   Delete "$SMPROGRAMS\${APP}.lnk"
   DeleteRegKey HKCU "${KEY}"
   Delete "$INSTDIR\Uninstall.exe"

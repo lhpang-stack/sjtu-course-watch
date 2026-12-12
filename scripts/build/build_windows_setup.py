@@ -37,10 +37,13 @@ def build(archive):
         (stage / APP).rename(payload)
         files = sorted(p.relative_to(payload) for p in payload.rglob("*") if p.is_file())
         dirs = sorted({p for f in files for p in f.parents if p.parts}, reverse=True)
-        with (stage / "cleanup.nsh").open("w", encoding="utf-8-sig") as stream:
-            for cmd, paths in (("Delete", files), ("RMDir", dirs)):
+        for name, cmd, paths in (("cleanup.nsh", "Delete", files), ("directories.nsh", "RMDir", dirs)):
+            with (stage / name).open("w", encoding="utf-8-sig") as stream:
                 for path in paths:
-                    print(cmd, '"$INSTDIR\\' + str(path).replace("/", "\\") + '"', file=stream)
+                    dest = '"$INSTDIR\\' + str(path).replace("/", "\\") + '"'
+                    if cmd == "Delete":
+                        print("IfFileExists", dest, "0 +2", file=stream)
+                    print(cmd, dest, file=stream)
         shutil.copyfile(ROOT / "packaging/windows/setup.nsi", stage / "setup.nsi")
         subprocess.run(["makensis", "-V2", "-INPUTCHARSET", "UTF8", "-DOUTPUT=setup.exe", "setup.nsi"],
                        cwd=stage, check=True)

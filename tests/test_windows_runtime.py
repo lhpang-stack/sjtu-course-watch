@@ -1,5 +1,7 @@
 """Host-independent tests of the Windows runtime preparation step."""
+import json
 from pathlib import Path
+from unittest.mock import patch
 import struct
 import sys
 import tempfile
@@ -8,6 +10,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/build"))
 try:
+    from build_windows_setup import build
     from prepare_windows import digest, unpack
     from windows_host import icon_resource
 finally:
@@ -41,3 +44,29 @@ class WindowsRuntimeTests(unittest.TestCase):
                     unpack(source, target, digest(source))
             self.assertEqual((target / "example.py").read_text(), "a")
             self.assertFalse((root / "escape").exists())
+
+    def test_installer_removes_only_packaged_files_and_empty_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "demo.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("SJTU选课助手/_internal/空 格/a.py", "pass")
+                bundle.writestr("SJTU选课助手/SJTU选课助手.exe", "test")
+            archive.with_suffix(".static.json").write_text(json.dumps(
+                dict(entries=2, staticChecksPassed=True, sha256=digest(archive))))
+            def inspect(command, cwd, check):
+                files = (cwd / "cleanup.nsh").read_text(encoding="utf-8-sig").splitlines()
+                dirs = (cwd / "directories.nsh").read_text(encoding="utf-8-sig").splitlines()
+                self.assertEqual(len(files), 4)
+                for path in (r"_internal\空 格\a.py", "SJTU选课助手.exe"):
+                    self.assertIn(f'IfFileExists "$INSTDIR\\{path}" 0 +2', files)
+                    self.assertIn(f'Delete "$INSTDIR\\{path}"', files)
+                self.assertEqual(dirs, [r'RMDir "$INSTDIR\_internal\空 格"', r'RMDir "$INSTDIR\_internal"'])
+                raise InterruptedError
+            with patch("build_windows_setup.subprocess.run", side_effect=inspect):
+                with self.assertRaises(InterruptedError):
+                    build(archive)
+            self.assertFalse(archive.with_name("demo-Setup.exe").exists())
+            with archive.open("ab") as handle:
+                handle.write(b"changed")
+            with self.assertRaisesRegex(ValueError, "Unverified"):
+                build(archive)
