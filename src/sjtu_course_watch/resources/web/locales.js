@@ -1,6 +1,12 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。": "Queries stopped. Your queue is saved. Reconnect to the portal, then start monitoring manually.",
+    "应用响应中断，学校状态需要重新确认。请重新连接学校。": "The app stopped responding. Reconnect to check your school session.",
+    "学校连接中断": "School connection interrupted",
+    "内置学校页面已中断，请重新连接学校。": "The built-in school page closed unexpectedly. Reconnect to the portal.",
+    "学校页面未能打开，请检查网络或系统代理后重新连接。": "Could not load the school page. Check your network or system proxy and reconnect.",
+    "课程观察需要注意": "Course monitoring needs attention",
     "正在核对队列，完整更新后才会移除已下架的教学班。": "Checking your queue. Classes no longer offered will be removed after the full update.",
     "队列草稿已保留。请完整更新课程列表后再开始监测。": "Your draft is saved. Finish updating the course list before monitoring.",
     "队列草稿无法保存，退出应用后可能丢失。": "Queue draft could not be saved. Changes may be lost when you quit.",
@@ -474,6 +480,12 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。": "Requêtes arrêtées. La file est conservée. Reconnectez-vous au portail et relancez la surveillance manuellement.",
+    "应用响应中断，学校状态需要重新确认。请重新连接学校。": "L’application a cessé de répondre. Reconnectez-vous pour vérifier votre session.",
+    "学校连接中断": "Connexion universitaire interrompue",
+    "内置学校页面已中断，请重新连接学校。": "La page universitaire s’est fermée. Reconnectez-vous au portail.",
+    "学校页面未能打开，请检查网络或系统代理后重新连接。": "Chargement impossible. Vérifiez votre connexion ou le proxy système et reconnectez-vous.",
+    "课程观察需要注意": "Vérifiez la surveillance des cours",
     "正在核对队列，完整更新后才会移除已下架的教学班。": "Vérification de la file. Les groupes retirés seront supprimés après la mise à jour complète.",
     "队列草稿已保留。请完整更新课程列表后再开始监测。": "La file est conservée. Terminez la mise à jour avant de lancer la surveillance.",
     "队列草稿无法保存，退出应用后可能丢失。": "La file n’a pas pu être enregistrée. Les modifications risquent d’être perdues à la fermeture.",

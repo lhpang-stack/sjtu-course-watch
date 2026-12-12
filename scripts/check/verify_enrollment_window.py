@@ -106,6 +106,44 @@ def test_cycle():
     wait(lambda: visible("!document.getElementById('refreshDialog').open && document.querySelector('.readingOrigin')?.textContent==='历史读数'"))
     assert controller.targets['resolvedCount']==1 and not controller.alarm['active']
     print('Synthetic course: 30/30 full -> 29/30 alert -> confirmed, queue retained')
+    # Interrupt the GUI after a completed sample, then recover through the
+    # actual /api/session/check and /api/start handlers. The simulated
+    # document remains in place so no school navigation is required.
+    script("globalThis.count='30'; true")
+    controller.start()
+    controller.tick()
+    wait(lambda: not controller.pending)
+    assert controller.running
+    controller.last_gui_wall -= 65
+    controller.tick()
+    assert not controller.running and not controller.pending and not window.peer.closed
+    assert controller.alarm['kind'] == 'disconnected'
+    window.dashboard.page().runJavaScript('refresh(true)')
+    wait(lambda: visible("document.getElementById('refreshDialog').open && document.getElementById('refreshDialogTitle').textContent==='学校连接中断'"))
+    settle()
+    assert window.grab().save(str(output / 'interrupted.png'))
+    window.dashboard.page().runJavaScript("document.getElementById('confirmRefresh').click()")
+    wait(lambda: not controller.alarm['active'])
+    wait(lambda: visible("!document.getElementById('refreshDialog').open && document.getElementById('start').disabled && document.getElementById('schoolAction').textContent==='重新连接'"))
+    window.dashboard.page().runJavaScript("document.getElementById('schoolAction').click()")
+    wait(lambda: controller.activity == 'session')
+    assert controller.session_action == 'open'
+    controller.session_action = 'inspect'
+    controller.tick()
+    wait(lambda: controller.activity == 'idle')
+    assert not controller.running and controller.targets['resolvedCount'] == 1
+    wait(lambda: visible("!document.getElementById('start').disabled"))
+    window.dashboard.page().runJavaScript("document.getElementById('start').click()")
+    wait(lambda: controller.running)
+    controller.tick()
+    wait(lambda: not controller.pending)
+    assert controller.observations['CLASS']['selection'] == 30
+    window.school_crashed(None, 1)
+    assert controller.session['status'] == 'connection_error'
+    assert not controller.running and not controller.observations
+    assert controller.targets['resolvedCount'] == 1 and controller.alarm['kind'] == 'disconnected'
+    controller.acknowledge()
+    print('PASS simulated GUI gap, alert, recheck, manual restart and school interruption')
 
 with tempfile.TemporaryDirectory() as tmp:
     controller = DesktopController(runtime=Path(tmp), notifier=SilentNotifier())

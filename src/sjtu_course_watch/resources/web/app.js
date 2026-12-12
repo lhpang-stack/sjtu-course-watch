@@ -45,12 +45,17 @@ function renderRefreshDialog(alarm){
  const dialog=$('refreshDialog'),show=alarm.active;
  if(!show){if(dialog.open)dialog.close();dialogEvent=null;return;}
  const key=alarmKey(alarm),isTest=alarm.kind==='test';
+ const interrupted=state?.desktop&&alarm.kind==='disconnected'&&state.session?.status==='connection_error';
  if(dialogEvent!==key){$('confirmStatus').textContent='';dialogEvent=key;}
  $('refreshDialogKind').textContent=isTest?'弹窗与铃声测试':isCourseAlarm(alarm)?'目标课程提醒':'运行提醒';
  $('refreshDialogTitle').textContent=isTest?'这是一次测试提醒':isCourseAlarm(alarm)?'目标教学班已显示未满':alarm.title||'监测提醒';
  $('refreshDialogMessage').textContent=isTest?'检查弹窗是否醒目、铃声是否清晰。确认后停止本次测试。':alarm.message||'选课页已显示可用名额，请前往学校页面查看并自行选课。';
  $('confirmExplanation').textContent=isTest?'本次为测试提醒，确认不会改变监测目标或运行状态。':isCourseAlarm(alarm)?'本轮已停止继续查询。确认后停止响铃并关闭弹窗，监测队列保持不变。可直接开始下一轮监测。':'确认后停止响铃并关闭提醒，请按运行记录或学校连接页的提示处理。';
  $('confirmRefresh').textContent=confirmPendingEvent===key?'正在确认…':isTest?'确认收到，停止测试':isCourseAlarm(alarm)?'确认收到，停止监测':'确认收到，关闭提醒';
+ if(interrupted){
+  $('refreshDialogTitle').textContent='学校连接中断';
+  $('confirmExplanation').textContent='查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。';
+ }
  $('confirmRefresh').disabled=confirmPendingEvent===key;
  $('refreshEvidence').replaceChildren();
  const event=(state.events||[]).find(e=>e.id===alarm.eventId)||{};
@@ -349,7 +354,9 @@ function renderScanStatus(s,ready){
  $('status').textContent=status;$('statusDetail').textContent=detail;
  const pending=s.pending,step=pending?.scanStatus,scope=s.scope||{},cycle=s.lastCycle;
  const categories=[...new Set([...(pending?.scope?.categories||[]),step?.category].filter(Boolean))].join('、');
- if(s.session?.status==='awaiting_login'){
+ if(s.desktop&&s.session?.status==='connection_error'){
+  $('sampleState').textContent=s.session.message||'学校连接中断';
+ }else if(s.session?.status==='awaiting_login'){
   $('sampleState').textContent='等待完成登录';
  }else if(s.activity==='session'){
   $('sampleState').textContent='正在检查学校连接';
@@ -389,7 +396,7 @@ function renderSession(s){
  }
  const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;
- $('checkSession').textContent=waiting?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
+ $('checkSession').textContent=(waiting||session.status==='connection_error')?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
  $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;
  $('schoolAction').textContent=waiting?'取消检查':$('checkSession').textContent;
  $('processDetail').hidden=!native||activePage==='connection';

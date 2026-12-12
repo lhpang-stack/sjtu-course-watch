@@ -17,7 +17,7 @@ from .instance import channel_name, own_runtime
 from .launcher import LaunchError
 from .native_peer import NativePeer, is_selection_url
 from .platform_paths import resource_directory
-from .product import ProductController
+from .desktop_session import DesktopSession
 from .server import NativeAlarm, SELECTION_URL, WatchServer
 
 WORLD = QWebEngineScript.ScriptWorldId.ApplicationWorld.value
@@ -99,42 +99,13 @@ class DashboardPage(QWebEnginePage):
         return self.host.school.page()
 
 
-class DesktopController(ProductController):
+class DesktopController(DesktopSession):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         from .translation import OfflineTranslator
         self.translator = OfflineTranslator()
         if isinstance(self.notifier, NativeAlarm):
             self.notifier.notification_formatter = self.format_notification
-
-    def await_login(self, command_id):
-        """End the timed document check while the user authenticates."""
-        with self.lock:
-            if (self.activity != "session" or not self.pending
-                    or self.pending["id"] != command_id):
-                return False
-            self._finish_cycle("complete", "login_required", False)
-            self.pending = None
-            self.activity = "idle"
-            self.session = {"status": "awaiting_login", "contextKey": None, "checkedAt": None,
-                            "message": "请在学校窗口完成登录，返回自主选课页后将自动检查。"}
-            self.work_page = {"state": "login"}
-            self.observations.clear()
-            return True
-
-    def stop(self):
-        with self.lock:
-            if self.session["status"] == "awaiting_login":
-                self.session.update(status="unknown", message="已取消连接检查，课程库与目标草稿保留。")
-                if self.peer:
-                    self.peer.send_json({"type": "cancel_login", "run": self.session_run_id})
-            super().stop()
-
-    def sync_catalog(self, refresh_details=False):
-        with self.lock:
-            if self.session["status"] != "valid":
-                raise ValueError("请先连接学校，确认当前选课阶段。")
-            super().sync_catalog(refresh_details)
 
     def format_notification(self, title, message):
         from .startup_ui import read_locale
@@ -358,16 +329,7 @@ class DesktopWindow(QMainWindow):
         self.follow_login = False
         self.ready_timer.stop()
         self.active = None
-        with self.controller.lock:
-            pending = self.controller.pending
-            query_id = pending["id"] if pending else None
-            if not pending and self.controller.session["status"] in {"awaiting_login", "valid"}:
-                self.controller.session.update(status="connection_error", contextKey=None,
-                                               checkedAt=self.controller.clock(), message=message)
-                self.controller.observations.clear()
-        if query_id:
-            self.controller.receive_result(self.peer, {"type": "sample_result", "id": query_id,
-                "observations": [], "errors": [{"id": "*", "kind": "network", "message": message}]})
+        self.controller.school_interrupted(message)
 
     def school_navigating(self):
         # A user navigation replaces the document that supplied the last

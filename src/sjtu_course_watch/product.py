@@ -613,13 +613,18 @@ class ProductController(Controller):
                                        if not set(self.catalog.courses[cid]["categoryIds"]) & set(self.targets["categoryIds"])]
         return copy.deepcopy(config)
 
+    def _peer_unavailable(self, peer, now):
+        if now - self.last_pong < 60:
+            return False
+        peer.close(1001, "heartbeat timeout")
+        self.disconnect(peer)
+        return True
+
     def tick(self):
         with self.lock:
             self._alarm_tick()
             now, peer = self.monotonic(), self.peer
-            if peer and now - self.last_pong >= 60:
-                peer.close(1001, "heartbeat timeout")
-                self.disconnect(peer)
+            if peer and self._peer_unavailable(peer, now):
                 return
             if peer and now >= self.next_ping:
                 self.next_ping = now + 20

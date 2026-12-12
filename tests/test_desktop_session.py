@@ -1,0 +1,141 @@
+"""Synthetic GUI freezes and page failures; no Qt, network, audio or personal data."""
+import unittest
+
+from sjtu_course_watch.desktop_session import DesktopSession, GAP_MESSAGE
+from sjtu_course_watch.version import PROTOCOL, VERSION
+from test_product import CONTEXT, directory, row
+from test_server import Clock, Peer, SilentNotifier
+
+
+class DesktopRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.wall, self.mono = Clock(), Clock()
+        self.c = DesktopSession(clock=self.wall, monotonic=self.mono, notifier=SilentNotifier())
+        self.addCleanup(self.c.close)
+        self.peer = Peer()
+        self.c.connect(self.peer, "native-desktop", PROTOCOL, VERSION)
+        self.c.catalog.context = CONTEXT.copy()
+        self.c.catalog.merge(directory(), self.wall())
+        self.c.session.update(status="valid", contextKey=CONTEXT["key"])
+        self.c.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
+
+    def sample(self):
+        self.c.start()
+        self.c.tick()
+        return self.c.pending["id"]
+
+    def result(self, command, available=True):
+        return {"id": command, "context": CONTEXT, "completionReason": "complete",
+                "observations": [{"id": row()["id"], "selectionAt": self.wall(), "categoryId": "tab-a",
+                                  "selection": 19 if available else 20, "capacity": 20,
+                                  "displayState": "numeric" if available else "full"}]}
+
+    def assert_interrupted(self):
+        self.assertFalse(self.c.running)
+        self.assertIsNone(self.c.pending)
+        self.assertFalse(self.c.observations)
+        self.assertEqual(self.c.session["status"], "connection_error")
+        self.assertEqual(self.c.targets["resolvedCount"], 1)
+        self.assertFalse(self.c.state()["monitorTimer"]["active"])
+        self.assertFalse(self.peer.closed)
+
+    def recheck(self):
+        if self.c.alarm["active"]:
+            self.c.acknowledge()
+        self.c.check_session()
+        self.c.tick()
+        self.c.receive_result(self.peer, {"id": self.c.pending["id"], "context": CONTEXT,
+                                          "completionReason": "complete"})
+        self.assertEqual(self.c.session["status"], "valid")
+        self.assertFalse(self.c.running)
+
+    def test_crash_between_cycles_stops_instead_of_retrying_a_dead_document(self):
+        self.c.receive_result(self.peer, self.result(self.sample(), False))
+        self.assertTrue(self.c.observations)
+        self.c.school_interrupted("模拟窗口中断")
+        self.assert_interrupted()
+        self.assertEqual(self.c.alarm["kind"], "disconnected")
+        self.mono.advance(20)
+        self.c.tick()
+        self.assertEqual(len(self.peer.samples()), 1)
+        self.recheck()
+        self.assertTrue(self.sample())
+
+    def test_stall_detected_by_scheduler_keeps_peer_and_discards_late_reply(self):
+        command = self.sample()
+        self.mono.advance(61)
+        self.wall.advance(61)
+        self.c.tick()
+        self.assert_interrupted()
+        self.assertEqual(self.c.session["message"], GAP_MESSAGE)
+        for _ in range(5):
+            self.c.tick()
+        self.assertEqual(len(self.c.notifier.calls), 1)
+        self.assertEqual(len(self.peer.samples()), 1)
+        self.c.heartbeat(self.peer)
+        self.assertFalse(self.c.receive_result(self.peer, self.result(command)))
+        self.recheck()
+
+    def test_first_heartbeat_after_sleep_cannot_hide_wall_clock_gap(self):
+        command = self.sample()
+        self.wall.advance(600)
+        self.c.heartbeat(self.peer)
+        self.assert_interrupted()
+        self.assertFalse(self.c.receive_progress(self.peer, self.result(command)))
+        self.recheck()
+
+    def test_reply_before_first_tick_after_sleep_never_alarms_as_available(self):
+        command = self.sample()
+        self.wall.advance(65)
+        self.assertFalse(self.c.receive_progress(self.peer, self.result(command)))
+        self.assert_interrupted()
+        self.assertNotEqual(self.c.alarm.get("kind"), "availability")
+
+    def test_idle_sleep_does_not_ring_or_interrupt_manual_login(self):
+        self.c.check_session()
+        self.c.tick()
+        self.c.await_login(self.c.pending["id"])
+        self.wall.advance(600)
+        self.c.heartbeat(self.peer)
+        self.assertEqual(self.c.session["status"], "awaiting_login")
+        self.assertFalse(self.c.alarm["active"])
+        self.assertIsNone(self.c.pending)
+        self.assertFalse(self.peer.closed)
+
+    def test_catalog_crash_rejects_old_completion_and_retains_queue(self):
+        self.c.sync_catalog()
+        self.c.tick()
+        command = self.c.pending["id"]
+        self.c.school_interrupted("模拟窗口中断")
+        self.assert_interrupted()
+        self.assertEqual(self.c.catalog.status, "error")
+        self.assertFalse(self.c.receive_result(self.peer, {"id": command, "context": CONTEXT,
+                                                          "catalog": directory()}))
+        self.recheck()
+        with self.assertRaises(ValueError):
+            self.c.start()
+        self.c.sync_catalog()
+
+    def test_real_alert_evidence_survives_page_loss_until_confirmation(self):
+        self.c.receive_result(self.peer, self.result(self.sample()))
+        event = self.c.alarm["eventId"]
+        self.c.school_interrupted("模拟窗口中断")
+        self.assertEqual(self.c.alarm["eventId"], event)
+        self.assertEqual(self.c.alarm["kind"], "availability")
+        self.c.acknowledge(event)
+        self.assertFalse(self.c.alarm["active"])
+        self.assert_interrupted()
+
+    def test_short_network_failure_retries_without_reusing_old_result(self):
+        command = self.sample()
+        self.c.receive_result(self.peer, {"id": command, "errors": [{"kind": "network","message": "模拟超时"}]})
+        self.assertTrue(self.c.running)
+        self.assertFalse(self.c.alarm["active"])
+        self.mono.advance(16)
+        self.wall.advance(16)
+        self.c.tick()
+        self.assertNotEqual(self.c.pending["id"], command)
+        self.assertFalse(self.c.receive_result(self.peer, self.result(command)))
+        self.assertTrue(self.c.receive_result(self.peer, self.result(self.c.pending["id"], False)))
+        self.assertTrue(self.c.running)
+        self.assertIsNone(self.c.last_error)
