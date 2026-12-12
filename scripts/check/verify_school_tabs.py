@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
@@ -162,6 +163,24 @@ def check_tabs(window, controller):
     assert window.check_action.isEnabled()
     window.check_action.trigger()
     assert controller.activity == "session" and not controller.running
+    # Hold the main reader navigation while a manual tab changes the shared login.
+    for url in ("https://jaccount.sjtu.edu.cn/login?private=never-display", PORTAL_URL):
+        with patch.object(window.school, "setUrl"):
+            controller.tick()
+            pending_id = controller.pending["id"]
+            manual.setHtml("<p>模拟账号切换</p>", QUrl(url))
+            settle()
+        assert controller.activity == "idle" and controller.pending is None
+        assert controller.session["status"] == "connection_error" and not window.follow_login
+        assert not controller.receive_result(window.peer, {"id":pending_id, "context":CONTEXT,
+            "observations":[], "errors":[], "completionReason":"complete"})
+        assert controller.targets["resolvedCount"] == 1 and not controller.running
+        assert window.tabs.currentWidget() is manual and window.school.url().toString() == SELECTION_URL
+        assert "private" not in controller.session["message"]
+        window.update_toolbar()
+        window.check_action.trigger()
+        assert controller.activity == "session"
+    print("PASS manual sign-in and return retire pending checks without accepting the old account")
     controller.stop()
     window.close_tab_action.trigger()
     assert window.tabs.currentWidget() == window.dashboard

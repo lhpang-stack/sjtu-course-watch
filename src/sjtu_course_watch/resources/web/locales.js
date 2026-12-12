@@ -36,6 +36,7 @@ globalThis.SJTU_MESSAGES={
     "同时刷新已有课程详细信息": "Also refresh existing course details",
     "仅确认，留在助手": "Confirm and stay here",
     "确认并打开选课页 ↗": "Confirm and open enrollment ↗",
+    "学校登录页面已返回，请重新检查选课状态并核对账号。": "The sign-in page has returned. Check enrollment again and verify your account.",
     "学校页面要求登录。完成认证后请重新检查选课状态。": "The university portal requires sign-in. Check enrollment again after signing in.",
     "查询页面已切换。请重新连接学校并核对监测队列。": "The query page changed. Reconnect to the university portal and check your queue.",
     "筛选只改变显示范围。勾选类别会将该类别的全部教学班加入队列。": "Filters only change what you see. Checking a category adds all its classes to the queue.",

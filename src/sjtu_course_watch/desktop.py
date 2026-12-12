@@ -429,20 +429,31 @@ class DesktopWindow(QMainWindow):
         self.tabs.setCurrentWidget(view)
         page.windowCloseRequested.connect(lambda: self.close_school_tab(view))
         if manual:
-            view.urlChanged.connect(self.manual_navigation)
+            page.login_pending = False
+            view.urlChanged.connect(lambda url: self.manual_navigation(view, url))
         else:
             page.loadFinished.connect(lambda ok: self.login_popup_loaded(view, ok))
         return view
 
-    def manual_navigation(self, url):
-        if not is_login_page(url):
+    def manual_navigation(self, view, url):
+        if view not in self.extra_views or not view.page().manual:
             return
-        # A manual login can change the shared account. Require verification
-        # before any previously authenticated directory is used again.
+        page = view.page()
+        if is_login_page(url):
+            page.login_pending = True
+            message = "学校页面要求登录。完成认证后请重新检查选课状态。"
+        elif (page.login_pending and url.scheme() == "https" and url.host() == "i.sjtu.edu.cn"
+              and url.port(443) == 443 and not url.userInfo()):
+            # A check started in another tab while sign-in was open may describe
+            # the previous account. A return URL is not proof of the new one.
+            page.login_pending = False
+            message = "学校登录页面已返回，请重新检查选课状态并核对账号。"
+        else:
+            return
         with self.controller.lock:
-            if (self.controller.activity in {"monitor", "catalog"}
+            if (self.controller.activity in {"monitor", "catalog", "session"}
                     or self.controller.session["status"] == "valid"):
-                self.controller.school_interrupted("学校页面要求登录。完成认证后请重新检查选课状态。")
+                self.controller.school_interrupted(message)
 
     def close_school_tab(self, view):
         if view not in self.extra_views:
