@@ -292,9 +292,12 @@ def test_cycle():
     assert controller.running and controller.last_error['kind']=='network'
     assert 715 < controller.state()['retryInSeconds'] <= 725
     controller.tick()
-    wait(lambda: visible("document.getElementById('sampleState').textContent.includes('秒后继续')"))
+    # A normal polling interval also shows 秒后继续. Wait for the rate-limit render.
+    wait(lambda: visible("document.getElementById('sampleState').textContent.includes('秒后继续') && "
+                         "document.getElementById('processTitle').textContent==='学校要求稍后再试' && "
+                         "document.getElementById('processDetail').textContent.includes('自动重试') && "
+                         "!document.getElementById('schoolCountdown').hidden"))
     script("requestLog.length===1")
-    assert visible("document.getElementById('processDetail').textContent.includes('自动重试') && !document.getElementById('schoolCountdown').hidden")
     settle()
     assert window.grab().save(str(output/'school-wait.png'))
     print('PASS school Retry-After reaches the desktop countdown without another request')
