@@ -7,13 +7,27 @@ class Element{
  hasAttribute(name){return Object.hasOwn(this.attrs,name);}getAttribute(name){return this.attrs[name];}setAttribute(name,value){this.attrs[name]=value;}
 }
 function run(saved='zh-CN'){
- const events={},rootNode=new Element('HTML'),selection=new Element('SELECT',{'data-no-translate':''}),storage={'sjtu-language':saved};let requests=0;
+ const events={},rootNode=new Element('HTML'),selection=new Element('SELECT',{'data-no-translate':''}),storage={'sjtu-language':saved};let requests=0,mutate;
  const document={documentElement:rootNode,addEventListener:(key,fn)=>events[key]=fn,dispatchEvent:e=>events[e.type]?.(e),getElementById:()=>selection,querySelectorAll:()=>[]};
- const context=vm.createContext({document,localStorage:{getItem:key=>storage[key],setItem:(key,value)=>storage[key]=value},MutationObserver:class{constructor(callback){this.callback=callback;}observe(){}disconnect(){}},Event:class{constructor(type){this.type=type;}},fetch(){requests++;throw Error('No network allowed');}});
+ const context=vm.createContext({document,localStorage:{getItem:key=>storage[key],setItem:(key,value)=>storage[key]=value},MutationObserver:class{constructor(callback){mutate=callback;}observe(){}disconnect(){}},Event:class{constructor(type){this.type=type;}},fetch(){requests++;throw Error('No network allowed');}});
  for(const name of ['opencc.js','locales.js','i18n.js'])vm.runInContext(fs.readFileSync(path.join(root,name),'utf8'),context);
- const node=value=>rootNode.append({nodeType:3,nodeValue:value});return {context,node,rootNode,selection,storage,start:()=>events.DOMContentLoaded(),api:context.SJTUI18n,requests:()=>requests};
+ const node=value=>rootNode.append({nodeType:3,nodeValue:value});return {context,node,rootNode,selection,storage,mutate:records=>mutate(records),start:()=>events.DOMContentLoaded(),api:context.SJTUI18n,requests:()=>requests};
 }
 let count=0;function test(name,fn){fn();count++;console.log('PASS '+name);}
+test('batched inserts avoid revisiting unchanged siblings and nested mutations',()=>{
+ const h=run('en');h.start();
+ const queue=h.rootNode.append(new Element()),old=queue.append(new Element());
+ let visits=0;
+ old.closest=()=>{visits++;return null;};
+ const records=[];
+ for(let i=0;i<500;i++){
+  const row=queue.append(new Element()),label=row.append({nodeType:3,nodeValue:'偏好设置'});
+  records.push({type:'childList',target:queue,addedNodes:[row]},{type:'childList',target:row,addedNodes:[label]});
+ }
+ h.mutate(records);
+ assert.equal(visits,0);
+ assert.ok(queue.childNodes.slice(1).every(row=>row.childNodes[0].nodeValue==='Preferences'));
+});
 test('only three locales are offered, with no Japanese or German dictionary',()=>{const h=run();assert.deepEqual(Object.keys(h.context.SJTU_MESSAGES).sort(),['en']);const html=fs.readFileSync(path.join(root,'index.html'),'utf8');assert.match(html,/value="zh-CN"/);assert.match(html,/value="zh-TW"/);assert.doesNotMatch(html,/value="(?:ja|de|fr)"/);});
 test('English translations are populated',()=>{const h=run(),d=h.context.SJTU_MESSAGES;assert.ok(Object.keys(d.en).length>380);for(const lang of ['en'])for(const v of Object.values(d[lang]))assert.ok(v.trim());});
 test('switching languages reversibly updates existing text, placeholders and labels',()=>{const h=run(),title=h.node('偏好设置'),input=h.rootNode.append(new Element('INPUT',{'aria-label':'搜索教学班',placeholder:'搜索课程名、老师、时间或课程号'}));h.start();h.api.change('en');assert.equal(title.nodeValue,'Preferences');assert.equal(input.getAttribute('aria-label'),'Search classes');h.api.change('zh-CN');assert.equal(title.nodeValue,'偏好设置');assert.equal(input.getAttribute('aria-label'),'搜索教学班');assert.equal(h.requests(),0);});

@@ -456,9 +456,19 @@ function renderMonitorTargets(){
  if(!queueLines.size)scroller.replaceChildren();
  if(!rows.length)text(scroller,'p',needsSchoolCheck(state)?'确认选课开放并更新课程后，即可添加教学班。':'当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
  for(const [index,row] of rows.entries()){
-  const signature=JSON.stringify([context,language,row.code,row.name,row.teachers,row.schedule,row.categoryIds,unconfirmedIds.has(row.id)]);
+  const signature=JSON.stringify([context,language,row.code,row.name,row.categoryIds]);
   const old=queueLines.get(row.id);
   if(old?.signature===signature){
+   if(old.teachers!==row.teachers){
+    old.teachers=row.teachers;
+    old.line.children[2].textContent=teacherNames(row.teachers)||'任课老师待确认';
+   }
+   if(old.schedule!==row.schedule){
+    old.schedule=row.schedule;
+    old.line.children[3].textContent=display(row.schedule)||'上课时间待确认';
+   }
+   if(unconfirmedIds.has(row.id)&&!old.notice)old.notice=text(old.line,'span','未确认余量','unconfirmedSeat');
+   if(!unconfirmedIds.has(row.id)&&old.notice){old.line.removeChild(old.notice);old.notice=null;}
    const disabled=!canEdit;
    if(old.remove.disabled!==disabled)old.remove.disabled=disabled;
    if(scroller.children[index]!==old.line)scroller.insertBefore(old.line,scroller.children[index]||null);
@@ -471,8 +481,8 @@ function renderMonitorTargets(){
   for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
   const details=text(line,'button','查看教学班详情','courseDetailsButton queueDetails');details.type='button';details.onclick=()=>{const reading=(state?.observations||[]).find(item=>item.id===row.id);const current=(state?.catalog?.courses||[]).find(item=>item.id===row.id)||row;showCourseDetails(current,reading||current,!!reading);};
   const remove=text(line,'button','×','queueRemove');remove.type='button';remove.disabled=!canEdit;remove.setAttribute('aria-label','移出监测队列：'+row.code+' '+row.name);remove.title='移出监测队列';choiceControls.set('queue:'+row.id,remove);
-  queueLines.set(row.id,{signature,line,remove});
-  if(unconfirmedIds.has(row.id))text(line,'span','未确认余量','unconfirmedSeat');
+  const notice=unconfirmedIds.has(row.id)?text(line,'span','未确认余量','unconfirmedSeat'):null;
+  queueLines.set(row.id,{signature,line,remove,notice,teachers:row.teachers,schedule:row.schedule});
   remove.onclick=()=>{if(!editable())return;const index=queueOrder.indexOf(row.id);removeQueuedRow(row);queueChanged();const next=queueOrder[Math.min(index,queueOrder.length-1)];if(next)choiceControls.get('queue:'+next)?.focus();else $('queueHeading').focus();};
  }
  scroller.scrollTop=scroll;

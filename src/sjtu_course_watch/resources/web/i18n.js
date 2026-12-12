@@ -53,7 +53,25 @@
   }
   for(const child of root.childNodes)visit(child);
  }
- const observer=new MutationObserver(records=>{observer.disconnect();for(const record of records)visit(record.target);observe();});
+ const observer=new MutationObserver(records=>{
+  observer.disconnect();
+  try{
+   // A batch can append thousands of rows to one parent. Visit new subtrees once.
+   const roots=new Set();
+   for(const record of records){
+    if(record.type==='childList'){
+     for(const child of record.addedNodes)roots.add(child);
+    }else roots.add(record.target);
+   }
+   for(const node of roots){
+    if(node.isConnected===false)continue;
+    let parent=node.parentElement;
+    while(parent&&!roots.has(parent))parent=parent.parentElement;
+    if(parent||node.parentElement?.closest('[data-no-translate],script,style,code,textarea'))continue;
+    visit(node);
+   }
+  }finally{observe();}
+ });
  function observe(){observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder']});}
  function apply(){observer.disconnect();document.documentElement.lang=locale;visit(document.documentElement);observe();}
  function change(value){if(!locales.includes(value))return;locale=value;rebuild();try{localStorage.setItem('sjtu-language',locale);}catch{}apply();document.dispatchEvent(new Event('sjtu-language-change'));}

@@ -875,7 +875,12 @@ test('a missing monitored class shows its previous reading as historical until c
  assert.equal(h.get('readingSource').textContent,'历史读数');
  assert.equal(h.get('lastLabel').textContent,'历史读数');
  await h.render({active:false},{...s,unconfirmedIds:[]});
+ assert.equal(h.get('monitorTargets').children[0],row);
  assert.equal(h.get('monitorTargets').children[0].children.length,6);
+ await h.render({active:false},{...s,observations:[{...s.observations[0],teachingChanges:{teachers:'李老师',schedule:'周四'}}]});
+ assert.equal(h.get('monitorTargets').children[0],row);
+ assert.equal(row.children[2].textContent,'李老师');
+ assert.equal(row.children[3].textContent,'周四');
  assert.equal(h.get('readingSource').textContent,'监测读数');
 });
 test('queue details remain usable during monitoring without changing targets',async()=>{
