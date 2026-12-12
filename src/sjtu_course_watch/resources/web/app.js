@@ -105,6 +105,7 @@ function renderRefreshDialog(alarm){
  $('refreshDialogMessage').textContent=isTest?'检查弹窗是否醒目、铃声是否清晰。确认后停止本次测试。':alarm.message||'选课页已显示可用名额，请前往学校页面查看并自行选课。';
  $('confirmExplanation').textContent=isTest?'本次为测试提醒，确认不会改变监测目标或运行状态。':isCourseAlarm(alarm)?'本轮已停止继续查询。确认后停止响铃并关闭弹窗，监测队列保持不变。可直接开始下一轮监测。':'确认后停止响铃并关闭提醒，请按运行记录或学校连接页的提示处理。';
  $('confirmRefresh').textContent=confirmPendingEvent===key?'正在确认…':isTest?'确认收到，停止测试':isCourseAlarm(alarm)&&state.desktop?'仅确认，留在助手':isCourseAlarm(alarm)?'确认收到，停止监测':'确认收到，关闭提醒';
+ if(state?.desktop&&alarm.kind==='auth')$('confirmExplanation').textContent='查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。';
  if(interrupted){
   $('refreshDialogTitle').textContent='学校连接中断';
   $('confirmExplanation').textContent='查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。';
@@ -465,7 +466,7 @@ function renderScanStatus(s,ready){
  else if(s.session?.status==='awaiting_login'){status='等待完成登录';detail=s.session.message;}
  else if(s.session?.status==='outside_period'){status='当前不在选课阶段';detail='开放后请重新检查。等待期间可以调整设置和测试提醒。';}
  else if(s.desktop&&s.session?.status==='unknown'&&s.activity==='idle'){status='连接教学信息服务网';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
- else if(s.desktop&&s.session?.status==='expired'){status='需要学校登录';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
+ else if(s.desktop&&s.session?.status==='expired'){status='需要学校登录';detail=s.session.message||'请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
  else if(s.session?.status==='context_changed'){status='需要更新课程目录';detail=s.session?.message||'账号或选课轮次已变化，请重新读取个人课程目录。';}
  else if(s.authPaused||s.session?.status==='expired'){status='等待重新登录';detail=(s.session?.message||message)+' '+LOGIN_RECOVERY;}
  else if(s.activity==='session'){status='正在检查学校连接';detail='确认登录与选课阶段，不更新课程仓库。';}
@@ -524,7 +525,7 @@ function renderSession(s){
  if(native){
   if(outside)$('connectionTitle').textContent='已连接教学信息服务网';
   firstStep.textContent='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';
-  if(session.status==='expired'||session.status==='unknown')$('connectionDetail').textContent=firstStep.textContent;
+  if(session.status==='expired'||session.status==='unknown')$('connectionDetail').textContent=session.status==='expired'&&session.message||firstStep.textContent;
  }
  const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;

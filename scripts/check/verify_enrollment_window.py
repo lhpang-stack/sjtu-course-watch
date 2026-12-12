@@ -66,6 +66,7 @@ def test_cycle():
     document.querySelector('a[role=tab]').hidden=false;
     globalThis.fetch=async function(url) {
      globalThis.requestLog.push(url);
+     if(globalThis.redirected)return {type:'opaqueredirect',status:0,ok:false};
      const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
      const detail={jxb_id:'CLASS',jsxx:globalThis.count==='29'?'private/新老师/教授':'private/老师/教授',sksj:globalThis.count==='29'?'周五':'周一',jxdd:globalThis.count==='29'?'新教室':'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
      const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):""" + json.dumps(inputs) + """;
@@ -242,6 +243,36 @@ def test_cycle():
     controller.tick()
     wait(lambda: not controller.pending)
     assert controller.observations['CLASS']['selection'] == 30
+    script("globalThis.redirected=true; requestLog.length=0; true")
+    controller.next_sample = controller.monotonic()
+    controller.tick()
+    wait(lambda: controller.session['status']=='expired')
+    assert not controller.running and not controller.pending and not controller.observations
+    assert controller.targets['resolvedCount']==1 and controller.alarm['kind']=='auth'
+    wait(lambda: visible("document.getElementById('refreshDialog').open && document.getElementById('confirmExplanation').textContent.includes('手动开始')"))
+    window.dashboard.page().runJavaScript("document.getElementById('confirmRefresh').click()")
+    wait(lambda: not controller.alarm['active'])
+    wait(lambda: visible("document.getElementById('start').disabled && document.getElementById('connectionDetail').textContent.includes('跳转')"))
+    controller.tick()
+    script("requestLog.length===1")
+    script("globalThis.redirected=false; true")
+    dashboard_click('schoolAction', '连接学校')
+    wait(lambda: controller.activity=='session')
+    assert controller.session_action=='open'
+    # Simulate return to the same authenticated document, never supply credentials.
+    controller.session_action='inspect'
+    controller.tick()
+    wait(lambda: controller.activity=='idle')
+    assert controller.session['status']=='valid' and not controller.running
+    assert controller.targets['resolvedCount']==1 and not controller.observations
+    wait(lambda: visible("!document.getElementById('start').disabled"))
+    script("requestLog.length===2 && requestLog[1].includes('YzbDisplay.html')")
+    window.dashboard.page().runJavaScript("document.getElementById('start').click()")
+    wait(lambda: controller.running)
+    controller.tick()
+    wait(lambda: not controller.pending and 'CLASS' in controller.observations)
+    assert controller.observations['CLASS']['selection']==30
+    print('PASS redirect pauses after one request, clears readings, retains queue and requires manual restart')
     window.school_crashed(None, 1)
     assert controller.session['status'] == 'connection_error'
     assert not controller.running and not controller.observations
