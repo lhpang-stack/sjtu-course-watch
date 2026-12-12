@@ -164,7 +164,11 @@ function persistQueue(){
  const context=state?.catalog?.context?.key;
  if(!context||state.catalog.status!=='complete')return;
  try{
-  const saved=JSON.stringify({context,...targetPayload(),order:queueOrder});
+  const targets=targetPayload();
+  // Store each long ID once. Category-only rows still need their own ID.
+  const positions=new Map(targets.classIds.map((id,index)=>[id,index]));
+  const order=queueOrder.map(id=>positions.get(id)??id);
+  const saved=JSON.stringify({context,...targets,order});
   if(saved!==lastStoredQueue){localStorage.setItem('sjtu-monitor-queue',saved);lastStoredQueue=saved;retireDraft=false;}
   $('draftError').hidden=true;
  }catch{
@@ -211,7 +215,11 @@ function syncDraft(s){
     if(cached?.context&&cached.context!==context)retireDraft=true;
     if(!s.running&&s.activity==='idle'&&!s.alarm?.active&&cached?.context===context&&
        Array.isArray(cached.categoryIds)&&Array.isArray(cached.classIds)){
-     restored=cached;queueOrder=Array.isArray(cached.order)?[...new Set(cached.order)]:[];
+     restored=cached;
+     // Older drafts use strings throughout, including numeric-looking IDs.
+     const order=Array.isArray(cached.order)?cached.order:[];
+     queueOrder=[...new Set(order.map(id=>Number.isInteger(id)?cached.classIds[id]:id)
+       .filter(id=>typeof id==='string'))];
      draftEdited=queueKey(cached)!==key;
     }
    }catch{}

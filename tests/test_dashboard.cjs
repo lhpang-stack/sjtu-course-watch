@@ -715,6 +715,21 @@ test('desktop queue identifies cached targets until verification and dates only 
  assert.equal(h.get('catalogUpdated').hidden,true);
  assert.equal(h.get('catalogUpdatedTime').textContent,'');
 });
+test('large drafts retain mixed target order without duplicating long IDs',async()=>{
+ const store={},initial={...baseState(),running:false,activity:'idle'};
+ const h=await harness(store,initial);
+ h.run(`const wideIds=Array.from({length:9999},(_,i)=>String(i).padStart(128,'C'));
+  wideIds.forEach(id=>chosenClasses.add(id));
+  queueOrder=[...wideIds].reverse();queueOrder.splice(1,0,'123');persistQueue();`);
+ const saved=store['sjtu-monitor-queue'];
+ assert.ok(saved.length<1400000);
+ const partial={...initial,catalog:{...catalog(),status:'partial'}};
+ const restored=await harness(store,partial);
+ assert.equal(restored.run("queueOrder.length===10000&&queueOrder[1]==='123'&&queueOrder[0]===Array.from(chosenClasses).at(-1)&&queueOrder.at(-1)===Array.from(chosenClasses)[0]"),true);
+ store['sjtu-monitor-queue']=JSON.stringify({...JSON.parse(saved),classIds:['a','b'],order:['b','123','a']});
+ const legacy=await harness(store,partial);
+ assert.equal(legacy.run("queueOrder.join(',')"),'b,123,a');
+});
 test('partial catalog never discards a cached queue or its order',async()=>{
  const store={},initial={...baseState(),running:false,activity:'idle'};
  const h=await harness(store,initial);
