@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 
@@ -353,13 +354,25 @@ class DesktopWindow(QMainWindow):
             return
         with self.controller.lock:
             alarm_active = self.controller.alarm["active"]
-            checking_allowed = (self.controller.activity == "idle" and self.controller.compatible
-                                and not self.controller.alarm["active"] and not self.controller.pending)
+            remaining = max(0, math.ceil(self.controller.school_retry_at - self.controller.monotonic()))
+            checking = self.controller.activity == "session"
+            checking_allowed = (not remaining and self.controller.activity == "idle" and self.controller.compatible
+                                and not alarm_active and not self.controller.pending)
             reading = self.controller.activity in {"monitor", "catalog"}
+        label = PORTAL_LABELS[self.locale][3]
+        if remaining:
+            hours, rest = divmod(remaining, 3600)
+            minutes, seconds = divmod(rest, 60)
+            wait = {"zh-CN": "等待检查", "zh-TW": "等待檢查", "en": "Wait"}[self.locale]
+            label = f"{wait} {hours:02}:{minutes:02}:{seconds:02}"
+        elif checking:
+            label = {"zh-CN": "正在检查…", "zh-TW": "正在檢查…", "en": "Checking…"}[self.locale]
+        self.check_action.setText(label)
         self.assistant_action.setText(ALERT_LABELS[self.locale] if alarm_active else PORTAL_LABELS[self.locale][2])
-        can_navigate = view is not self.school or not reading
+        can_navigate = view is not self.school or not (reading or checking)
+        waiting_selection = view is self.school and remaining and is_selection_url(view.url().toString())
         self.back_action.setEnabled(can_navigate and view.history().canGoBack())
-        self.reload_action.setEnabled(can_navigate)
+        self.reload_action.setEnabled(can_navigate and not waiting_selection)
         self.check_action.setEnabled(checking_allowed and not view.page().isLoading())
         self.close_tab_action.setVisible(view in self.extra_views)
 
@@ -383,10 +396,9 @@ class DesktopWindow(QMainWindow):
             locale, dark = value
             self.locale = locale if locale in PORTAL_LABELS else "zh-CN"
             locale = self.locale
-            portal, close, _, check = PORTAL_LABELS[locale]
+            portal, close, _, _ = PORTAL_LABELS[locale]
             self.update_toolbar()
             self.close_tab_action.setText(close)
-            self.check_action.setText(check)
             from .startup_ui import save_locale
             save_locale(self.controller.runtime, locale)
             labels = {"zh-CN": ["SJTU选课助手", "学校教学信息服务网", "学校登录"],
@@ -486,7 +498,7 @@ class DesktopWindow(QMainWindow):
         view = self.tabs.currentWidget()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
             if view is self.school:
-                if self.controller.activity in {"monitor", "catalog"}:
+                if self.controller.activity in {"monitor", "catalog", "session"}:
                     return
                 self.follow_login = False
                 self.controller.stop()
@@ -495,7 +507,7 @@ class DesktopWindow(QMainWindow):
     def school_reload(self):
         view = self.tabs.currentWidget()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
-            if view is self.school and self.controller.activity in {"monitor", "catalog"}:
+            if view is self.school and self.controller.activity in {"monitor", "catalog", "session"}:
                 return
             if view is self.school and is_selection_url(view.url().toString()):
                 with self.controller.lock:

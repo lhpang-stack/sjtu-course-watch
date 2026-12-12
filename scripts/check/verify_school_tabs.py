@@ -153,6 +153,7 @@ def check_tabs(window, controller):
     print("PASS visible alert shortcut preserves the school page and requires acknowledgement")
     manual.setHtml("<p>模拟教学信息服务网</p>", QUrl(PORTAL_URL))
     settle()
+    controller.school_retry_at = controller.monotonic() + 725
     for lang, label in (("en","University portal"),
                         ("zh-TW","學校頁面"), ("zh-CN","学校页面")):
         window.dashboard.page().runJavaScript("SJTUI18n.change('" + lang + "')")
@@ -160,9 +161,34 @@ def check_tabs(window, controller):
         window.sync_shell()
         settle(.3)
         assert window.tabs.tabText(window.tabs.currentIndex()) == label
+        assert not window.check_action.isEnabled() and window.reload_action.isEnabled()
+        prefix = {"zh-CN":"等待检查", "zh-TW":"等待檢查", "en":"Wait"}[lang]
+        assert window.check_action.text().startswith(prefix + " 00:12:")
+        window.check_action.trigger()
+        assert controller.activity=="idle" and not controller.pending
+    window.tabs.setCurrentWidget(window.school)
+    window.update_toolbar()
+    assert not window.reload_action.isEnabled() and not window.check_action.isEnabled()
+    controller.school_retry_at = controller.monotonic()
+    window.update_toolbar()
+    assert window.check_action.isEnabled() and window.reload_action.isEnabled()
+    assert window.check_action.text()=="检查选课状态"
+    window.tabs.setCurrentWidget(manual)
+    print("PASS trilingual toolbar wait expires without requesting school data")
     assert window.check_action.isEnabled()
     window.check_action.trigger()
     assert controller.activity == "session" and not controller.running
+    window.tabs.setCurrentWidget(window.school)
+    window.update_toolbar()
+    assert not window.reload_action.isEnabled() and not window.check_action.isEnabled()
+    assert window.check_action.text()=="正在检查…"
+    with patch.object(window.school, "reload") as reload:
+        window.school_reload()
+        window.school_back()
+        reload.assert_not_called()
+    assert controller.activity=="session"
+    window.tabs.setCurrentWidget(manual)
+    print("PASS checking locks reader navigation without cancelling the session")
     # Hold the main reader navigation while a manual tab changes the shared login.
     for url in ("https://jaccount.sjtu.edu.cn/login?private=never-display", PORTAL_URL):
         with patch.object(window.school, "setUrl"):
