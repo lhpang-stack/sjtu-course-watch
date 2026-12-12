@@ -17,6 +17,32 @@ class SessionTests(unittest.TestCase):
   self.c.check_session();self.c.tick();return self.c.pending['id']
  def result(self,**extra):
   return {'id':self.c.pending['id'],'context':CONTEXT,'observations':[],'errors':[],'completionReason':'complete',**extra}
+ def test_outside_period_preserves_queue_and_never_retries_or_alarms(self):
+  self.check()
+  late=self.result()
+  self.assertTrue(self.c.receive_result(self.p,self.result(errors=[{'kind':'outside_period'}])))
+  self.assertFalse(self.c.receive_result(self.p,late))
+  self.assertEqual(self.c.session['status'],'outside_period')
+  self.assertIsNone(self.c.session['contextKey'])
+  self.assertEqual(self.c.targets['resolvedCount'],1)
+  self.assertEqual(self.c.catalog.status,'complete')
+  self.assertIsNone(self.c.last_error)
+  with self.assertRaises(ValueError): self.c.sync_catalog()
+  with self.assertRaises(ValueError): self.c.start()
+  self.clock.advance(90);self.c.heartbeat(self.p);self.c.tick()
+  self.assertIsNone(self.c.pending)
+  self.check();self.c.receive_result(self.p,self.result())
+  self.c.start();self.c.tick()
+  self.c.receive_result(self.p,self.result(errors=[{'kind':'outside_period'}], observations=[row()]))
+  self.assertFalse(self.c.running);self.assertFalse(self.c.alarm['active'])
+  self.assertEqual(self.c.targets['resolvedCount'],1)
+  self.assertFalse(self.c.observations)
+ def test_closed_during_refresh_keeps_targets_and_stops(self):
+  self.c.sync_catalog();self.c.tick()
+  self.c.receive_result(self.p,self.result(errors=[{'kind':'outside_period'}]))
+  self.assertEqual(self.c.activity,'idle');self.assertIsNone(self.c.pending)
+  self.assertEqual(self.c.catalog.status,'partial')
+  self.assertEqual(self.c.targets['resolvedCount'],1)
  def test_same_identity_check_reuses_catalog_and_draft_without_monitoring(self):
   old=copy.deepcopy(self.c.catalog.courses);self.check()
   self.assertEqual(self.p.samples()[-1]['config']['mode'],'session')

@@ -172,6 +172,7 @@ function renderCourses(){
 const pages={monitor:['监测中心','','stepMonitor'],records:['运行记录','','stepRecords'],connection:['学校连接','','stepConnect']};
 function navigatePage(){
  const name=(location.hash||'#monitor').slice(1);activePage=Object.hasOwn(pages,name)?name:'monitor';
+ if(state)renderSession(state);
  $('headerMonitorActions').hidden=activePage!=='monitor';
  for(const [id,meta] of Object.entries(pages)){
   $('page-'+id).hidden=id!==activePage;
@@ -185,12 +186,12 @@ function navigatePage(){
 function renderMonitorTargets(){
  if(activePage!=='monitor')return;
  const rows=resolvedRows(),canEdit=editable();
- const key=JSON.stringify([rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule]),canEdit]);
+ const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule]),canEdit]);
  $('queueCount').textContent=rows.length+' 个教学班';
  $('queueHint').textContent=state?.running?'监测期间队列已锁定，停止后可调整。':state?.alarm?.active?'确认提醒后保留队列，可继续调整。':'';
  $('queueHint').hidden=!$('queueHint').textContent;
  if(key===monitorRenderKey)return;monitorRenderKey=key;const scroller=$('monitorTargets'),scroll=scroller.scrollTop||0;scroller.replaceChildren();
- if(!rows.length)text(scroller,'p','当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
+ if(!rows.length)text(scroller,'p',needsSchoolCheck(state)?'确认选课开放并更新课程后，即可添加教学班。':'当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
  for(const row of rows){
   const line=text(scroller,'div','','queueRow');line.setAttribute('role','listitem');
   for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
@@ -201,12 +202,18 @@ function renderMonitorTargets(){
  scroller.scrollTop=scroll;
 }
 
+function needsSchoolCheck(s){
+ return s?.session?.status==='outside_period'||(s?.desktop&&s.session?.status!=='valid');
+}
 function renderCatalog(){
  const catalog=state?.catalog||{},categories=catalog.categories||[],courses=catalog.courses||[],complete=categories.filter(c=>c.complete).length;
  const labels={empty:'尚未读取',syncing:'正在读取',partial:'目录尚不完整',complete:'课程列表已就绪',error:'读取遇到问题'};
  $('catalogStatus').textContent=labels[catalog.status]||'尚未读取';$('catalogStatus').className='pill '+(catalogReady()?'good':['error','partial'].includes(catalog.status)?'bad':'');
- $('syncCatalog').disabled=!state?.connected||!state?.compatible||busy()||catalogPending;
- $('refreshDetails').disabled=busy()||catalogPending;
+ if(needsSchoolCheck(state)&&catalogReady()){
+  $('catalogStatus').textContent='本地缓存';$('catalogStatus').className='pill';
+ }
+ $('syncCatalog').disabled=needsSchoolCheck(state)||!state?.connected||!state?.compatible||busy()||catalogPending;
+ $('refreshDetails').disabled=needsSchoolCheck(state)||busy()||catalogPending;
  $('cancelCatalog').hidden=state?.activity!=='catalog';$('cancelCatalog').disabled=catalogPending;
  if(activePage==='monitor'){renderCategories();renderCourses();renderMonitorTargets();}renderTargetSummary();
 }
@@ -215,12 +222,15 @@ function setProcessState(kind,title){
  $('processPanel').setAttribute('data-state',kind);
  if(kind==='watching'){
   if($('processIcon').getAttribute?.('data-icon')!=='eye')$('processIcon').innerHTML='<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="26" height="19" rx="3"/><path d="M12 28h8M16 23v5"/><path d="M8 13.5s3-4.5 8-4.5 8 4.5 8 4.5-3 4.5-8 4.5-8-4.5-8-4.5Z"/><circle cx="16" cy="13.5" r="2.2"/><path class="monitorScan" d="M6 7h20"/></svg>';
+ }else if(kind==='waiting'){
+  if($('processIcon').getAttribute?.('data-icon')!=='waiting')$('processIcon').innerHTML='<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 8v8l6 3"/></svg>';
  }else $('processIcon').textContent={ready:'✓',error:'!',idle:'?'}[kind];
  $('processIcon').setAttribute('data-icon',kind==='watching'?'eye':kind);
  if(title)$('processTitle').textContent=title;
 }
 function processState(s,ready){
  if(!s)return 'idle';
+ if(ready&&s.session?.status==='outside_period')return 'waiting';
  const error=s.lastError,resumed=error&&s.recovery?.errorAt===error.at&&s.recovery?.readingResumedAt>=error.at;
  if(s.authPaused||['expired','identity_error','upgrade_required','connection_error','context_changed'].includes(s.session?.status)||s.catalog?.error||(!ready&&(s.connected||s.running||s.catalog?.status==='complete'))||(error&&!resumed)||(ready&&s.catalog?.status==='complete'&&s.session?.status==='unknown'))return 'error';
  if(s.activity==='alert'||s.running)return 'watching';
@@ -231,7 +241,11 @@ function renderScanStatus(s,ready){
  const error=s.lastError,message=typeof error==='string'?error:error?.message||'查询遇到异常',recovery=s.recovery||{};
  const resumed=error&&recovery.errorAt===error.at&&recovery.readingResumedAt>=error.at;
  let status='准备就绪',detail='选择监测对象后，点击开始。';
- if(!ready){status=s.running?'连接中断':'等待连接';detail=s.connected?'请在 Chrome 扩展管理页重新加载选课助手。':'请先连接浏览器组件。';}
+ if(!ready&&s.desktop){status='内置查询器未连接';detail='请重新启动应用。';}
+ else if(!ready){status=s.running?'连接中断':'等待连接';detail=s.connected?'请在 Chrome 扩展管理页重新加载选课助手。':'请先连接浏览器组件。';}
+ else if(s.session?.status==='outside_period'){status='当前不在选课阶段';detail='开放后请重新检查。等待期间可以调整设置和测试提醒。';}
+ else if(s.desktop&&s.session?.status==='unknown'&&s.activity==='idle'){status='连接教学信息服务网';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
+ else if(s.desktop&&s.session?.status==='expired'){status='需要学校登录';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
  else if(s.session?.status==='context_changed'){status='需要更新课程目录';detail=s.session?.message||'账号或选课轮次已变化，请重新读取个人课程目录。';}
  else if(s.authPaused||s.session?.status==='expired'){status='等待重新登录';detail=(s.session?.message||message)+' '+LOGIN_RECOVERY;}
  else if(s.activity==='session'){status='正在检查学校连接';detail='确认登录与选课阶段，不更新课程仓库。';}
@@ -254,6 +268,10 @@ function renderScanStatus(s,ready){
  if(pending){
   $('sampleState').textContent=[categories,scanSteps[step?.step]||'查询中',(pending.accepted_rows||0)+' 条结果',Math.floor(pending.elapsedSeconds||0)+' 秒'].filter(Boolean).join(' · ');
  }else{
+  if(s.session?.status==='outside_period'){
+   $('sampleState').textContent='已暂停学校查询，开放后请重新检查。';
+   return;
+  }
   const parts=[cycle?'查询结束':'暂无查询'];
   if(cycle){parts.push(time(cycle.at),(scope.categories||[]).join('、'),(cycle.uniqueTargets??cycle.acceptedRows??0)+' 个教学班');}
   if((s.running||s.activity==='catalog')&&s.retryInSeconds>0)parts.push(Math.ceil(s.retryInSeconds)+' 秒后继续');
@@ -265,16 +283,31 @@ function renderSession(s){
  for(const id of ['pairingGuide','extensionPathRow','pairingTokenRow','connectionBrowserLoginStep'])$(id).hidden=native;
  const firstStep=$('connectionLoginStep');
  if(firstStep)firstStep.textContent=native?'点击“连接学校”，在应用内完成学校登录。':'安装浏览器扩展，填写下方配对码。';
- const session=s.session||{},labels={unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
+ const session=s.session||{},labels={outside_period:'当前不在选课阶段',unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
  $('connectionTitle').textContent=labels[session.status]||'等待检查';
  $('connectionDetail').textContent=[session.message,session.status==='expired'?LOGIN_RECOVERY:''].filter(Boolean).join(' ')||LOGIN_RECOVERY;
+ const outside=session.status==='outside_period',confirmed=session.status==='valid';
+ $('sessionCard').hidden=!native;
+ $('processPanel').hidden=native&&activePage==='connection'&&!s.running&&!s.alarm?.active&&s.activity==='idle';
+ $('loginState').textContent=confirmed?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
+ $('periodState').textContent=outside?'当前不在选课阶段':confirmed?s.catalog?.context?.round||'已开放':'待确认';
+ $('checkedTime').textContent=time(session.checkedAt);
+ $('returnStep').textContent=native?'返回自主选课页后，应用会自动检查。若页面没有更新，请重新检查。':'返回此页再次点击连接按钮，确认学号、学期与选课阶段。';
+ if(native){
+  if(outside)$('connectionTitle').textContent='已连接教学信息服务网';
+  firstStep.textContent='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';
+  if(session.status==='expired'||session.status==='unknown')$('connectionDetail').textContent=firstStep.textContent;
+ }
  const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;
- $('checkSession').textContent=s.activity==='session'?'正在检查…':session.status==='valid'?'检查连接':'连接学校';$('cancelSession').hidden=s.activity!=='session';
- const context=s.catalog?.context||{};
+ $('checkSession').textContent=s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=s.activity!=='session';
+ $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;
+ $('schoolAction').textContent=$('checkSession').textContent;
+ $('processDetail').hidden=!native||activePage==='connection';
+ const context=confirmed?s.catalog?.context||{}:{};
  $('accountBadge').textContent=context.accountLabel?context.accountLabel.replace(/^(.{3})[•*]+(.{3})$/,'$1*****$2'):'待确认';
  $('termBadge').textContent=context.term||'待确认';
- $('roundBadge').textContent=context.round||'待确认';
+ $('roundBadge').textContent=outside?'未开放':context.round||'待确认';
 
 }
 let timerReceivedAt=0;
@@ -320,7 +353,7 @@ async function refresh(force=false){
  const request=++refreshRequest,generation=stateGeneration,controller=new AbortController(),pending={controller,request};activeRefresh=pending;
  const timeout=setTimeout(()=>controller.abort(),8000);
  try{const r=await fetch('/api/state'+(state?.catalogVersion?'?catalogVersion='+encodeURIComponent(state.catalogVersion):''),{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('本机程序响应异常');const snapshot=await r.json();if(quitting||request!==refreshRequest||generation!==stateGeneration)return;render(snapshot);}
- catch(e){if(quitting||request!==refreshRequest||generation!==stateGeneration)return;failures++;if(state?.alarm)syncBrowserSound(state.alarm,true);document.body.classList.add('offline');$('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';$('status').textContent='监测状态待确认';setProcessState('error','本机程序连接中断');$('statusDetail').textContent='暂时无法读取本机状态，正在自动重试。';$('start').disabled=true;$('syncCatalog').disabled=true;if(failures===3){$('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';$('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';$('alarmKind').textContent='连接故障';}}
+ catch(e){if(quitting||request!==refreshRequest||generation!==stateGeneration)return;failures++;if(state?.alarm)syncBrowserSound(state.alarm,true);document.body.classList.add('offline');$('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';$('status').textContent='监测状态待确认';setProcessState('error','本机程序连接中断');$('processPanel').hidden=false;$('schoolAction').hidden=true;$('checkSession').disabled=true;$('statusDetail').textContent='暂时无法读取本机状态，正在自动重试。';$('start').disabled=true;$('syncCatalog').disabled=true;if(failures===3){$('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';$('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';$('alarmKind').textContent='连接故障';}}
  finally{clearTimeout(timeout);if(activeRefresh===pending)activeRefresh=null;}
 }
 async function act(path,data={},quiet=false){
@@ -351,11 +384,11 @@ async function startMonitoring(){
 }
 async function syncCatalog(){
  if(intervalDirty){await saveInterval();if(intervalDirty)return;}
- if(catalogPending||busy()||!state?.connected||!state?.compatible)return;
+ if(needsSchoolCheck(state)||catalogPending||busy()||!state?.connected||!state?.compatible)return;
  catalogPending=true;renderCatalog();try{const result=await act('catalog/sync', $('refreshDetails').checked?{refreshDetails:true}:{});if(result){catalogPage=0;}}finally{catalogPending=false;if(state&&!quitting)renderCatalog();}
 }
 $('cancelSession').onclick=()=>act('stop');
-$('checkSession').onclick=()=>act('session/check',{action:state?.session?.status==='valid'?'check':'open'});
+$('schoolAction').onclick=$('checkSession').onclick=()=>act('session/check',{action:['valid','outside_period'].includes(state?.session?.status)?'check':'open'});
 $('confirmRefresh').onclick=confirmRefresh;$('refreshDialog').addEventListener('cancel',event=>{event.preventDefault();$('confirmStatus').textContent='请点击确认收到，以停止响铃并关闭本轮提醒。';});
 
 window.addEventListener('hashchange',navigatePage);

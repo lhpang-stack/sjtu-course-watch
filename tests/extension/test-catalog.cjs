@@ -41,6 +41,11 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
   account.value = 'synthetic-account-1234'; body.innerText = '2026-2027 学年 1 学期 第四轮 （选课时间：fixture）';
   assert.notEqual((await readContext(operation)).key, first.key, 'A changed round invalidates old course targets');
   account.value = '';
+  body.innerText = '缴费 查询 重置条件 对不起，当前不属于选课阶段，如有需要，请与管理员联系！';
+  await assert.rejects(readContext(operation), error => error.kind === 'outside_period');
+  body.innerText += ' 请重新登录';
+  await assert.rejects(readContext(operation), error => error.kind === 'auth');
+  body.innerText = '';
   await assert.rejects(readContext(operation), error => error.kind === 'identity');
   account.value = 'fixture'; body.innerText = '登录';
   await assert.rejects(readContext(operation), error => error.kind === 'identity');

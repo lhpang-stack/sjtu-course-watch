@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const failure = message => Object.assign(new Error(message), {kind: 'dom'});
-  const fatal = e => ['budget','busy','context','auth','rate_limit','network'].includes(e.kind);
+  const fatal = e => ['budget','busy','context','auth','outside_period','rate_limit','network'].includes(e.kind);
   function create(categories) {
     return {categories, completed: new Set(), cursor: 0, states: new Map(categories.map(c => [c.taskKey || c.id, {
       next: 1, seen: new Set(), page: null, buffer: [], done: new Set(), failures: new Map(), exhausted: false,

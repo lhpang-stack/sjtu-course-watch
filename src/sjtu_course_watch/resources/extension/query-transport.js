@@ -23,6 +23,7 @@
       if (controller.signal.aborted) throw failure(signal?.aborted ? 'busy' : 'network', '查询已取消或超时。');
       if (raw.length > 10000000) throw failure('dom', '学校查询响应超出允许大小。');
       if (/(?:登录|会话|session).{0,12}(?:过期|失效|超时)|请.{0,6}重新登录|<input[^>]+type=["']password/i.test(raw)) throw failure('auth', '学校会话已失效，请重新登录。');
+      if (/当前不属于选课阶段/.test(raw)) throw failure('outside_period', '当前不在选课阶段');
       if (kind === 'category') return raw;
       try { return JSON.parse(raw); } catch { throw failure('dom', '学校返回了非预期内容，未将其视为空结果。'); }
     } catch (e) {

@@ -47,6 +47,10 @@
     }
     const captcha = Array.from(document.querySelectorAll('input')).find(input => visible(input) && /验证码/.test((input.placeholder || '') + (input.getAttribute('aria-label') || '')));
     if (captcha) throw fail('auth', '网站要求验证码，请手动完成验证后继续监测。');
+    // A closed window is a normal response, even when identity fields are absent.
+    if (pageRole() === 'selection' && /当前不属于选课阶段/.test((notices + pageText).replace(/\s/g, ''))) {
+      throw fail('outside_period', '当前不在选课阶段');
+    }
     if (!pageRole()) throw fail('auth', '监测页已离开课程页面，请检查登录。');
   }
   function checkOperation(operation) {

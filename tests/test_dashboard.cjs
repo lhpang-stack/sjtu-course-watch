@@ -577,6 +577,23 @@ test('language menu supports keyboard dismissal and does not call the server',as
  h.get('languageSettingOptions').children[0].onkeydown({key:'Escape',preventDefault(){}});
  assert.equal(h.get('languageSettingOptions').hidden,true);assert.ok(h.get('languageSettingButton').focusCalls);assert.equal(h.requests.length,n);
 });
+test('desktop outside period keeps local preferences and offers a fresh check without claiming identity',async()=>{
+ const h=await harness();
+ await h.render({active:false},{desktop:true,running:false,activity:'idle',session:{status:'outside_period',checkedAt:998}});
+ assert.equal(h.get('processPanel')['data-state'],'waiting');
+ assert.equal(h.get('accountBadge').textContent,'待确认');
+ assert.equal(h.get('termBadge').textContent,'待确认');
+ assert.equal(h.get('periodState').textContent,'当前不在选课阶段');
+ assert.equal(h.get('schoolAction').textContent,'重新检查');
+ assert.equal(h.get('start').disabled,true);
+ assert.equal(h.get('syncCatalog').disabled,true);
+ assert.equal(h.get('testSound').disabled,false);
+ assert.doesNotMatch(h.get('sampleState').textContent,/0 个教学班/);
+ await h.get('schoolAction').onclick();
+ assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/session/check').at(-1).body).action,'check');
+ await h.render({active:false},{session:{status:'valid'}});
+ assert.equal(h.get('syncCatalog').disabled,false);
+});
 (async()=>{
   let failures=0;
   for(const {name,fn} of tests){try{await fn();console.log('PASS',name);}catch(error){failures++;console.log('FAIL',name,'--',error.message);}}

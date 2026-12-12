@@ -46,6 +46,10 @@ class ReaderChannel(QObject):
                 self.host.school.url().toString())
         except (ValueError, TypeError, KeyError) as error:
             answer = {"ok": False, "kind": "network", "message": str(error)[:200]}
+        if answer.get("ok") and envelope["message"].get("type") == "sample_result" and self.host.follow_login:
+            self.host.follow_login = False
+            if self.host.controller.session["status"] in {"valid", "outside_period"}:
+                self.host.tabs.setCurrentWidget(self.host.dashboard)
         self.answered.emit(json.dumps({"request": request, "value": answer}, ensure_ascii=False))
 
 
@@ -78,6 +82,8 @@ class SchoolPage(QWebEnginePage):
         self.host.tabs.addTab(view, "学校登录")
         self.host.tabs.setCurrentWidget(view)
         self.host.extra_views.append(view)
+        page.windowCloseRequested.connect(lambda: self.host.close_login_popup(view))
+        page.loadFinished.connect(lambda ok: self.host.login_popup_loaded(view, ok))
         return page
 
 
@@ -98,6 +104,12 @@ class DesktopController(ProductController):
         self.translator = OfflineTranslator()
         if isinstance(self.notifier, NativeAlarm):
             self.notifier.notification_formatter = self.format_notification
+
+    def sync_catalog(self, refresh_details=False):
+        with self.lock:
+            if self.session["status"] != "valid":
+                raise ValueError("请先连接学校，确认当前选课阶段。")
+            super().sync_catalog(refresh_details)
 
     def format_notification(self, title, message):
         from .startup_ui import read_locale
@@ -135,6 +147,9 @@ class DesktopWindow(QMainWindow):
         self.command.received.connect(self.dispatch)
         self.active = None
         self.school_failed = False
+        self.waiting_navigation = False
+        self.follow_login = False
+        self.portal_redirected = False
         self.wait_started = 0
         self.extra_views = []
         self.setWindowTitle("SJTU选课助手")
@@ -167,6 +182,7 @@ class DesktopWindow(QMainWindow):
         self.school = QWebEngineView(self)
         self.school.setPage(SchoolPage(self.school_profile, self))
         self.school.urlChanged.connect(self.show_school_origin)
+        self.school.loadStarted.connect(self.school_navigating)
         self.school.page().loadingChanged.connect(self.school_loading)
         self.school.page().renderProcessTerminated.connect(self.school_crashed)
         self.tabs.addTab(self.school, "学校教学信息服务网")
@@ -221,7 +237,7 @@ class DesktopWindow(QMainWindow):
             self.reload_action.setText(toolbar_labels[1])
             background, surface, text, muted, border = ("#141922", "#202936", "#edf3ff", "#adbbcf", "#364356") if dark else ("#f5f7fb", "#ffffff", "#202b3e", "#68778e", "#dbe2ed")
             self.setStyleSheet(f"QMainWindow, QTabWidget {{background:{background};}} QToolBar {{background:{surface};color:{text};border:0;border-bottom:1px solid {border};padding:6px;}} QToolButton {{color:{text};padding:6px 12px;}} QLabel {{color:{muted};}} QTabWidget::pane {{border:0;}} QTabBar::tab {{background:{background};color:{muted};padding:12px 22px;border:0;border-bottom:2px solid transparent;}} QTabBar::tab:selected {{background:{surface};color:{text};border-bottom-color:#718cbd;}} QTabBar::tab:hover {{color:{text};}}")
-        self.dashboard.page().runJavaScript("JSON.stringify([globalThis.SJTUI18n?.locale()||'zh-CN',document.body.classList.contains('darkTheme')])", update)
+        self.dashboard.page().runJavaScript("JSON.stringify([globalThis.SJTUI18n?.locale()||'zh-CN',!!document.body?.classList.contains('darkTheme')])", update)
 
     def show_school_origin(self, *args):
         view = self.tabs.currentWidget()
@@ -233,15 +249,45 @@ class DesktopWindow(QMainWindow):
             self.origin_label.setText(origin)
             self.back_action.setEnabled(view.history().canGoBack())
 
+    def close_login_popup(self, view):
+        if view not in self.extra_views:
+            return
+        self.extra_views.remove(view)
+        self.tabs.removeTab(self.tabs.indexOf(view))
+        view.page().deleteLater()
+        view.deleteLater()
+
+    def login_popup_loaded(self, view, ok):
+        if not ok or not self.follow_login or view not in self.extra_views:
+            return
+        # Popups share the ephemeral school profile. Only the main school
+        # view owns a reader, so never transfer a redirect URL or credentials.
+        url = view.url()
+        home = (url.scheme() == "https" and url.host() == "i.sjtu.edu.cn"
+                and url.port(443) == 443 and url.path() == "/xtgl/index_initMenu.html")
+        if not home and not is_selection_url(url.toString()):
+            return
+        if not self.school.page().isLoading() and not is_selection_url(self.school.url().toString()):
+            self.waiting_navigation = True
+            self.school.setUrl(QUrl(SELECTION_URL))
+        self.tabs.setCurrentWidget(self.school)
+        self.close_login_popup(view)
+
     def school_back(self):
         view = self.tabs.currentWidget()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
+            self.follow_login = False
             self.controller.stop()
             view.back()
 
     def school_reload(self):
         view = self.tabs.currentWidget()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
+            if view is self.school and is_selection_url(view.url().toString()):
+                with self.controller.lock:
+                    if self.controller.activity == "idle" and not self.controller.alarm["active"]:
+                        self.controller.check_session()
+                        return
             self.controller.stop()
             view.reload()
 
@@ -250,25 +296,35 @@ class DesktopWindow(QMainWindow):
         if message["type"] == "ping":
             self.controller.heartbeat(self.peer)
         elif message["type"] == "cancel":
+            self.follow_login = False
             self.school.page().runJavaScript(
                 f"globalThis.SJTUDesktopReader?.cancel({json.dumps(message['id'])})", WORLD)
             if self.active and self.active["id"] == message["id"]:
                 self.active = None
                 self.ready_timer.stop()
         elif message["type"] == "sample":
+            with self.controller.lock:
+                if not self.controller.pending or self.controller.pending["id"] != message["id"]:
+                    return
             self.active = message
             self.wait_started = time.monotonic()
             config = message["config"]
-            if config["mode"] == "session" and config.get("sessionAction") == "open":
-                self.tabs.setCurrentWidget(self.school)
-                if self.school_failed or not is_selection_url(self.school.url().toString()):
-                    self.school_failed = False
-                    self.school.setUrl(QUrl(SELECTION_URL))
+            self.waiting_navigation = False
+            if config["mode"] == "session" and config.get("sessionAction") != "inspect":
+                # Explicit checks need a fresh document, including across opening time.
+                self.follow_login = True
+                self.portal_redirected = False
+                self.waiting_navigation = True
+                self.school_failed = False
+                if config.get("sessionAction") == "open":
+                    self.tabs.setCurrentWidget(self.school)
+                self.school.setUrl(QUrl(SELECTION_URL))
             self.ready_timer.start()
             self.check_ready()
 
     def fail_school_query(self, message):
         self.school_failed = True
+        self.follow_login = False
         self.ready_timer.stop()
         self.active = None
         with self.controller.lock:
@@ -278,6 +334,17 @@ class DesktopWindow(QMainWindow):
             self.controller.receive_result(self.peer, {"type": "sample_result", "id": query_id,
                 "observations": [], "errors": [{"id": "*", "kind": "network", "message": message}]})
 
+    def school_navigating(self):
+        # A user navigation replaces the document that supplied the last
+        # context. Never keep showing a verified identity from a previous page.
+        with self.controller.lock:
+            if self.controller.activity in {"monitor", "catalog"}:
+                self.controller.stop()
+            if self.controller.activity == "idle" and self.controller.session["status"] == "valid":
+                self.controller.session.update(status="unknown", contextKey=None,
+                    message="请先连接学校，确认当前选课阶段。")
+                self.controller.observations.clear()
+
     def school_loading(self, information):
         # Aborted navigations are normal during school login redirects.
         if (information.status() == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus
@@ -285,6 +352,28 @@ class DesktopWindow(QMainWindow):
             self.fail_school_query("学校页面未能打开，请检查网络或系统代理后重新连接。")
         elif information.status() == QWebEngineLoadingInfo.LoadStatus.LoadSucceededStatus:
             self.school_failed = False
+            self.waiting_navigation = False
+            url = self.school.url()
+            if not is_selection_url(url.toString()):
+                # Some jAccount flows return to the portal home first. Never
+                # redirect arbitrary pages or loop if the portal refuses entry.
+                if (self.follow_login and not self.portal_redirected and url.scheme() == "https"
+                        and url.host() == "i.sjtu.edu.cn" and url.port(443) == 443
+                        and url.path() == "/xtgl/index_initMenu.html"):
+                    self.portal_redirected = self.waiting_navigation = True
+                    self.school.setUrl(QUrl(SELECTION_URL))
+                    return
+                if self.active and self.active["config"]["mode"] == "session":
+                    self.tabs.setCurrentWidget(self.school)
+                return
+            # A normal jAccount sign-in may outlast the initial check. Inspect
+            # the returned page once, without reopening it or starting a scan.
+            with self.controller.lock:
+                if (self.follow_login and not self.active and not self.controller.pending
+                        and self.controller.activity == "idle" and not self.controller.alarm["active"]
+                        and self.controller.session["status"] == "expired"):
+                    self.controller.check_session()
+                    self.controller.session_action = "inspect"
 
     def school_crashed(self, status, code):
         self.fail_school_query("内置学校页面已中断，请重新连接学校。")
@@ -294,17 +383,21 @@ class DesktopWindow(QMainWindow):
         if not command:
             self.ready_timer.stop()
             return
-        if time.monotonic() - self.wait_started > 18:
+        if time.monotonic() - self.wait_started > 50:
+            if self.waiting_navigation or is_selection_url(self.school.url().toString()):
+                self.fail_school_query("学校页面加载超时，请检查网络后重试。")
+                return
             self.ready_timer.stop()
             self.active = None
             self.controller.receive_result(self.peer, {"type": "sample_result", "id": command["id"],
                 "observations": [], "errors": [{"id": "*", "kind": "auth",
                     "message": "请在应用内完成学校登录，再检查连接。"}], "workPage": {"state": "login"}})
             return
-        if not is_selection_url(self.school.url().toString()):
+        if self.waiting_navigation or self.school.page().isLoading() or not is_selection_url(self.school.url().toString()):
             return
         def ready(result):
-            if self.active is not command or result is not True:
+            if (self.active is not command or result is not True or self.school.page().isLoading()
+                    or not is_selection_url(self.school.url().toString())):
                 return
             self.ready_timer.stop()
             self.active = None

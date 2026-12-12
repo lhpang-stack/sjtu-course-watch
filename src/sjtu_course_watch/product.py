@@ -162,9 +162,36 @@ class ProductController(Controller):
         self.running = False
         return True
 
+    def _outside_period(self):
+        """No identity proof, no new readings and no automatic retry."""
+        if self.activity == "catalog":
+            self.catalog.status = "partial"
+            self.catalog_run_id = None
+            try:
+                self._persist_catalog()
+            except OSError:
+                self.storage_error = "本机目录无法保存，请检查用户数据目录的权限与可用空间。"
+        self._finish_cycle("cancelled" if self.activity == "monitor" else "complete",
+                           "outside_period", self.activity != "session")
+        self.pending = None
+        self._finish_monitor_timer()
+        self.activity = "idle"
+        self.running = self.auth_paused = False
+        self.failures = 0
+        self.last_error = None
+        self.observations.clear()
+        self.work_page = {"state": "selection"}
+        self.session = {"status": "outside_period", "checkedAt": self.clock(), "contextKey": None,
+                        "message": "学校页面显示当前不在选课阶段。开放后请重新检查，课程库和队列已保留。"}
+        self._event({"kind": "school", "title": "当前不在选课阶段",
+                     "message": "已暂停学校查询，开放后请重新检查。"})
+        return True
+
     def sync_catalog(self, refresh_details=False):
         with self.lock:
             self._ready()
+            if self.session["status"] == "outside_period":
+                raise ValueError("当前不在选课阶段，开放后请重新检查。")
             if self.activity in {"catalog", "monitor", "session"}:
                 raise ValueError("请先停止当前读取或监测")
             self._cancel_pending()
@@ -429,10 +456,13 @@ class ProductController(Controller):
                 self._failure("network", "收到超过本轮时限的旧数据，已丢弃；将重新读取。")
                 self.next_sample = self.monotonic() + min(300, 15 * 2 ** min(self.failures, 4))
                 return False
+            errors = self._errors(message)
+            if (final and any(e.get("kind") == "outside_period" for e in errors)
+                    and not any(e.get("kind") == "auth" for e in errors)):
+                return self._outside_period()
             if self.activity == "session":
                 return self._session_result(message) if final else True
             self._accept_progress_metadata(message)
-            errors = self._errors(message)
             if self._auth_error(errors):
                 return True
             try:

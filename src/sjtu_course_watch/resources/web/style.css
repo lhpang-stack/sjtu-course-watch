@@ -64,3 +64,14 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface)
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.monitorScan{transform:translateY(7px)}}
 .monitorQueue,.queueHeader{min-width:866px}.queueCard:has(.monitorQueue .emptyState) .monitorQueue{min-width:0}.queueCard:has(.monitorQueue .emptyState) .queueHeader{display:none}
 .queueRow .courseDetailsButton{margin:0;font-size:11px;padding:8px}
+
+/* School session and enrollment window are independent. */
+#processPanel[data-state=waiting]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line)}
+#processDetail{margin:5px 0 0;line-height:1.55;font-size:13px;font-weight:400}
+#schoolAction{margin-left:auto;flex-shrink:0}
+.schoolSession{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.schoolSession div{display:grid;gap:7px;align-content:start}
+.schoolSession span,.schoolSession p{color:var(--muted);font-size:13px}
+.schoolSession strong{font-size:16px;overflow-wrap:anywhere}
+.schoolSession p{margin:0;grid-column:1/-1;border-top:1px solid var(--line);padding-top:15px;line-height:1.6}
+@media(max-width:720px){.schoolSession{grid-template-columns:1fr}.processPanel{flex-wrap:wrap}#schoolAction{margin-left:0}}
