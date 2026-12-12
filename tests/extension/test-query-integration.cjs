@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function harness({stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
+function harness({overlap=false,stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
  const messages=[],requests=[];let listener;
  const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
  const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
@@ -17,7 +17,11 @@ function harness({stall=false,missingTabReads=0,afterPublish=null,beforePublish=
  const fetcher=async(url,options)=>{
   requests.push({url,params:Object.fromEntries(new URLSearchParams(options.body))});
   if(stall)return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Error('aborted'))));
-  const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):'<input>';
+  const rows=overlap?[row,{...row,jxb_id:'UNSELECTED',jxbmc:'TEST101-02'},
+   {...row,kch_id:'OTHER',jxb_id:'TARGET2',kcrow:'2',kch:'TEST1010',jxbmc:'TEST1010-01'}]:[row];
+  const course=requests.at(-1).params.kch_id;
+  const details=rows.filter(r=>r.kch_id===course).map(r=>({...detail,jxb_id:r.jxb_id}));
+  const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:rows}):url.includes('WithKch')?JSON.stringify(details):'<input>';
   return {ok:true,status:200,text:async()=>data};
  };
  const context=vm.createContext({document,location:{hostname:'i.sjtu.edu.cn',pathname:'/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
@@ -199,4 +203,24 @@ test('monitor tolerates unrelated tabs but stops before requesting a changed tar
  await new Promise(resolve=>setTimeout(resolve,0));
  const fresh=await h.scan({...monitorConfig,monitorRunId:'new-run'});
  assert.equal(fresh.ok,true,fresh.message);
+});
+
+test('overlapping course searches only request and publish the targets of each task',async()=>{
+ const h=harness({overlap:true});
+ const categoryIds=['tab_kklx_11'];
+ const result=await h.scan({mode:'availability',monitorRunId:'overlap',
+  targets:{categoryIds:[],classIds:['CLASS','TARGET2']},
+  targetCourses:[{id:'CLASS',code:'TEST101',categoryIds},{id:'TARGET2',code:'TEST1010',categoryIds}]});
+ assert.equal(result.ok,true,result.message);
+ const details=h.requests.filter(r=>r.url.includes('WithKch'));
+ assert.deepEqual(details.map(r=>[r.params['filter_list[0]'],r.params.kch_id]),[['TEST101','COURSE'],['TEST1010','OTHER']]);
+ assert.deepEqual(h.messages.flatMap(m=>m.observations||[]).map(r=>r.id),['CLASS','TARGET2']);
+ assert.equal(result.value.scope.rowsSeen,2);
+});
+test('whole-category monitoring still covers every returned teaching class',async()=>{
+ const h=harness({overlap:true});
+ const result=await h.scan(monitorConfig);
+ assert.equal(result.ok,true,result.message);
+ assert.deepEqual(h.messages.flatMap(m=>m.observations||[]).map(r=>r.id),['CLASS','UNSELECTED','TARGET2']);
+ assert.equal(result.value.scope.rowsSeen,3);
 });

@@ -741,6 +741,7 @@
     if (config.expectedContextKey && operation.context.key !== config.expectedContextKey) throw fail('context', '学校账号、学期或轮次已改变，请重新读取目录。');
     const tasks = buildTasks(config, choices);
     const selected = tasks.map(t=>({...t.category, taskKey:t.key, keyword:t.keyword}));
+    const taskTargets = new Map(tasks.map(task=>[task.key,task.targetIds]));
     const runId = catalog ? config.catalogRunId : config.monitorRunId;
     if (!runId) throw fail('context', '缺少本次读取任务标识。');
     // Keep query arguments inside the reader. Ignore unrelated tabs during monitoring.
@@ -797,15 +798,14 @@
     const publish = async(category, records, completed) => {
       await assertContext(operation);
       await setStep(operation,category,'publish');
-      const targets = new Set((config.targets?.classIds || []).map(classId));
-      const all = config.targets?.categoryIds?.includes(category.id);
-      const observations = catalog ? [] : records.filter(r=>all||targets.has(r.id)).map(r=>({
+      const targets = taskTargets.get(category.taskKey);
+      const observations = catalog ? [] : records.filter(r=>targets===null||targets?.has(r.id)).map(r=>({
         id:r.id,code:r.code,name:r.name,className:r.className,selection:r.selection,
         teachers:r.teachers,schedule:r.schedule,location:r.location,
         capacity:r.capacity>0?r.capacity:null,displayState:r.displayState,selectionAt:r.observedAt,
         category:category.label,categoryId:category.id,
       }));
-      for (const row of records) seen.add(row.id);
+      for (const row of catalog ? records : observations) seen.add(row.id);
       categoryNames.add(category.label);
       const chunks=[];let chunk=[],bytes=0;
       for(const item of catalog?records:observations) {
@@ -850,10 +850,9 @@
           return page;
         },
         details:async(category,context,course)=>{
-          if(!catalog && !config.targets.categoryIds.includes(category.id)) {
-            const targets=new Set(config.targets.classIds.map(classId));
-            if(!course.rows.some(r=>targets.has(r.jxb_id)))return [];
-          }
+          // A fuzzy course-code filter can also return another task's selected class.
+          const targets=taskTargets.get(category.taskKey);
+          if(targets!==null && !course.rows.some(r=>targets?.has(r.jxb_id)))return [];
           const params=SJTUQueryContext.detail(context,course);
           if(catalog) {
             const signatures=await Promise.all(course.rows.map(async row=>{
