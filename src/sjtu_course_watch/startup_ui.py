@@ -29,9 +29,11 @@ def save_locale(runtime, value):
         pass  # A preference must not interrupt monitoring.
 
 
-def error_text(runtime, locale, message, connection=False):
+def error_text(runtime, locale, message, connection=False, port=None):
     title, startup, local = MESSAGES.get(locale, MESSAGES['zh-CN'])
     text = local if connection else startup
+    if connection and port is not None:
+        text = connection_hint(locale, port)
     try:
         path = Path(runtime) / 'launch-error.log'
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,3 +42,12 @@ def error_text(runtime, locale, message, connection=False):
     except OSError:
         pass
     return title, text
+
+
+def connection_hint(locale, port):
+    return {
+        "zh-CN": "无法连接已有窗口或使用本机端口 {port}。请先查看已打开的助手。如果正在监测，请保留原窗口。",
+        "zh-TW": "無法連接現有視窗或使用本機連接埠 {port}。請先查看已開啟的助手。若正在監測，請保留原視窗。",
+        "en": "Could not reach the existing window or use local port {port}. Check the open app. Keep it open if monitoring is active.",
+        "fr": "Impossible de joindre la fenêtre existante ou d’utiliser le port local {port}. Vérifiez la fenêtre ouverte. Gardez-la ouverte si la surveillance est active.",
+    }.get(locale, MESSAGES["zh-CN"][2]).format(port=port)

@@ -6,13 +6,15 @@ import threading
 import time
 
 from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot, QCoreApplication, QEvent
-from PySide6.QtNetwork import QNetworkProxyFactory
+from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkProxyFactory
 from PySide6.QtGui import QIcon
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QLabel
 
+from .instance import channel_name, own_runtime
+from .launcher import LaunchError
 from .native_peer import NativePeer, is_selection_url
 from .platform_paths import resource_directory
 from .product import ProductController
@@ -464,29 +466,94 @@ class DesktopWindow(QMainWindow):
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def _activate_existing(name, timeout=6):
+    """Focus only. No tokens, URLs, session data or remote commands."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        client = QLocalSocket()
+        try:
+            client.connectToServer(name)
+            if client.waitForConnected(250):
+                if client.bytesAvailable() or client.waitForReadyRead(1500):
+                    return bytes(client.readAll()) == b"shown"
+        finally:
+            client.abort()
+        time.sleep(.1)
+    return False
+
+
+def _show_existing(window, channel):
+    while channel.hasPendingConnections():
+        client = channel.nextPendingConnection()
+        if window.isMinimized():
+            window.showNormal()
+        else:
+            window.show()
+        window.raise_()
+        window.activateWindow()
+        client.write(b"shown")
+        client.flush()
+        client.disconnectFromServer()
+        client.deleteLater()
+
+
 def run_desktop(runtime, port, no_audio=False):
     application = QApplication.instance() or QApplication([])
     application.setApplicationName("SJTU Course Watch")
+    name = channel_name(runtime)
+    with own_runtime(runtime) as primary:
+        if not primary:
+            if _activate_existing(name):
+                return 0
+            raise LaunchError("已有程序正在使用选课助手数据目录，暂时无法唤回窗口。")
+        # Only the file lock owner may clear a stale local socket after a crash.
+        channel = QLocalServer()
+        channel.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        QLocalServer.removeServer(name)
+        if not channel.listen(name):
+            raise LaunchError("无法建立本机窗口连接。")
+        try:
+            return _run_primary(application, channel, runtime, port, no_audio)
+        finally:
+            channel.close()
+
+
+def _run_primary(application, channel, runtime, port, no_audio):
     QNetworkProxyFactory.setUseSystemConfiguration(True)
-    controller = DesktopController(runtime=runtime, notifier=NativeAlarm(no_audio=no_audio))
-    server = WatchServer(controller, port=port)
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .25}, daemon=True)
-    thread.start()
-    controller.run_scheduler()
-    window = DesktopWindow(controller, server.server_address[1], runtime)
-    # A dashboard quit command also closes the native application.
-    exit_timer = QTimer(window)
-    exit_timer.setInterval(500)
-    exit_timer.timeout.connect(lambda: application.quit() if not thread.is_alive() else None)
-    exit_timer.start()
-    window.show()
+    # Reserve the endpoint before accessing any settings. Never send an HTTP
+    # probe to whatever unrelated process may already be using this port.
     try:
+        server = WatchServer(None, port=port)
+    except OSError as exc:
+        raise LaunchError(f"无法使用本机端口 {port}。") from exc
+    controller = window = thread = notifier = None
+    try:
+        notifier = NativeAlarm(no_audio=no_audio)
+        controller = DesktopController(runtime=runtime, notifier=notifier)
+        server.controller = controller
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .25}, daemon=True)
+        thread.start()
+        controller.run_scheduler()
+        window = DesktopWindow(controller, server.server_address[1], runtime)
+        channel.newConnection.connect(lambda: _show_existing(window, channel))
+        exit_timer = QTimer(window)
+        exit_timer.setInterval(500)
+        exit_timer.timeout.connect(lambda: application.quit() if not thread.is_alive() else None)
+        exit_timer.start()
+        window.show()
+        _show_existing(window, channel)
         return application.exec()
     finally:
-        window.close()
-        window.dispose_pages()
-        application.processEvents()
-        controller.close()
-        server.shutdown()
+        channel.close()
+        if window:
+            window.close()
+            window.dispose_pages()
+            application.processEvents()
+        if controller:
+            controller.close()
+        elif notifier:
+            notifier.close()
+        if thread and thread.is_alive():
+            server.shutdown()
+            thread.join(timeout=3)
         server.server_close()
-        thread.join(timeout=3)

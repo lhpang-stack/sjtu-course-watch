@@ -21,9 +21,17 @@ def check_desktop(binary, archive, directory):
     if not output.exists():
         raise RuntimeError('Native package check produced no report:\n' + log_path.read_text(errors='replace')[-6000:])
     report = json.loads(output.read_text(encoding='utf-8'))
-    Path(archive).with_suffix('.desktop.json').write_text(
-        json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     if result.returncode or not report.get('passed'):
         raise RuntimeError('Native package check failed:\n' + json.dumps(report) + '\n' +
                            log_path.read_text(errors='replace')[-6000:])
+    from verify_desktop_launch import run as verify_launch
+    check = {'name': 'native duplicate activation, settings preservation and restart', 'passed': False}
+    report['checks'].append(check)
+    try:
+        verify_launch(binary)
+        check['passed'] = True
+    finally:
+        report['passed'] = all(item['passed'] for item in report['checks'])
+        Path(archive).with_suffix('.desktop.json').write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     return report

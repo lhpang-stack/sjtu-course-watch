@@ -1296,8 +1296,15 @@ class Handler(BaseHTTPRequestHandler):
 
 class WatchServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Windows SO_REUSEADDR can join an existing listener. Keep this endpoint
+    # exclusive even when an unrelated program already owns the requested port.
+    allow_reuse_address = sys.platform != "win32"
     request_queue_size = 16
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, controller, port=17321, static_root=None):
         self.controller = controller
@@ -1331,13 +1338,22 @@ class WatchServer(ThreadingHTTPServer):
 
 
 def main(argv=None):
-    from .platform_paths import runtime_path, export_extension
-    from .product import ProductController
+    from .platform_paths import runtime_path
     parser = argparse.ArgumentParser(description="交大课程只读观察服务（仅本机）")
     parser.add_argument("--no-audio", action="store_true", help="禁用重复提示音，保留本地状态及系统通知")
     parser.add_argument("--runtime", type=Path, default=runtime_path(), help="本机私有数据目录")
     parser.add_argument("--port", type=int, default=17321, help="本机端口（默认 17321）")
     args = parser.parse_args(argv)
+    from .instance import own_runtime
+    with own_runtime(args.runtime) as primary:
+        if not primary:
+            raise RuntimeError("选课助手正在使用此数据目录。")
+        return _serve(args)
+
+
+def _serve(args):
+    from .platform_paths import export_extension
+    from .product import ProductController
     export_extension(args.runtime)
     def stop_signal(signum, frame):
         raise KeyboardInterrupt

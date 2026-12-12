@@ -160,7 +160,6 @@ def main(argv=None):
         if args.desktop or not (args.serve or args.headless):
             if args.serve or args.headless:
                 parser.error("--desktop cannot be combined with --serve or --headless")
-            probe(args.port)
             from .desktop import run_desktop
             return run_desktop(runtime, args.port, args.no_audio)
         if not args.serve:
@@ -178,12 +177,13 @@ def main(argv=None):
             if not args.headless:
                 open_dashboard(args.port)
         return 0
-    except (LaunchError, OSError, RuntimeError, ImportError) as exc:
+    except (LaunchError, OSError, RuntimeError, ImportError, ValueError) as exc:
         from .startup_ui import error_text, read_locale
         if args.headless or args.serve:
             display_error(str(exc), True)
         else:
-            title, message = error_text(runtime, read_locale(runtime), str(exc), isinstance(exc, LaunchError))
+            title, message = error_text(runtime, read_locale(runtime), str(exc),
+                                        isinstance(exc, LaunchError), port=args.port)
             display_error(message, title=title)
         return 1
 
