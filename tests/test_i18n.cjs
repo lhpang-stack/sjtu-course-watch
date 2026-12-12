@@ -21,4 +21,12 @@ test('Traditional Chinese converts complete course phrases locally',()=>{const h
 test('school course text is never partially translated by UI fragments',()=>{const h=run(),school=h.rootNode.append(new Element('SPAN',{'data-school-text':''})),text=school.append({nodeType:3,nodeValue:'课程查询与运行记录'});h.start();h.api.change('en');assert.equal(text.nodeValue,'课程查询与运行记录');h.api.change('zh-TW');assert.equal(text.nodeValue,'課程查詢與運行記錄');});
 test('native language menu names and course identifiers stay unchanged',()=>{const h=run(),menu=h.rootNode.append(new Element('SELECT',{'data-no-translate':''})),name=menu.append({nodeType:3,nodeValue:'简体中文'}),code=h.node('PHY1262');h.start();h.api.change('en');assert.equal(name.nodeValue,'简体中文');assert.equal(code.nodeValue,'PHY1262');});
 test('locale survives reload, unsupported previous languages fall back safely',()=>{const h=run('fr');h.start();assert.equal(h.api.locale(),'zh-CN');assert.equal(h.storage['sjtu-language'],'zh-CN');h.api.change('en');assert.equal(h.storage['sjtu-language'],'en');const old=run('ja');old.start();assert.equal(old.api.locale(),'zh-CN');old.api.change('de');assert.equal(old.api.locale(),'zh-CN');});
+test('desktop controls work without a course translation model',()=>{
+ const h=run();h.start();h.api.change('en');
+ for(const label of ['管理学校连接','停止监测','连接学校','更新课程列表','同时刷新已有课程详细信息','继续登录','确认并打开选课页 ↗','仅确认，留在助手']){
+  const text=h.api.translate(label);
+  assert.ok(text.trim());assert.doesNotMatch(text,/[一-鿿]/);
+ }
+ assert.equal(h.requests(),0);
+});
 console.log(JSON.stringify({tests:count,passed:count,networkRequests:0}));

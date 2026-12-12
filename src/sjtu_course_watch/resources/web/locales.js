@@ -1,6 +1,11 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "管理学校连接": "Manage connection",
+    "停止监测": "Stop monitoring",
+    "连接学校": "Connect to school",
+    "更新课程列表": "Update course list",
+    "同时刷新已有课程详细信息": "Also refresh existing course details",
     "仅确认，留在助手": "Confirm and stay here",
     "确认并打开选课页 ↗": "Confirm and open enrollment ↗",
     "学校页面要求登录。完成认证后请重新检查选课状态。": "The university portal requires sign-in. Check enrollment again after signing in.",
@@ -300,7 +305,7 @@ globalThis.SJTU_MESSAGES={
     " 请点击“测试弹窗与铃声”启用备用声音。": " Click Test popup and alarm to enable backup audio.",
     "测试提醒": "Test alert",
     "请检查监测状态": "Check monitoring status",
-    "SJTU选课助手": "SJTU Course Assistant",
+    "SJTU选课助手": "SJTU Course Watch",
     "运行事件": "System event",
     "累计 ": "Total ",
     " 次 · 最近 ": " times · Latest ",
@@ -334,7 +339,7 @@ globalThis.SJTU_MESSAGES={
     "退出失败": "Could not quit",
     "程序已关闭": "Application closed",
     "已退出": "Exited",
-    "需要时重新打开“SJTU选课助手”应用。": "Reopen SJTU Course Assistant when needed.",
+    "需要时重新打开“SJTU选课助手”应用。": "Reopen SJTU Course Watch when needed.",
     "切换浅色主题": "Switch to light theme",
     "切换深色主题": "Switch to dark theme",
     "关闭": "Close",
