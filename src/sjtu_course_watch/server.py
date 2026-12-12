@@ -358,8 +358,7 @@ class Controller:
         self.events = []
         self.seen_alerts = set()
         self.acknowledged_refreshes = {}
-        self.alarm = {"active": False, "kind": None, "title": "", "message": "", "at": None,
-                      "snoozedUntil": None, "sounding": False, "nativeSounding": False, "soundError": None}
+        self.alarm = self._empty_alarm()
         self.snooze_deadline = None
         self.closed = threading.Event()
         self.scheduler = None
@@ -387,6 +386,11 @@ class Controller:
 
     def _new_detector(self):
         return Detector(window_seconds=60, stale_seconds=600)
+
+    @staticmethod
+    def _empty_alarm():
+        return {"active": False, "kind": None, "title": "", "message": "", "at": None,
+                      "snoozedUntil": None, "sounding": False, "nativeSounding": False, "soundError": None}
 
     def authenticated(self, token):
         return isinstance(token, str) and len(token) <= 128 and hmac.compare_digest(token, self.token)

@@ -147,7 +147,7 @@ class ProductController(Controller):
             ctx = normalize_context(message.get("context"))
             changed = bool(self.catalog.context and ctx["key"] != self.catalog.context["key"])
             if changed:
-                self._clear_targets()
+                self._reset_context()
                 self.catalog = Catalog()
             self.catalog.context = ctx
             self._persist_catalog()
@@ -240,7 +240,23 @@ class ProductController(Controller):
             if self.activity == "catalog":
                 self.stop()
 
-    def _clear_targets(self):
+    def _reset_context(self):
+        """Drop in-memory course data only after a verified context change."""
+        self.events.clear()
+        self.seen_alerts.clear()
+        self.acknowledged_events.clear()
+        if not self.alarm["active"]:
+            self.alarm = self._empty_alarm()
+        self.last_success = self.last_error = self.last_cycle = None
+        self.recovery = {"errorAt": None, "readingResumedAt": None, "completedAt": None}
+        self.monitor_elapsed = 0.0
+        self.scope = {"categories": [], "rowsSeen": 0, "partial": True}
+        self.catalog_cache = {}
+        self.catalog_cache_context = None
+        self.catalog_progress = {"reused": 0, "fetched": 0}
+        self.catalog_progress_ids.clear()
+        self.state_epoch = secrets.token_hex(8)
+
         self.targets = {"categoryIds": [], "classIds": [], "resolvedCount": 0}
         self.selected_ids = set()
         self.observations = {}
@@ -335,7 +351,7 @@ class ProductController(Controller):
         ctx = normalize_context(value)
         expected = self.catalog.context
         if expected and ctx["key"] != expected["key"] and self.activity == "catalog" and not self.catalog_context_confirmed:
-            self._clear_targets()
+            self._reset_context()
             self.catalog = Catalog()
             self.catalog.begin_refresh()
             expected = None
@@ -343,7 +359,7 @@ class ProductController(Controller):
             self._finish_monitor_timer()
             self.running = False
             self._cancel_pending("context_changed", "failed")
-            self._clear_targets()
+            self._reset_context()
             self.catalog = Catalog()
             self._save_interrupted_catalog()
             self.activity = "idle"

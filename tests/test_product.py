@@ -335,6 +335,54 @@ class ProductTests(unittest.TestCase):
                 self.assertFalse(self.controller.alarm["active"])
                 self.controller.stop()
 
+    def previous_alert(self):
+        self.start()
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
+        event = self.controller.alarm["eventId"]
+        self.controller.acknowledge(event)
+        self.assertIn("测试课程1", json.dumps(self.controller.state(), ensure_ascii=False))
+        return event
+
+    def assert_no_previous_alert(self, event, last_success=None):
+        state = self.controller.state()
+        payload = json.dumps(state, ensure_ascii=False)
+        self.assertNotIn("测试课程1", payload, "prior course leaked into new session")
+        self.assertNotIn(event, payload)
+        self.assertEqual(state["lastSuccess"], last_success)
+        self.assertEqual(state["monitorTimer"]["elapsedSeconds"], 0)
+        self.assertEqual(state["targets"]["resolvedCount"], 0)
+        self.assertEqual(state["observations"], [])
+        self.assertEqual(self.controller.catalog_cache, {})
+
+    def test_session_change_isolates_records_but_rechecking_same_context_keeps_them(self):
+        event = self.previous_alert()
+        for key in (CONTEXT["key"], "2" * 64):
+            self.controller.check_session()
+            self.controller.tick()
+            self.controller.receive_result(self.peer, self.message(context={**CONTEXT, "key": key}))
+            if key == CONTEXT["key"]:
+                self.assertTrue(any(e.get("id") == event for e in self.controller.state()["events"]))
+        self.assert_no_previous_alert(event)
+
+    def test_directory_change_isolates_previous_alert(self):
+        event = self.previous_alert()
+        self.clock.advance(3)
+        self.controller.sync_catalog()
+        self.controller.tick()
+        self.controller.receive_result(self.peer, self.message(
+            context={**CONTEXT, "key": "2" * 64}, catalog=directory([row(3)])))
+        self.assert_no_previous_alert(event, self.clock())
+        self.assertIn(row(3)["id"], self.controller.catalog.courses)
+
+    def test_mid_monitor_change_isolates_alert_but_keeps_new_warning(self):
+        event = self.previous_alert()
+        self.controller.start()
+        self.controller.tick()
+        self.controller.receive_progress(self.peer, self.message(context={**CONTEXT, "key": "2" * 64}))
+        self.assert_no_previous_alert(event)
+        self.assertEqual(self.controller.alarm["kind"], "auth")
+        self.assertTrue(self.controller.alarm["active"])
+
     def test_context_change_discards_catalog_and_stops(self):
         self.start()
         self.controller.receive_progress(self.peer, self.message(context={**CONTEXT, "key": "2" * 64}, observations=[self.observation()]))
