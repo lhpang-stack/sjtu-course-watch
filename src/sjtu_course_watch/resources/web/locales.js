@@ -1,6 +1,10 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "学校网站证书验证失败。请检查系统时间和网络连接后重试。": "The portal certificate could not be verified. Check your system clock and network, then retry.",
+    "无法解析学校网址。请检查网络或系统代理后重试。": "The portal address could not be resolved. Check your network or system proxy and retry.",
+    "学校拒绝了访问。请核对登录状态与选课权限。": "Access denied. Check your sign-in status and enrollment permissions.",
+    "学校提示访问过于频繁，请稍后重新连接。": "The portal is limiting requests. Wait before reconnecting.",
     "旧队列草稿无法清除，请检查本机存储后重试。": "Could not remove the old queue draft. Check local storage and retry.",
     "本轮监测已结束": "Monitoring ended",
     "查看提醒时的教学班": "Classes at the time of the alert",

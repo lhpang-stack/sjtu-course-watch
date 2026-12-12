@@ -87,6 +87,24 @@ def is_login_page(url):
                  (url.host() == "i.sjtu.edu.cn" and "login" in url.path().lower())))
 
 
+def school_load_error(info):
+    # Never expose redirect URLs, request parameters or server-provided text.
+    domains = QWebEngineLoadingInfo.ErrorDomain
+    domain, code = info.errorDomain(), info.errorCode()
+    if domain == domains.CertificateErrorDomain:
+        return "学校网站证书验证失败。请检查系统时间和网络连接后重试。"
+    if domain == domains.DnsErrorDomain:
+        return "无法解析学校网址。请检查网络或系统代理后重试。"
+    if domain == domains.HttpStatusCodeDomain:
+        if code in (401, 403):
+            return "学校拒绝了访问。请核对登录状态与选课权限。"
+        if code == 429:
+            return "学校提示访问过于频繁，请稍后重新连接。"
+        if 500 <= code <= 599:
+            return "学校系统暂不可用，请稍后重新检查。"
+    return "学校页面未能打开，请检查网络或系统代理后重新连接。"
+
+
 class SchoolPage(QWebEnginePage):
     def __init__(self, profile, host, manual=False):
         super().__init__(profile, host)
@@ -459,11 +477,15 @@ class DesktopWindow(QMainWindow):
             self.check_ready()
 
     def fail_school_query(self, message):
+        checking = self.controller.activity == "session" or self.controller.session["status"] == "awaiting_login"
+        self.waiting_navigation = False
         self.school_failed = True
         self.follow_login = False
         self.ready_timer.stop()
         self.active = None
         self.controller.school_interrupted(message)
+        if checking and self.tabs.currentWidget() is self.school:
+            self.tabs.setCurrentWidget(self.dashboard)
 
     def school_navigating(self):
         # A user navigation replaces the document that supplied the last
@@ -481,7 +503,12 @@ class DesktopWindow(QMainWindow):
         # Aborted navigations are normal during school login redirects.
         if (information.status() == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus
                 and information.errorCode() != -3):
-            self.fail_school_query("学校页面未能打开，请检查网络或系统代理后重新连接。")
+            # Cancellation or a previous failure may have already retired this load.
+            with self.controller.lock:
+                if (self.controller.activity == "idle" and not self.follow_login
+                        and self.controller.session["status"] in {"unknown", "connection_error"}):
+                    return
+                self.fail_school_query(school_load_error(information))
         elif information.status() == QWebEngineLoadingInfo.LoadStatus.LoadSucceededStatus:
             self.school_failed = False
             self.waiting_navigation = False

@@ -981,6 +981,36 @@ class WebSocketClient:
         self.socket.close()
 
 
+class ReplyTests(unittest.TestCase):
+    def test_idle_reset_is_ignored_but_processing_reset_is_not(self):
+        from sjtu_course_watch.server import Handler
+        client = object.__new__(Handler)
+        client.rfile = Mock()
+        client.rfile.readline.side_effect = ConnectionResetError()
+        client.handle_one_request()
+        self.assertTrue(client.close_connection)
+        client.rfile.readline.side_effect = None
+        client.rfile.readline.return_value = b"GET / HTTP/1.1\r\n"
+        client.parse_request = Mock(side_effect=ConnectionResetError())
+        with self.assertRaises(ConnectionResetError):
+            client.handle_one_request()
+
+    def test_disconnected_client_does_not_retry_or_hide_other_errors(self):
+        from sjtu_course_watch.server import Handler
+        for error in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            for headers in (True, False):
+                client = Mock(close_connection=False)
+                target = client.end_headers if headers else client.wfile.write
+                target.side_effect = error()
+                Handler._reply(client, 200, {"ok": True})
+                self.assertTrue(client.close_connection)
+                self.assertEqual(client.wfile.write.call_count, 0 if headers else 1)
+        client = Mock(close_connection=False)
+        client.wfile.write.side_effect = OSError("unrelated failure")
+        with self.assertRaisesRegex(OSError, "unrelated failure"):
+            Handler._reply(client, 200, {"ok": True})
+
+
 class HTTPAndBridgeTests(unittest.TestCase):
     def setUp(self):
         self.controller = Controller(notifier=SilentNotifier())

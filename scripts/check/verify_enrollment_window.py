@@ -178,6 +178,29 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         settle()
         window.grab().save(str(output/'welcome.png'))
+        # Real Qt navigation with all external HTTP(S) intercepted locally.
+        controller.check_session("open")
+        controller.tick()
+        wait(lambda: controller.session["status"] == "connection_error")
+        assert window.tabs.currentWidget() is window.dashboard, "Failed login left the error page in front"
+        assert not controller.pending and not controller.running and not controller.alarm["active"]
+        settle()
+        assert window.grab().save(str(output / "connection-failed.png"))
+        print("PASS blocked school navigation returns to the dashboard without starting a query")
+        from unittest.mock import Mock
+        from sjtu_course_watch.desktop import QWebEngineLoadingInfo, school_load_error
+        domains = QWebEngineLoadingInfo.ErrorDomain
+        failure = Mock()
+        failure.status.return_value = QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus
+        for domain, code, phrase in [(domains.CertificateErrorDomain,-202,'证书'),
+                (domains.DnsErrorDomain,-105,'解析'),(domains.HttpStatusCodeDomain,403,'权限'),
+                (domains.HttpStatusCodeDomain,429,'频繁'),(domains.HttpStatusCodeDomain,503,'暂不可用')]:
+            failure.errorDomain.return_value = domain
+            failure.errorCode.return_value = code
+            assert phrase in school_load_error(failure)
+        failure.errorString.assert_not_called()
+        failure.url.assert_not_called()
+        print("PASS DNS, certificate, access, rate and maintenance diagnostics")
         def login_page():
             controller.check_session()
             controller.session_action = 'inspect'
@@ -203,6 +226,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 return result[0] is True
             wait(click)
 
+        dashboard_click('schoolAction', '重新连接')
+        wait(lambda: controller.activity == 'session')
+        assert controller.session_action == 'open'
+        controller.stop()
+        window.school_loading(failure)
+        assert controller.session['status'] == 'unknown'
         login_page()
         login_run = controller.session_run_id
         window.assistant_action.trigger()
@@ -276,6 +305,10 @@ with tempfile.TemporaryDirectory() as tmp:
         test_cycle()
         print('PASS')
     finally:
+        # Do not let a native exit prompt hide a failed assertion in this fixture.
+        controller.stop()
+        if controller.alarm["active"]:
+            controller.acknowledge(controller.alarm.get("eventId") if controller.alarm["kind"] == "availability" else None)
         window.close()
         window.dispose_pages()
         controller.close()

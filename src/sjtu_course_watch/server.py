@@ -1089,6 +1089,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Tokens and request bodies never go into access logs.
 
+    def handle_one_request(self):
+        # A keep-alive client may close while we wait for the next request line.
+        self.raw_requestline = None
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, ConnectionAbortedError):
+            if self.raw_requestline is not None:
+                raise
+            self.close_connection = True
+
     def _local_host(self):
         return self.headers.get("Host") in self.server.allowed_hosts
 
@@ -1121,8 +1131,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         if self.close_connection:
             self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # A newer dashboard refresh can abort this response in flight.
+            # Never replay an already applied command on a closed connection.
+            self.close_connection = True
 
     def do_GET(self):
         if self.path == "/bridge":
