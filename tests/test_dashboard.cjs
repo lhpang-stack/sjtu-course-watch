@@ -393,6 +393,8 @@ test('partial progress after an error is labeled resumed, not completed',async()
 test('repeated error is not hidden by an older recovery; retry time is visible',async()=>{
  const h=await harness();await h.render({active:false},{lastError:{kind:'network',at:1000,message:'再次超时'},recovery:{errorAt:990,readingResumedAt:999},retryInSeconds:16.2});
  assert.equal(h.get('status').textContent,'等待重试');assert.match(h.get('statusDetail').textContent,/再次超时/);assert.match(h.get('sampleState').textContent,/17 秒/);
+ assert.equal(h.get('schoolCountdown').textContent,'00:00:17');
+ assert.equal(h.get('actionStatus').hidden,true);
 });
 test('normal partial completion clears fault wording and keeps continuation visible',async()=>{
  const h=await harness();await h.render({active:false},{lastError:null,recovery:{errorAt:990,readingResumedAt:995,completedAt:999},lastCycle:{at:999,durationSeconds:149,acceptedRows:183,partial:true,outcome:'partial',completionReason:'budget'}});
@@ -869,6 +871,20 @@ test('waiting for manual login can be cancelled without sending another check',a
  assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/session/check').at(-1).body).action,'resume');
  await h.get('cancelLogin').onclick();
  assert.equal(h.requests.filter(r=>r.method==='POST').at(-1).url,'/api/stop');
+});
+test('school wait distinguishes automatic retry from manual restart and shows full check dates',async()=>{
+ const h=await harness();
+ const shared={desktop:true,schoolWaitSeconds:725,session:{status:'valid',checkedAt:1700000000}};
+ for(const activity of ['catalog','monitor','idle']){
+  await h.render({active:false},{...shared,activity,running:activity==='monitor',retryInSeconds:900});
+  assert.equal(h.get('processPanel')['data-state'],'waiting');
+  assert.equal(h.get('schoolCountdown').textContent,activity==='idle'?'00:12:05':'00:15:00');
+  assert.match(h.get('processDetail').textContent,activity==='idle'?/手动查询/:/自动重试/);
+  assert.match(h.get('checkedTime').textContent,/2023/);
+ }
+ await h.render({active:false},{...shared,schoolWaitSeconds:0,activity:'idle',running:false});
+ assert.equal(h.get('schoolCountdown').hidden,true);
+ assert.equal(h.get('checkSession').disabled,false);
 });
 test('desktop outside period keeps local preferences and offers a fresh check without claiming identity',async()=>{
  const h=await harness();

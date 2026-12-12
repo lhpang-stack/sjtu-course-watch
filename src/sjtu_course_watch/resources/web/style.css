@@ -67,6 +67,7 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface)
 
 /* School session and enrollment window are independent. */
 #processPanel[data-state=waiting]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line)}
+#schoolCountdown{font-variant-numeric:tabular-nums;font-weight:650;margin-inline-start:6px;white-space:nowrap}
 #processDetail{margin:5px 0 0;line-height:1.55;font-size:13px;font-weight:400}
 #schoolAction{margin-left:auto;flex-shrink:0}
 .schoolSession{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}

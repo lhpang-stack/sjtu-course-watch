@@ -7,7 +7,11 @@ let activePage='monitor',monitorRenderKey=null,queueOrder=[],lastStoredQueue=nul
 let categoryRenderKey=null,courseRenderKey=null,categoryOptionsKey=null;
 const chosenCategories=new Set(),chosenClasses=new Set(),choiceControls=new Map();
 const PAGE_SIZE=40;
-const schoolWait=s=>localized('学校要求稍后再试')+' · '+Math.ceil(s.schoolWaitSeconds)+' s';
+function waitClock(seconds){
+ const total=Math.ceil(seconds),pad=n=>String(n).padStart(2,'0');
+ return [Math.floor(total/3600),Math.floor(total/60)%60,total%60].map(pad).join(':');
+}
+const schoolWait=s=>localized('学校要求稍后再试')+' · '+waitClock(s.schoolWaitSeconds);
 const localized=value=>globalThis.SJTUI18n?.translate(value)??value;
 const translatedSearch=(value,kind)=>globalThis.SJTUI18n?.lookup?.(value,kind)??localized(value);
 const LOGIN_RECOVERY='点击“连接学校”打开工作页，完成登录后点击“检查连接”。同一账号与选课阶段无需重新读取课程仓库。';
@@ -71,7 +75,7 @@ function renderEvents(s){
  list.replaceChildren();
  for(const e of recent){
   const li=text(list,'li','');
-  text(li,'time',time(e.at||e.timestamp));
+  text(li,'time',readingTime(e.at||e.timestamp)).setAttribute('data-no-translate','');
   const title=e.kind==='availability_acknowledged'?'本轮监测已结束':e.title;
   text(li,'div',title||e.message||e.type||e.kind||'运行事件');
   if(s.desktop&&e.kind==='availability'&&e.id&&e.courses?.length){
@@ -451,6 +455,7 @@ function setProcessState(kind,title){
 }
 function processState(s,ready){
  if(!s)return 'idle';
+ if(ready&&s.schoolWaitSeconds>0)return 'waiting';
  if(ready&&['outside_period','awaiting_login'].includes(s.session?.status))return 'waiting';
  const error=s.lastError,resumed=error&&s.recovery?.errorAt===error.at&&s.recovery?.readingResumedAt>=error.at;
  if(s.authPaused||['expired','identity_error','upgrade_required','connection_error','context_changed'].includes(s.session?.status)||s.catalog?.error||(!ready&&(s.connected||s.running||s.catalog?.status==='complete'))||(error&&!resumed)||(ready&&s.catalog?.status==='complete'&&s.session?.status==='unknown'))return 'error';
@@ -522,7 +527,7 @@ function renderSession(s){
  $('processPanel').hidden=native&&activePage==='connection'&&!s.running&&!s.alarm?.active&&s.activity==='idle';
  $('loginState').textContent=waiting?'等待完成登录':confirmed?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
  $('periodState').textContent=outside?'当前不在选课阶段':confirmed?s.catalog?.context?.round||'已开放':'待确认';
- $('checkedTime').textContent=time(session.checkedAt);
+ $('checkedTime').textContent=readingTime(session.checkedAt);
  $('returnStep').textContent=native?'返回自主选课页后，应用会自动检查。若页面没有更新，请重新检查。':'返回此页再次点击连接按钮，确认学号、学期与选课阶段。';
  if(native){
   if(outside)$('connectionTitle').textContent='已连接教学信息服务网';
@@ -581,15 +586,22 @@ function render(s){
  stateGeneration++;state=s;timerReceivedAt=Date.now();failures=0;document.body.classList.remove('offline');renderMonitorTimer();const ready=s.connected&&s.compatible;
  $('bridge').textContent=s.desktop?(ready?'内置查询器已就绪':'内置查询器未连接'):(ready?'浏览器已连接':s.connected?'请重新加载连接组件':'浏览器未连接');$('bridge').className='pill '+(ready?'good':'bad');
  syncDraft(s);renderScanStatus(s,ready);renderSession(s);renderCatalog();
- setProcessState(processState(s,ready),$('status').textContent);
+ const waitingForSchool=ready&&s.schoolWaitSeconds>0;
+ const autoRetry=s.running||s.activity==='catalog';
+ setProcessState(processState(s,ready),waitingForSchool?'学校要求稍后再试':$('status').textContent);
+ const countdown=$('schoolCountdown');
+ const retrying=ready&&autoRetry&&!s.pending&&s.retryInSeconds>0&&!!s.lastError;
+ countdown.hidden=!(waitingForSchool||retrying);
+ countdown.textContent=countdown.hidden?'':waitClock(autoRetry?Math.max(s.retryInSeconds||0,s.schoolWaitSeconds||0):s.schoolWaitSeconds);
  const scan=s.pending?.scanStatus;
  const reading=s.activity==='catalog',catalogError=typeof s.catalog?.error==='string'?s.catalog.error:s.catalog?.error?.message;
  const progress=s.catalogProgress;
  const processed=progress?(progress.reused||0)+(progress.fetched||0):(s.pending?.accepted_rows||0);
  $('catalogNotice').hidden=!reading&&!catalogError;
  $('catalogNotice').textContent=catalogError||('正在更新课程列表 · 已读取 '+processed+' 个教学班 · '+(scanSteps[scan?.step]||'正在整理'));
- $('actionStatus').hidden=reading||!!catalogError;
+ $('actionStatus').hidden=reading||!!catalogError||waitingForSchool||retrying;
  $('processDetail').textContent=s.activity==='catalog'?'正在更新课程仓库 · 已整理 '+processed+' 个教学班':s.running&&!s.lastError?'持续监测 '+(s.targets?.resolvedCount||0)+' 个目标，发现名额后提醒。':$('statusDetail').textContent;
+ if(waitingForSchool||retrying)$('processDetail').textContent=autoRetry?'倒计时结束后自动重试，可随时停止。':'倒计时结束后可手动查询，不会自动开始监测。';
  $('storageError').hidden=!s.storageError;$('storageError').textContent=s.storageError||'';
  $('last').textContent=time(s.lastSuccess);$('cadence').textContent=s.lastCycle?'最近一轮耗时 '+Math.round(s.lastCycle.durationSeconds||0)+' 秒':'等待首轮完成';
  $('token').value=s.token||'';$('extensionPath').value=s.extensionPath||'';$('selectionLink').href=s.config?.selectionUrl||'https://i.sjtu.edu.cn/';if(!intervalDirty&&document.activeElement!==$('interval'))$('interval').value=s.config?.intervalSeconds??5;
@@ -614,6 +626,7 @@ function renderOffline(){
  for(const id of ['statusDetail','processDetail','connectionDetail','sampleState'])$(id).textContent=retry;
  for(const id of ['loginState','periodState','accountBadge','termBadge','roundBadge'])$(id).textContent='待确认';
  $('connectionTitle').textContent='本机程序连接中断';
+ $('schoolCountdown').hidden=true;
  $('schoolAction').hidden=true;
  for(const id of ['checkSession','start','syncCatalog','interval'])$(id).disabled=true;
  renderMonitorTimer();
