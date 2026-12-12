@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function harness({stall=false,missingTabReads=0,afterPublish=null,grow=false}={}) {
+function harness({stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
  const messages=[],requests=[];let listener;
  const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
  const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
@@ -23,7 +23,7 @@ function harness({stall=false,missingTabReads=0,afterPublish=null,grow=false}={}
  const context=vm.createContext({document,location:{hostname:'i.sjtu.edu.cn',pathname:'/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
  getComputedStyle:()=>({display:'block',visibility:'visible'}),TextEncoder,URLSearchParams,AbortController,fetch:fetcher,
  crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout,setInterval,clearInterval,
- chrome:{runtime:{id:'test',onMessage:{addListener(fn){listener=fn;}},sendMessage:async m=>{messages.push(m);if(m.catalog?.completedCategoryIds.length)afterPublish?.(tab,values);return {ok:true};}}}});
+ chrome:{runtime:{id:'test',onMessage:{addListener(fn){listener=fn;}},sendMessage:async m=>{messages.push(m);if(m.type==='watch_scan_status'&&m.scanStatus.step==='publish')beforePublish?.(tab,values);if(m.catalog?.completedCategoryIds.length)afterPublish?.(tab,values);return {ok:true};}}}});
  for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension',name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
  const dispatch=message=>new Promise(resolve=>listener(message,{id:'test'},resolve));
  const scan=config=>dispatch({type:'watch_scan',role:'selection',opId:'op',deadlineAt:Date.now()+15000,config});
@@ -168,4 +168,35 @@ test('a second category appearing during startup joins the same catalog sweep',a
  assert.deepEqual([...result.value.catalog.completedCategoryIds].sort(),['tab_kklx_11','tab_kklx_12']);
  assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
  assert.ok(!JSON.stringify(h.messages).includes('qualification'));
+});
+
+const monitorConfig={mode:'availability',monitorRunId:'stable-monitor',targets:{categoryIds:['tab_kklx_11'],classIds:[]}};
+test('monitor checks the category and identity again after the publish handshake',async()=>{
+ for(const beforePublish of [
+  tab=>{tab.textContent='替换类别';},
+  tab=>{tab.getClientRects=()=>[];},
+  tab=>{tab.getAttribute=()=>"queryCourse(this,'11','private-change','2026','major','qualification')";},
+  (_,values)=>{values.xh_id='different-user';}
+ ]){
+  const h=harness({beforePublish});
+  const result=await h.scan(monitorConfig);
+  assert.equal(result.kind,'context');
+  assert.equal(h.requests.length,3);
+  assert.ok(!h.messages.some(m=>m.observations?.length));
+  assert.ok(!JSON.stringify(result).includes('private-change'));
+ }
+});
+test('monitor tolerates unrelated tabs but stops before requesting a changed target next sweep',async()=>{
+ const h=harness({grow:true});
+ const first=await h.scan(monitorConfig);
+ assert.equal(first.ok,true,first.message);
+ assert.equal(h.requests.length,3);
+ await new Promise(resolve=>setTimeout(resolve,0));
+ h.tab.textContent='新类别';
+ const next=await h.scan(monitorConfig);
+ assert.equal(next.kind,'context');
+ assert.equal(h.requests.length,3);
+ await new Promise(resolve=>setTimeout(resolve,0));
+ const fresh=await h.scan({...monitorConfig,monitorRunId:'new-run'});
+ assert.equal(fresh.ok,true,fresh.message);
 });

@@ -731,7 +731,7 @@
       context: operation.context, ...(catalog ? {catalog} : {}), scanStatus: operation.scanStatus, completionReason};
   }
 
-  let responseRun = null;
+  let responseRun = null, monitorScope = null;
   let lastReadAt = 0;
   async function scanResponses(operation, config) {
     operation.mode = config.mode;
@@ -739,16 +739,26 @@
     const {context,choices} = await readyContext(operation,true,catalog);
     operation.context = context;
     if (config.expectedContextKey && operation.context.key !== config.expectedContextKey) throw fail('context', '学校账号、学期或轮次已改变，请重新读取目录。');
-    // Compare locally only. Never send raw school onclick arguments to the host.
-    const signature = catalog ? catalogSignature(choices) : null;
-    const assertCatalog = () => {
-      if (catalog && catalogSignature(categories(true)) !== signature)
-        throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
-    };
     const tasks = buildTasks(config, choices);
     const selected = tasks.map(t=>({...t.category, taskKey:t.key, keyword:t.keyword}));
     const runId = catalog ? config.catalogRunId : config.monitorRunId;
     if (!runId) throw fail('context', '缺少本次读取任务标识。');
+    // Keep query arguments inside the reader. Ignore unrelated tabs during monitoring.
+    const watched = new Set(selected.map(item=>item.id));
+    const signatureFor = tabs => catalogSignature(catalog ? tabs : tabs.filter(tab=>watched.has(tab.id)));
+    const signature = signatureFor(choices);
+    const changed = () => fail('context', catalog
+      ? '更新期间课程类别发生变化，已保留队列。请重新更新课程列表。'
+      : '监测期间目标课程类别发生变化，已暂停查询。请重新连接学校并更新课程列表。');
+    const assertScope = () => {
+      if (signatureFor(categories(true)) !== signature) throw changed();
+    };
+    if (catalog) {
+      if (responseRun?.runId === runId && responseRun.signature !== signature) throw changed();
+    } else {
+      if (monitorScope?.runId === runId && monitorScope.signature !== signature) throw changed();
+      monitorScope = {runId, signature};
+    }
     const key = JSON.stringify([operation.context.key, config.mode, runId, selected, config.targets || null]);
     if (catalog && responseRun?.runId === runId && responseRun.signature !== signature)
       throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
@@ -764,14 +774,17 @@
     const request = async(kind, params) => {
       checkPage(operation); await assertContext(operation);
       const wait = Math.max(0, 250-(Date.now()-lastReadAt));
-      if (wait) await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,wait)));
-      assertCatalog();
+      if (wait) {
+        await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,wait)));
+        await assertContext(operation);
+      }
+      assertScope();
       let result;
       try { result = await SJTUQueryTransport.request(kind,params,{signal:controller.signal}); }
       catch(error) {checkOperation(operation);throw error;}
       finally {lastReadAt=Date.now();}
       checkPage(operation); await assertContext(operation);
-      assertCatalog();
+      assertScope();
       return result;
     };
     const plainText = raw => {
@@ -803,6 +816,8 @@
       }
       if(chunk.length||!chunks.length)chunks.push(chunk);
       for(const part of chunks) {
+        await assertContext(operation);
+        assertScope();
         const answer=await runtimeRequest(operation,{type:'watch_batch',context:operation.context,
           observations:catalog?[]:part,scope:scope(),scanStatus:operation.scanStatus,
           ...(catalog?{catalog:catalogBatch(part,completed)}:{})});
@@ -870,9 +885,9 @@
       if(error.kind!=='budget')throw error;
       completionReason='budget'; result={errors:[],complete:false};
     } finally {clearTimeout(deadline);wakeups.delete(wake);controller.abort();}
-    if(catalog && result.complete){
+    if(result.complete){
       await assertContext(operation);
-      assertCatalog();
+      assertScope();
     }
     if(result.complete && !catalog)responseRun=null; // Every monitoring sweep reads new lists and limits.
     return {observations:[],errors:result.errors,context:operation.context,
