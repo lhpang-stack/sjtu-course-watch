@@ -824,9 +824,9 @@
     };
     const contexts=new Map();
     const currentPages=new WeakSet();
-    const pageIdentity=page=>JSON.stringify([page.next,page.terminal,page.courses.map(course=>[
-      course.id,course.rows.map(row=>[row.jxb_id,row.kch,row.jxbmc]).sort((a,b)=>a[0].localeCompare(b[0]))
-    ])]);
+    const courseIdentity=course=>[course.id,course.rows.map(row=>[row.jxb_id,row.kch,row.jxbmc])
+      .sort((a,b)=>a[0].localeCompare(b[0]))];
+    const pageIdentity=page=>JSON.stringify([page.next,page.terminal,page.courses.map(courseIdentity)]);
     let result, completionReason='complete';
     try {
       result=await SJTUQueryRunner.run(state,{
@@ -834,6 +834,7 @@
         // A resumed monitor must not pair a new capacity with a previous cycle's list count.
         refreshPage:page=>!catalog && (!currentPages.has(page)||Date.now()/1000-page.observedAt>=20),
         samePage:(previous,fresh)=>pageIdentity(previous)===pageIdentity(fresh),
+        sameCourse:(previous,fresh)=>JSON.stringify(courseIdentity(previous))===JSON.stringify(courseIdentity(fresh)),
         check:()=>checkPage(operation),
         context:async category=>{
           if(contexts.has(category.id))return contexts.get(category.id);

@@ -51,3 +51,31 @@ test('catalog failed page publication preserves buffer and retries without refet
  const saved=[];hooks.publish=async(c,rows)=>saved.push(rows.map(r=>r.id));
  assert.equal((await run(state,hooks)).complete,true);assert.deepEqual(reads,['1','2']);assert.deepEqual(saved,[['1','2']]);
 });
+
+test('retry after a later page pause reloads the original page and rejects a changed class',async()=>{
+ for(const replaced of [true,false]){
+  const {state,hooks,saved}=setup();
+  let resumed=false;
+  const starts=[];
+  hooks.list=async(c,ctx,start)=>{
+   if(c.id==='b')return {courses:[],terminal:true,next:11};
+   starts.push(start);
+   return {loadedAfterPause:resumed,courses:[{id:String(start),classId:resumed&&replaced?'changed':'old',count:resumed?30:12}],terminal:start>1,next:start+10};
+  };
+  hooks.details=async(c,ctx,course)=>{
+   if(!resumed&&course.id==='1')throw Error('missing');
+   if(!resumed)throw Object.assign(Error('pause'),{kind:'budget'});
+   return [course];
+  };
+  hooks.sameCourse=(a,b)=>a.classId===b.classId;
+  hooks.samePage=()=>true;
+  hooks.refreshPage=p=>p.loadedAfterPause!==resumed;
+  hooks.publish=async(c,rows)=>saved.push(rows[0].count);
+  await assert.rejects(run(state,hooks),/pause/);
+  resumed=true;
+  const result=await run(state,hooks);
+  assert.deepEqual(starts,[1,11,11,1]);
+  assert.deepEqual(saved,replaced?[30]:[30,30]);
+  assert.equal(result.complete,!replaced);
+ }
+});

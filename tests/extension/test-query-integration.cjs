@@ -292,3 +292,19 @@ test('a replaced class on a resumed page cannot inherit the old list count',asyn
  assert.equal(h.messages.some(m=>m.observations?.length),false);
  assert.equal(h.requests.filter(r=>r.url.includes('WithKch')).length,1);
 });
+
+test('failed detail crossing a budget shares the refreshed page and drops the old seat count',async()=>{
+ const h=harness({overlap:true,pauseCourse:'OTHER',badDetails:1});
+ const first=await h.scan(monitorConfig);
+ assert.equal(first.value.completionReason,'budget');
+ assert.ok(!h.messages.some(m=>m.observations?.length));
+ h.row.yxzrs='30';
+ await new Promise(resolve=>setTimeout(resolve,0));
+ const next=await h.scan(monitorConfig);
+ assert.equal(next.value.errors.length,0);
+ const records=h.messages.flatMap(m=>m.observations||[]);
+ assert.equal(records.length,3);
+ assert.deepEqual(records.map(row=>row.selection),[30,30,30]);
+ assert.ok(records.every(row=>row.displayState==='full'));
+ assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
+});

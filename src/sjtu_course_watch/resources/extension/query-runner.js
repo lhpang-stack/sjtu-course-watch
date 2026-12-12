@@ -17,7 +17,7 @@
         try {
           hooks.check();
           const context=await hooks.context(category);
-          const read=async course=>{
+          const read=async (course,start=c.next)=>{
             hooks.check(); tried.add(course.id);
             const previous=c.failures.get(course.id);
             try {
@@ -29,11 +29,21 @@
               c.failures.delete(course.id);
             } catch(e) {
               if(fatal(e))throw e;
-              c.failures.set(course.id,{course,attempts:(previous?.attempts||0)+1,message:String(e.message).slice(0,200)});
+              c.failures.set(course.id,{course,start,attempts:(previous?.attempts||0)+1,message:String(e.message).slice(0,200)});
             }
           };
           const flush=async()=>{
             if(c.buffer.length){hooks.check();await hooks.publish(category,c.buffer);hooks.check();c.buffer=[];}
+          };
+          const retryPages=new Map();
+          const refreshRetryPage=async start=>{
+            let page=retryPages.get(start);
+            if(!page || hooks.refreshPage(page)){
+              page=await hooks.list(category,context,start);
+              hooks.check();
+              retryPages.set(start,page);
+            }
+            return page;
           };
           while(!c.exhausted) {
             hooks.check();
@@ -45,8 +55,7 @@
             for(let index=0;index<c.page.courses.length;index++) {
               if(c.done.has(c.page.courses[index].id))continue;
               if(hooks.refreshPage?.(c.page)){
-                const fresh=await hooks.list(category,context,c.next);
-                hooks.check();
+                const fresh=await refreshRetryPage(c.next);
                 if(!hooks.samePage(c.page,fresh))throw failure('续读时课程列表发生变化，将重新读取。');
                 c.page=fresh;
               }
@@ -60,7 +69,16 @@
             c.next=c.page.next;c.exhausted=c.page.terminal;c.page=null;c.done.clear();
           }
           for(const problem of [...c.failures.values()]) {
-            if(problem.attempts<3&&!tried.has(problem.course.id))await read(problem.course);
+            if(problem.attempts>=3||tried.has(problem.course.id))continue;
+            let course=problem.course;
+            // Failure entries can outlive their source page across a budget boundary.
+            if(!hooks.batchPublish && hooks.sameCourse){
+              const page=await refreshRetryPage(problem.start);
+              const fresh=page.courses.find(item=>item.id===course.id);
+              if(!fresh||!hooks.sameCourse(course,fresh))throw failure('续读时课程列表发生变化，将重新读取。');
+              course=fresh;
+            }
+            await read(course,problem.start);
           }
           await flush();
           if(c.failures.size) {
