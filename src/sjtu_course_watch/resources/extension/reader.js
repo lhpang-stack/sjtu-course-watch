@@ -760,9 +760,7 @@
       if (monitorScope?.runId === runId && monitorScope.signature !== signature) throw changed();
       monitorScope = {runId, signature};
     }
-    const key = JSON.stringify([operation.context.key, config.mode, runId, selected, config.targets || null]);
-    if (catalog && responseRun?.runId === runId && responseRun.signature !== signature)
-      throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
+    const key = JSON.stringify([operation.context.key, config.mode, runId, config.sweepEpoch, selected, config.targets || null]);
     if (!responseRun || responseRun.key !== key) responseRun = {key, runId, signature, state: SJTUQueryRunner.create(selected), cache: config.cachedContextKey===operation.context.key?{...config.cachedClasses}:{}};
     const state = responseRun.state;
     const seen = new Set(), categoryNames = new Set();
@@ -881,14 +879,17 @@
         complete:category=>publish(category,[],[...state.completed,category.id]),
       });
     } catch(error) {
-      if(error.kind!=='budget')throw error;
+      if(error.kind!=='budget'){
+        if(!catalog)responseRun=null;
+        throw error;
+      }
       completionReason='budget'; result={errors:[],complete:false};
     } finally {clearTimeout(deadline);wakeups.delete(wake);controller.abort();}
     if(result.complete){
       await assertContext(operation);
       assertScope();
     }
-    if(result.complete && !catalog)responseRun=null; // Every monitoring sweep reads new lists and limits.
+    if(!catalog && completionReason!=='budget')responseRun=null; // A failed sweep must also refresh list counts.
     return {observations:[],errors:result.errors,context:operation.context,
       scope:{...scope(),partial:!result.complete},completionReason,
       scanStatus:{category:operation.scanStatus?.category||'',step:result.complete?'finish':operation.scanStatus?.step||'query'},

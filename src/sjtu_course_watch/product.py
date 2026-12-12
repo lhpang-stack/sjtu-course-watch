@@ -31,6 +31,7 @@ class ProductController(Controller):
         self.targets = {"categoryIds": [], "classIds": [], "resolvedCount": 0}
         self.selected_ids = set()
         self.sweep_ids = set()
+        self.sweep_epoch = 0
         self.unconfirmed_ids = set()
         self.observations = {}
         self.acknowledged_events = set()
@@ -721,6 +722,7 @@ class ProductController(Controller):
             config["cachedContextKey"] = self.catalog_cache_context
         if self.activity == "monitor":
             config["monitorRunId"] = self.monitor_run_id
+            config["sweepEpoch"] = self.sweep_epoch
             config["targets"] = {key: self.targets[key] for key in ("categoryIds", "classIds")}
             config["targetCourses"] = [{key: self.catalog.courses[cid][key] for key in ("id", "code", "categoryIds", "queryRefs")}
                                        for cid in self.targets["classIds"]
@@ -784,6 +786,10 @@ class ProductController(Controller):
             if "sweepCount" in self.pending:
                 self.last_cycle["uniqueTargets"] = self.pending["sweepCount"]
             if self.activity == "monitor" and not self.pending.get("cycleEventRecorded"):
+                # Only an acknowledged budget boundary can resume the same reader cursor.
+                if outcome != "partial" or reason != "budget":
+                    self.sweep_ids.clear()
+                    self.sweep_epoch += 1
                 self.pending["cycleEventRecorded"] = True
                 labels = {"complete": "查询完成", "partial": "分批查询完成", "failed": "查询失败", "cancelled": "查询已取消"}
                 self._event({"kind": "monitor_cycle", "cycleId": self.last_cycle["id"],

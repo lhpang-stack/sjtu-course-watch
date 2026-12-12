@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function harness({overlap=false,stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
+function harness({badDetails=0,overlap=false,stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
  const messages=[],requests=[];let listener;
  const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
  const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
@@ -20,6 +20,7 @@ function harness({overlap=false,stall=false,missingTabReads=0,afterPublish=null,
   const rows=overlap?[row,{...row,jxb_id:'UNSELECTED',jxbmc:'TEST101-02'},
    {...row,kch_id:'OTHER',jxb_id:'TARGET2',kcrow:'2',kch:'TEST1010',jxbmc:'TEST1010-01'}]:[row];
   const course=requests.at(-1).params.kch_id;
+  if(url.includes('WithKch')&&badDetails-->0)return {ok:true,status:200,text:async()=>'[]'};
   const details=rows.filter(r=>r.kch_id===course).map(r=>({...detail,jxb_id:r.jxb_id}));
   const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:rows}):url.includes('WithKch')?JSON.stringify(details):'<input>';
   return {ok:true,status:200,text:async()=>data};
@@ -31,7 +32,7 @@ function harness({overlap=false,stall=false,missingTabReads=0,afterPublish=null,
  for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension',name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
  const dispatch=message=>new Promise(resolve=>listener(message,{id:'test'},resolve));
  const scan=config=>dispatch({type:'watch_scan',role:'selection',opId:'op',deadlineAt:Date.now()+15000,config});
- return {scan,dispatch,messages,requests,values,tab,document,plan:(config,choices)=>context.testBuildTasks(config,choices)};
+ return {scan,dispatch,messages,requests,values,tab,document,row,plan:(config,choices)=>context.testBuildTasks(config,choices)};
 }
 test('production dispatch completes a response catalog with no UI mutation and no search filters',async()=>{
  const h=harness();const result=await h.scan({mode:'catalog',catalogRunId:'run'});
@@ -223,4 +224,24 @@ test('whole-category monitoring still covers every returned teaching class',asyn
  assert.equal(result.ok,true,result.message);
  assert.deepEqual(h.messages.flatMap(m=>m.observations||[]).map(r=>r.id),['CLASS','UNSELECTED','TARGET2']);
  assert.equal(result.value.scope.rowsSeen,3);
+});
+
+test('monitor retries fresh lists after repeated detail failure and never reuses a stale seat',async()=>{
+ const h=harness({badDetails:3});
+ for(let attempt=0;attempt<3;attempt++){
+  const failed=await h.scan(monitorConfig);
+  assert.equal(failed.ok,true);
+  assert.ok(failed.value.errors.length);
+  assert.equal(h.messages.some(m=>m.observations?.length),false);
+  await new Promise(resolve=>setTimeout(resolve,0));
+ }
+ h.row.yxzrs='30';
+ const recovered=await h.scan(monitorConfig);
+ assert.equal(recovered.ok,true,recovered.message);
+ assert.equal(recovered.value.errors.length,0);
+ assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,4);
+ const readings=h.messages.flatMap(m=>m.observations||[]);
+ assert.equal(readings.length,1);
+ assert.equal(readings[0].displayState,'full');
+ assert.equal(readings[0].selection,30);
 });

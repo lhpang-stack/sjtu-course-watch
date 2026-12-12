@@ -198,9 +198,34 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(self.controller.state()["unconfirmedIds"], [])
         self.assertEqual(self.controller.last_cycle["outcome"], "complete")
 
+    def test_failed_or_timed_out_monitor_drops_coverage_before_retry(self):
+        for failure in ("timeout", "network"):
+            with self.subTest(failure=failure):
+                self.start(categories=["tab-a", "tab-b"])
+                epoch = self.peer.samples()[-1]["config"]["sweepEpoch"]
+                self.controller.receive_progress(self.peer, self.message(
+                    observations=[self.observation(1, selection=20, displayState="full")]))
+                if failure == "timeout":
+                    self.clock.advance(181)
+                    self.controller.heartbeat(self.peer)
+                    self.controller.tick()
+                else:
+                    self.controller.receive_result(self.peer, self.message(
+                        errors=[{"kind": "network", "message": "test"}]))
+                self.clock.advance(31)
+                self.controller.heartbeat(self.peer)
+                self.controller.tick()
+                self.assertGreater(self.peer.samples()[-1]["config"]["sweepEpoch"], epoch)
+                self.controller.receive_result(self.peer, self.message(
+                    observations=[self.observation(2, selection=20, displayState="full")]))
+                self.assertEqual(self.controller.state()["unconfirmedIds"], [row(1)["id"]])
+                self.controller.stop()
+
     def test_budget_continuation_counts_both_batches_without_false_missing_targets(self):
         self.start(categories=["tab-a", "tab-b"])
+        epoch = self.peer.samples()[-1]["config"]["sweepEpoch"]
         for i, reason in [(1, "budget"), (2, "complete")]:
+            self.assertEqual(self.peer.samples()[-1]["config"]["sweepEpoch"], epoch)
             self.controller.receive_result(self.peer, self.message(
                 completionReason=reason, observations=[self.observation(i, selection=20, displayState="full")]))
             self.assertFalse(self.controller.state()["unconfirmedIds"])
