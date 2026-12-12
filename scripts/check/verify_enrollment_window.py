@@ -66,6 +66,7 @@ def test_cycle():
     document.querySelector('a[role=tab]').hidden=false;
     globalThis.fetch=async function(url) {
      globalThis.requestLog.push(url);
+     if(globalThis.periodClosed)return {ok:true,status:200,text:async()=>'对不起，当前不属于选课阶段，如有需要，请与管理员联系！'};
      if(globalThis.brokenDetails&&url.includes('WithKch'))return {status:200,ok:true,text:async()=>'[]'};
      if(globalThis.unavailable)return {status:503,ok:false,headers:{get:key=>key==='Retry-After'?'725':null}};
      if(globalThis.redirected)return {type:'opaqueredirect',status:0,ok:false};
@@ -365,6 +366,40 @@ def test_cycle():
     wait(lambda: not controller.pending and 'CLASS' in controller.observations)
     assert controller.observations['CLASS']['selection']==30
     print('PASS redirect pauses after one request, clears readings, retains queue and requires manual restart')
+    # The previously open document may still be visible after the round closes.
+    script("globalThis.periodClosed=true; requestLog.length=0; true")
+    controller.next_sample=controller.monotonic()
+    controller.tick()
+    wait(lambda: controller.session['status']=='outside_period')
+    assert not controller.running and not controller.pending and not controller.observations
+    assert controller.targets['resolvedCount']==1 and not controller.alarm['active']
+    wait(lambda: visible("document.getElementById('start').disabled && document.getElementById('schoolAction').textContent==='重新检查'"))
+    for _ in range(3):
+        controller.next_sample=controller.monotonic()
+        controller.tick()
+        settle()
+    script("requestLog.length===1")
+    dashboard_click('schoolAction', '重新检查')
+    wait(lambda: controller.activity=='session')
+    assert controller.session_action=='check'
+    # Require a new document and fresh identity before re-enabling the queue.
+    with patch.object(window.school, 'setUrl') as navigation:
+        controller.tick()
+        wait(lambda: navigation.called)
+        navigation.assert_called_once_with(QUrl(SELECTION_URL))
+    window.school.setHtml(html.replace('<a role=', '<a hidden role='), QUrl(SELECTION_URL))
+    settle()
+    script(mock)
+    wait(lambda: controller.session['status']=='valid')
+    assert not controller.running and not controller.observations and controller.targets['resolvedCount']==1
+    wait(lambda: visible("!document.getElementById('start').disabled"))
+    script("requestLog.length===1 && requestLog[0].includes('YzbDisplay.html')")
+    window.dashboard.page().runJavaScript("document.getElementById('start').click()")
+    wait(lambda: controller.running)
+    controller.tick()
+    wait(lambda: not controller.pending and 'CLASS' in controller.observations)
+    assert controller.observations['CLASS']['selection']==30
+    print('PASS round closure stops polling, preserves queue and requires a fresh check and manual restart')
     window.school_crashed(None, 1)
     assert controller.session['status'] == 'connection_error'
     assert not controller.running and not controller.observations
