@@ -276,6 +276,19 @@ function readingSource(reading,fromMonitor){
  const age=Date.now()/1000-reading.selectionAt;
  return !failures&&state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
 }
+function renderLastReading(s){
+ // Catalog batches also advance lastSuccess. Only timestamp verified seat observations here.
+ let latest=null;
+ for(const row of s?.observations||[]){
+  if(!['numeric','full'].includes(row.displayState)||!Number.isFinite(row.selectionAt))continue;
+  if(!latest||row.selectionAt>latest.selectionAt)latest=row;
+ }
+ const historical=latest&&readingSource(latest,true)==='历史读数';
+ $('lastLabel').textContent=historical?'历史读数':'最近监测读数';
+ $('last').textContent=time(latest?.selectionAt);
+ $('lastDate').hidden=!historical;
+ $('lastDate').textContent=historical?new Date(latest.selectionAt*1000).toLocaleDateString(globalThis.SJTUI18n?.locale()||'zh-CN'):'';
+}
 function withTeachingChanges(row,reading){
  const change=reading?.teachingChanges;
  if(!change)return row;
@@ -603,7 +616,7 @@ function render(s){
  $('processDetail').textContent=s.activity==='catalog'?'正在更新课程仓库 · 已整理 '+processed+' 个教学班':s.running&&!s.lastError?'持续监测 '+(s.targets?.resolvedCount||0)+' 个目标，发现名额后提醒。':$('statusDetail').textContent;
  if(waitingForSchool||retrying)$('processDetail').textContent=autoRetry?'倒计时结束后自动重试，可随时停止。':'倒计时结束后可手动查询，不会自动开始监测。';
  $('storageError').hidden=!s.storageError;$('storageError').textContent=s.storageError||'';
- $('last').textContent=time(s.lastSuccess);$('cadence').textContent=s.lastCycle?'最近一轮耗时 '+Math.round(s.lastCycle.durationSeconds||0)+' 秒':'等待首轮完成';
+ renderLastReading(s);$('cadence').textContent=s.lastCycle?'最近一轮耗时 '+Math.round(s.lastCycle.durationSeconds||0)+' 秒':'等待首轮完成';
  $('token').value=s.token||'';$('extensionPath').value=s.extensionPath||'';$('selectionLink').href=s.config?.selectionUrl||'https://i.sjtu.edu.cn/';if(!intervalDirty&&document.activeElement!==$('interval'))$('interval').value=s.config?.intervalSeconds??5;
  $('interval').disabled=busy();
  const alarm=s.alarm||{};
@@ -629,7 +642,7 @@ function renderOffline(){
  $('schoolCountdown').hidden=true;
  $('schoolAction').hidden=true;
  for(const id of ['checkSession','start','syncCatalog','interval'])$(id).disabled=true;
- renderMonitorTimer();
+ renderMonitorTimer();renderLastReading(state);
  if(failures===3&&!state?.alarm?.active){
   $('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';
   $('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';

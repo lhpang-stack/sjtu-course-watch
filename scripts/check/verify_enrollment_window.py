@@ -101,6 +101,16 @@ def test_cycle():
     cached = controller.catalog.courses['CLASS']
     assert cached['detailsReused'] and cached['detailsAt'] == original < cached['observedAt']
     script("requestLog.filter(url=>url.includes('WithKch')).length===1")
+    def visible(expression):
+        values = []
+        window.dashboard.page().runJavaScript(expression, values.append)
+        wait(lambda: bool(values), 2)
+        return values[0] is True
+
+    window.dashboard.page().runJavaScript("refresh(true)")
+    wait(lambda: visible("!document.getElementById('syncCatalog').disabled && document.querySelector('.courseCard')!==null"))
+    assert visible("document.getElementById('last').textContent==='—'")
+    print('PASS catalog update alone does not report a monitoring time')
     controller.set_targets({'categoryIds':[],'classIds':['CLASS']})
     controller.start()
     controller.tick()
@@ -108,12 +118,6 @@ def test_cycle():
     assert controller.running and not controller.alarm['active'] and controller.observations['CLASS']['selection']==30
     # Check the dashboard over the actual local HTTP service and keep the
     # details open as the next sample arrives.
-    def visible(expression):
-        values = []
-        window.dashboard.page().runJavaScript(expression, values.append)
-        wait(lambda: bool(values), 2)
-        return values[0] is True
-
     window.dashboard.page().runJavaScript("location.hash='#monitor';refresh(true)")
     wait(lambda: visible("document.querySelector('.courseState')?.textContent==='已满'"))
     window.dashboard.page().runJavaScript("document.querySelector('.courseDetailsButton').click()")
@@ -122,6 +126,7 @@ def test_cycle():
     assert visible("!document.getElementById('detailHint').hidden && document.getElementById('detailOrigin').textContent.includes('本机缓存')")
     assert visible("document.getElementById('detailTime').textContent!==document.getElementById('readingTime').textContent")
     assert window.grab().save(str(output / 'full.png'))
+    assert visible("document.getElementById('last').textContent!=='—'")
     print('PASS reused course details keep the original time while seat counts advance')
     # Break only the synthetic dashboard's local status request. Leave the
     # school fixture and controller alive to verify independent recovery.
@@ -138,11 +143,13 @@ def test_cycle():
     window.dashboard.page().runJavaScript("location.hash='#monitor'")
     wait(lambda: visible("!document.getElementById('page-monitor').hidden && !document.getElementById('stop').disabled && document.getElementById('start').disabled"))
     settle()
+    assert visible("document.getElementById('lastLabel').textContent==='历史读数' && !document.getElementById('lastDate').hidden")
     assert window.grab().save(str(output / 'local-offline.png'))
     window.dashboard.page().runJavaScript("document.querySelector('.courseDetailsButton').click()")
     wait(lambda: visible("document.getElementById('courseDialog').open && document.getElementById('readingSource').textContent==='历史读数'"))
     window.dashboard.page().runJavaScript("window.fetch=window.savedFetch;delete window.savedFetch;refresh(true)")
     wait(lambda: visible("!document.body.classList.contains('offline') && document.getElementById('readingSource').textContent==='监测读数'"))
+    assert visible("document.getElementById('lastLabel').textContent==='最近监测读数' && document.getElementById('last').textContent!=='—' && document.getElementById('lastDate').hidden")
     assert controller.running and controller.monitor_run_id == run
     print('PASS local status failure, offline navigation, historical details and same-run recovery')
     script("globalThis.count='29'; true")

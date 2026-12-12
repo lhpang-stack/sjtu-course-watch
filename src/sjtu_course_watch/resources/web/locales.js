@@ -386,6 +386,7 @@ globalThis.SJTU_MESSAGES={
     "运行概况": "Run overview",
     "本轮监测目标": "Watched targets",
     "选择类别与单班，合并且去重": "Categories and classes combined without duplicates",
+    "最近监测读数": "Last monitoring reading",
     "最近有效读取": "Last valid reading",
     "等候新读数": "Waiting for new readings",
     "浏览与选择课程": "Browse and select courses",

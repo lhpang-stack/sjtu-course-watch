@@ -872,6 +872,20 @@ test('waiting for manual login can be cancelled without sending another check',a
  await h.get('cancelLogin').onclick();
  assert.equal(h.requests.filter(r=>r.method==='POST').at(-1).url,'/api/stop');
 });
+test('last monitoring time ignores catalog progress, unknown readings and prior sessions',async()=>{
+ const h=await harness();
+ const shared={lastSuccess:1200,observations:[]};
+ await h.render({active:false},shared);
+ assert.equal(h.get('last').textContent,'—');
+ const rows=[{id:'a',selectionAt:1000,displayState:'full'},{id:'b',selectionAt:1100,displayState:'unknown'}];
+ await h.render({active:false},{...shared,observations:rows,running:false,activity:'idle'});
+ assert.equal(h.get('last').textContent,h.run('time(1000)'));
+ assert.equal(h.get('lastLabel').textContent,'历史读数');
+ assert.match(h.get('lastDate').textContent,/1970/);
+ await h.render({active:false},shared);
+ assert.equal(h.get('last').textContent,'—');
+ assert.equal(h.get('lastDate').hidden,true);
+});
 test('school wait distinguishes automatic retry from manual restart and shows full check dates',async()=>{
  const h=await harness();
  const shared={desktop:true,schoolWaitSeconds:725,session:{status:'valid',checkedAt:1700000000}};
