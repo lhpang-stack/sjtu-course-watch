@@ -42,8 +42,15 @@
               if(page.courses.some(course=>c.seen.has(course.id)))throw failure('分页重复返回此前课程，已停止该类别，未标记完整。');
               c.page=page;c.done.clear();
             }
-            for(const course of c.page.courses) {
-              if(c.done.has(course.id))continue;
+            for(let index=0;index<c.page.courses.length;index++) {
+              if(c.done.has(c.page.courses[index].id))continue;
+              if(hooks.refreshPage?.(c.page)){
+                const fresh=await hooks.list(category,context,c.next);
+                hooks.check();
+                if(!hooks.samePage(c.page,fresh))throw failure('续读时课程列表发生变化，将重新读取。');
+                c.page=fresh;
+              }
+              const course=c.page.courses[index];
               await read(course);
               // Failed details enter their own queue; later pages can still advance.
               c.done.add(course.id);

@@ -823,10 +823,17 @@
       }
     };
     const contexts=new Map();
+    const currentPages=new WeakSet();
+    const pageIdentity=page=>JSON.stringify([page.next,page.terminal,page.courses.map(course=>[
+      course.id,course.rows.map(row=>[row.jxb_id,row.kch,row.jxbmc]).sort((a,b)=>a[0].localeCompare(b[0]))
+    ])]);
     let result, completionReason='complete';
     try {
       result=await SJTUQueryRunner.run(state,{
         batchPublish:catalog,
+        // A resumed monitor must not pair a new capacity with a previous cycle's list count.
+        refreshPage:page=>!catalog && (!currentPages.has(page)||Date.now()/1000-page.observedAt>=20),
+        samePage:(previous,fresh)=>pageIdentity(previous)===pageIdentity(fresh),
         check:()=>checkPage(operation),
         context:async category=>{
           if(contexts.has(category.id))return contexts.get(category.id);
@@ -844,6 +851,8 @@
           const {params,size}=SJTUQueryContext.list(context,start,category.keyword);
           const page=SJTUQueryData.parseList(await request('list',params),start,size);
           const observedAt=Date.now()/1000;
+          page.observedAt=observedAt;
+          currentPages.add(page);
           for(const course of page.courses)course.observedAt=observedAt;
           return page;
         },

@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function harness({badDetails=0,overlap=false,stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
+function harness({pauseCourse=null,badDetails=0,overlap=false,stall=false,missingTabReads=0,afterPublish=null,beforePublish=null,grow=false}={}) {
  const messages=[],requests=[];let listener;
  const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
  const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
@@ -20,7 +20,11 @@ function harness({badDetails=0,overlap=false,stall=false,missingTabReads=0,after
   const rows=overlap?[row,{...row,jxb_id:'UNSELECTED',jxbmc:'TEST101-02'},
    {...row,kch_id:'OTHER',jxb_id:'TARGET2',kcrow:'2',kch:'TEST1010',jxbmc:'TEST1010-01'}]:[row];
   const course=requests.at(-1).params.kch_id;
-  if(url.includes('WithKch')&&badDetails-->0)return {ok:true,status:200,text:async()=>'[]'};
+  if(url.includes('WithKch')&&pauseCourse&&course===pauseCourse){
+   pauseCourse=null;
+   throw Object.assign(Error('fixture budget'),{kind:'budget'});
+  }
+  if(url.includes('WithKch')&&badDetails-- > 0)return {ok:true,status:200,text:async()=>'[]'};
   const details=rows.filter(r=>r.kch_id===course).map(r=>({...detail,jxb_id:r.jxb_id}));
   const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:rows}):url.includes('WithKch')?JSON.stringify(details):'<input>';
   return {ok:true,status:200,text:async()=>data};
@@ -259,4 +263,32 @@ test('three invalid detail responses retire a catalog and manual refresh gets a 
  const fresh=await h.scan({mode:'catalog',catalogRunId:'fresh'});
  assert.equal(fresh.value.catalog.complete,true);
  assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
+});
+
+test('monitor continuation refreshes counts without repeating acknowledged course details',async()=>{
+ const h=harness({overlap:true,pauseCourse:'OTHER'});
+ const first=await h.scan(monitorConfig);
+ assert.equal(first.value.completionReason,'budget');
+ h.row.yxzrs='30';
+ await new Promise(resolve=>setTimeout(resolve,0));
+ const second=await h.scan(monitorConfig);
+ assert.equal(second.value.completionReason,'complete');
+ assert.equal(second.value.errors.length,0);
+ assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
+ assert.equal(h.requests.filter(r=>r.params.kch_id==='COURSE').length,1);
+ const readings=h.messages.flatMap(m=>m.observations||[]).filter(r=>r.id==='TARGET2');
+ assert.equal(readings.length,1);
+ assert.equal(readings[0].selection,30);
+ assert.equal(readings[0].displayState,'full');
+});
+test('a replaced class on a resumed page cannot inherit the old list count',async()=>{
+ const h=harness({pauseCourse:'COURSE'});
+ assert.equal((await h.scan(monitorConfig)).value.completionReason,'budget');
+ h.row.jxb_id='REPLACED';
+ await new Promise(resolve=>setTimeout(resolve,0));
+ const next=await h.scan(monitorConfig);
+ assert.equal(next.value.scope.partial,true);
+ assert.match(next.value.errors[0].message,/课程列表发生变化/);
+ assert.equal(h.messages.some(m=>m.observations?.length),false);
+ assert.equal(h.requests.filter(r=>r.url.includes('WithKch')).length,1);
 });
