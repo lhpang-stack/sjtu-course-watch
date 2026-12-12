@@ -90,6 +90,28 @@ def test_cycle():
     wait(lambda: visible("document.getElementById('courseDialog').open && document.getElementById('readingSource').textContent==='监测读数'"))
     settle()
     assert window.grab().save(str(output / 'full.png'))
+    # Break only the synthetic dashboard's local status request. Leave the
+    # school fixture and controller alive to verify independent recovery.
+    run = controller.monitor_run_id
+    window.dashboard.page().runJavaScript("""
+        window.savedFetch = window.fetch;
+        window.fetch = (url, options) => String(url).startsWith('/api/state')
+          ? Promise.reject(new Error('offline fixture')) : window.savedFetch(url, options);
+        refresh(true);
+    """)
+    wait(lambda: visible("document.body.classList.contains('offline') && !document.getElementById('courseDialog').open"))
+    window.dashboard.page().runJavaScript("location.hash='#connection'")
+    wait(lambda: visible("!document.getElementById('page-connection').hidden && document.getElementById('checkSession').disabled && document.getElementById('loginState').textContent==='待确认'"))
+    window.dashboard.page().runJavaScript("location.hash='#monitor'")
+    wait(lambda: visible("!document.getElementById('page-monitor').hidden && !document.getElementById('stop').disabled && document.getElementById('start').disabled"))
+    settle()
+    assert window.grab().save(str(output / 'local-offline.png'))
+    window.dashboard.page().runJavaScript("document.querySelector('.courseDetailsButton').click()")
+    wait(lambda: visible("document.getElementById('courseDialog').open && document.getElementById('readingSource').textContent==='历史读数'"))
+    window.dashboard.page().runJavaScript("window.fetch=window.savedFetch;delete window.savedFetch;refresh(true)")
+    wait(lambda: visible("!document.body.classList.contains('offline') && document.getElementById('readingSource').textContent==='监测读数'"))
+    assert controller.running and controller.monitor_run_id == run
+    print('PASS local status failure, offline navigation, historical details and same-run recovery')
     script("globalThis.count='29'; true")
     controller.next_sample=controller.monotonic()
     controller.tick()

@@ -1,6 +1,7 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "队列暂时锁定，恢复连接后请核对监测状态。": "Queue locked until reconnection. Check monitoring status when the connection returns.",
     "学校网站证书验证失败。请检查系统时间和网络连接后重试。": "The portal certificate could not be verified. Check your system clock and network, then retry.",
     "无法解析学校网址。请检查网络或系统代理后重试。": "The portal address could not be resolved. Check your network or system proxy and retry.",
     "学校拒绝了访问。请核对登录状态与选课权限。": "Access denied. Check your sign-in status and enrollment permissions.",

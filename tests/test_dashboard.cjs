@@ -342,6 +342,40 @@ test('stalled state request is aborted and the next poll can recover',async()=>{
   assert.equal(h.get('status').textContent,'监测状态待确认');assert.equal(h.run('activeRefresh'),null);
   await h.tick();assert.equal(h.get('status').textContent,'监测中');
 });
+test('offline navigation does not restore stale permissions or live readings',async()=>{
+ const h=await harness();
+ const live={id:'a',displayState:'numeric',selection:33,capacity:35,selectionAt:1000};
+ await h.render({active:false},{desktop:true,observations:[live],monitorTimer:{active:true,elapsedSeconds:8}});
+ h.failGet();await h.tick();
+ h.run("location.hash='#connection';navigatePage()");
+ assert.equal(h.get('checkSession').disabled,true);
+ assert.equal(h.get('loginState').textContent,'待确认');
+ assert.equal(h.get('actionStatus').textContent,'');
+ assert.equal(h.get('processDetail').textContent,'暂时无法读取本机状态，正在自动重试。');
+ h.run("location.hash='#monitor';navigatePage()");
+ h.get('courses').children[0].children[1].onclick();
+ assert.equal(h.get('readingSource').textContent,'历史读数');
+ assert.equal(h.get('stop').disabled,false);
+ h.setTime(1010000);await h.tick();
+ assert.equal(h.get('monitorElapsed').textContent,'8 秒');
+ h.failGet(false);await h.tick();
+ assert.equal(h.get('loginState').textContent,'已确认');
+ assert.equal(h.get('processPanel')['data-state'],'watching');
+});
+test('offline idle queue cannot be started by changing pages or filters',async()=>{
+ const h=await harness();await h.render({active:false},{desktop:true,activity:'idle',running:false});
+ h.get('courses').children[0].children[0].onclick();assert.equal(h.get('start').disabled,false);
+ h.failGet();await h.tick();
+ h.run("location.hash='#connection';navigatePage()");
+ assert.equal(h.get('processPanel').hidden,false);
+ assert.equal(h.get('checkSession').disabled,true);
+ h.run("location.hash='#monitor';navigatePage();renderCatalog()");
+ assert.equal(h.get('start').disabled,true);
+ assert.equal(h.get('syncCatalog').disabled,true);
+ assert.equal(h.run('resolvedRows().length'),1);
+ h.failGet(false);await h.tick();
+ assert.equal(h.get('start').disabled,false);
+});
 test('confirmation replaces an older polling request immediately',async()=>{
   const h=await harness();await h.enable();await h.render(alert());
   const hold=h.holdNextGet();const poll=h.run('refresh()');await h.flush();

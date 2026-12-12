@@ -141,7 +141,7 @@ async function confirmRefresh(openSchool=false){
  if(!result&&alarmKey(state?.alarm)===key&&state?.alarm?.active){$('confirmStatus').textContent='本页已停声，但确认尚未成功。本机铃声可能仍在播放，请重试确认。';$('openSelectionAfterAlert').disabled=false;$('confirmRefresh').disabled=false;$('confirmRefresh').textContent='重试确认';}
  else if(state)renderRefreshDialog(state.alarm||{});
 }
-function busy(){return !!(state?.running||['catalog','monitor','alert','session'].includes(state?.activity)||state?.alarm?.active||startPending||catalogPending);}
+function busy(){return !!(failures||state?.running||['catalog','monitor','alert','session'].includes(state?.activity)||state?.alarm?.active||startPending||catalogPending);}
 function catalogReady(){return state?.catalog?.status==='complete'&&(state.catalog.courses||[]).every(c=>c.detailsComplete===true);}
 function editable(){return catalogReady()&&!busy();}
 function targetPayload(){return {categoryIds:[...chosenCategories],classIds:[...chosenClasses]};}
@@ -231,10 +231,10 @@ function renderTargetSummary(){
  const count=resolvedRows().length,ready=state?.connected&&state?.compatible,valid=state?.session?.status==='valid';
  $('armed').textContent=count+' 个';
  const unique=state?.pending?.uniqueTargets??state?.lastCycle?.uniqueTargets??0;
- $('coverageDetail').textContent=state?.running?'本轮已确认 '+Math.min(unique,count)+' / '+count+' 个目标':'类别与单班合并去重';
+ $('coverageDetail').textContent=failures?'监测状态待确认':state?.running?'本轮已确认 '+Math.min(unique,count)+' / '+count+' 个目标':'类别与单班合并去重';
  $('catalogSelectionCount').textContent=count?'已选 '+count+' 个教学班':'尚未选择';
  $('targetSummary').textContent=count?'已选择 '+count+' 个教学班':'尚未选择监测对象';
- $('targetHint').textContent=state?.activity==='alert'?'确认提醒后保留监测队列，可直接开始下一轮。':state?.alarm?.active?'请先确认并关闭当前提醒，再继续设置。':!catalogReady()?'完整读取课程目录后，勾选类别或教学班。':state?.running?'正在读取本轮目标；停止后可以修改选择。':!valid?'请先点击“检查连接”确认学校登录。':count?'若开始时目标已显示未满，也会立即提醒。':'勾选左侧类别，或逐个选择老师与上课时间。';
+ $('targetHint').textContent=failures?'暂时无法读取本机状态，正在自动重试。':state?.activity==='alert'?'确认提醒后保留监测队列，可直接开始下一轮。':state?.alarm?.active?'请先确认并关闭当前提醒，再继续设置。':!catalogReady()?'完整读取课程目录后，勾选类别或教学班。':state?.running?'正在读取本轮目标；停止后可以修改选择。':!valid?'请先点击“检查连接”确认学校登录。':count?'若开始时目标已显示未满，也会立即提醒。':'勾选左侧类别，或逐个选择老师与上课时间。';
  $('start').disabled=!ready||!valid||!catalogReady()||busy()||!count;
  $('start').textContent='开始监测';
  $('stop').disabled=!state?.running||startPending;
@@ -267,7 +267,7 @@ let openDetails=null;
 function readingSource(reading,fromMonitor){
  if(!fromMonitor)return '目录快照';
  const age=Date.now()/1000-reading.selectionAt;
- return state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
+ return !failures&&state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
 }
 function showCourseDetails(row,reading,fromMonitor){
  const source=readingSource(reading,fromMonitor);
@@ -390,6 +390,7 @@ function renderMonitorTargets(){
  if(rows.length&&!catalogReady()&&!state?.alarm?.active){
   $('queueHint').textContent=state?.activity==='catalog'?'正在核对队列，完整更新后才会移除已下架的教学班。':'队列草稿已保留。请完整更新课程列表后再开始监测。';
  }
+ if(failures)$('queueHint').textContent='队列暂时锁定，恢复连接后请核对监测状态。';
  $('queueHint').hidden=!$('queueHint').textContent;
  if(key===monitorRenderKey)return;monitorRenderKey=key;const scroller=$('monitorTargets'),scroll=scroller.scrollTop||0;scroller.replaceChildren();
  if(!rows.length)text(scroller,'p',needsSchoolCheck(state)?'确认选课开放并更新课程后，即可添加教学班。':'当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
@@ -404,7 +405,7 @@ function renderMonitorTargets(){
 }
 
 function needsSchoolCheck(s){
- return s?.session?.status==='outside_period'||(s?.desktop&&s.session?.status!=='valid');
+ return failures>0||s?.session?.status==='outside_period'||(s?.desktop&&s.session?.status!=='valid');
 }
 function renderCatalog(){
  const catalog=state?.catalog||{},categories=catalog.categories||[],courses=catalog.courses||[],complete=categories.filter(c=>c.complete).length;
@@ -487,6 +488,7 @@ function renderScanStatus(s,ready){
  }
 }
 function renderSession(s){
+ if(failures){renderOffline();return;}
  const native=!!s.desktop;
  for(const id of ['pairingGuide','extensionPathRow','pairingTokenRow','connectionBrowserLoginStep'])$(id).hidden=native;
  const firstStep=$('connectionLoginStep');
@@ -523,7 +525,7 @@ function renderSession(s){
 let timerReceivedAt=0;
 function renderMonitorTimer(){
  const timer=state?.monitorTimer;
- const elapsed=Math.max(0,Number(timer?.elapsedSeconds)||0)+(timer?.active&&!document.body.classList.contains?.('offline')?Math.max(0,Date.now()-timerReceivedAt)/1000:0);
+ const elapsed=Math.max(0,Number(timer?.elapsedSeconds)||0)+(timer?.active&&!failures&&!document.body.classList.contains?.('offline')?Math.max(0,Date.now()-timerReceivedAt)/1000:0);
  const total=Math.floor(elapsed),hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60;
  const language=globalThis.SJTUI18n?.locale()||'zh-CN',units=language==='en'?['h','min','s']:[language==='zh-TW'?'時':'时','分','秒'];
  $('monitorElapsed').setAttribute('data-no-translate','');
@@ -555,7 +557,7 @@ function render(s){
   if(!state?.catalog?.courses||s.catalogVersion!==state.catalogVersion)throw Error('课程仓库缓存已失效，请刷新页面');
   s={...s,catalog:{...s.catalog,courses:state.catalog.courses}};
  }
- stateGeneration++;state=s;timerReceivedAt=Date.now();renderMonitorTimer();failures=0;document.body.classList.remove('offline');const ready=s.connected&&s.compatible;
+ stateGeneration++;state=s;timerReceivedAt=Date.now();failures=0;document.body.classList.remove('offline');renderMonitorTimer();const ready=s.connected&&s.compatible;
  $('bridge').textContent=s.desktop?(ready?'内置查询器已就绪':'内置查询器未连接'):(ready?'浏览器已连接':s.connected?'请重新加载连接组件':'浏览器未连接');$('bridge').className='pill '+(ready?'good':'bad');
  syncDraft(s);renderScanStatus(s,ready);renderSession(s);renderCatalog();
  setProcessState(processState(s,ready),$('status').textContent);
@@ -579,12 +581,40 @@ function render(s){
  $('alarm').hidden=!alarm.active;$('alarm').classList.toggle('test',alarm.kind==='test');$('alarmKind').textContent=alarm.kind==='test'?'测试提醒':isCourseAlarm(alarm)?'目标课程提醒':'请检查监测状态';$('alarmTitle').textContent=alarm.title||'监测提醒';$('alarmMessage').textContent=alarm.message||'';document.title='SJTU选课助手';
  renderEvents(s);
 }
+function renderOffline(){
+ const retry='暂时无法读取本机状态，正在自动重试。';
+ document.body.classList.add('offline');
+ if(failures===1)$('actionStatus').textContent='';
+ $('catalogNotice').hidden=true;
+ $('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';
+ $('status').textContent='监测状态待确认';
+ setProcessState('error','本机程序连接中断');
+ $('processPanel').hidden=false;$('processDetail').hidden=false;
+ for(const id of ['statusDetail','processDetail','connectionDetail','sampleState'])$(id).textContent=retry;
+ for(const id of ['loginState','periodState','accountBadge','termBadge','roundBadge'])$(id).textContent='待确认';
+ $('connectionTitle').textContent='本机程序连接中断';
+ $('schoolAction').hidden=true;
+ for(const id of ['checkSession','start','syncCatalog','interval'])$(id).disabled=true;
+ renderMonitorTimer();
+ if(failures===3&&!state?.alarm?.active){
+  $('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';
+  $('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';
+  $('alarmKind').textContent='连接故障';
+ }
+}
 async function refresh(force=false){
  if(quitting)return;if(activeRefresh&&!force)return;if(activeRefresh)activeRefresh.controller.abort();
  const request=++refreshRequest,generation=stateGeneration,controller=new AbortController(),pending={controller,request};activeRefresh=pending;
  const timeout=setTimeout(()=>controller.abort(),8000);
  try{const r=await fetch('/api/state'+(state?.catalogVersion?'?catalogVersion='+encodeURIComponent(state.catalogVersion):''),{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('本机程序响应异常');const snapshot=await r.json();if(quitting||request!==refreshRequest||generation!==stateGeneration)return;render(snapshot);}
- catch(e){if(quitting||request!==refreshRequest||generation!==stateGeneration)return;failures++;if(state?.alarm)syncBrowserSound(state.alarm,true);document.body.classList.add('offline');if($('courseDialog').open)$('courseDialog').close();$('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';$('status').textContent='监测状态待确认';setProcessState('error','本机程序连接中断');$('processPanel').hidden=false;$('schoolAction').hidden=true;$('checkSession').disabled=true;$('statusDetail').textContent='暂时无法读取本机状态，正在自动重试。';$('start').disabled=true;$('syncCatalog').disabled=true;if(failures===3){$('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';$('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';$('alarmKind').textContent='连接故障';}}
+ catch(e){
+  if(quitting||request!==refreshRequest||generation!==stateGeneration)return;
+  failures++;
+  if(state?.alarm)syncBrowserSound(state.alarm,true);
+  if(failures===1&&$('courseDialog').open)$('courseDialog').close();
+  renderOffline();
+  if(state&&failures===1)renderCatalog();
+ }
  finally{clearTimeout(timeout);if(activeRefresh===pending)activeRefresh=null;}
 }
 async function act(path,data={},quiet=false){
@@ -593,7 +623,7 @@ async function act(path,data={},quiet=false){
  try{
   if(!quiet)$('actionStatus').textContent='处理中…';const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Watch-Token':state.token},body:JSON.stringify(data),signal:controller.signal});const result=await r.json();
   if(quitting)return null;if(!r.ok||result.error)throw Error(result.error||result.message||'操作失败');clearTimeout(timeout);
-  const messages={'test-alarm':'已触发测试提醒',ack:'已确认关闭提醒','ack-open':'已确认关闭提醒',start:'本轮监测已开始',stop:'本轮监测已停止','catalog/sync':'已开始读取个人课程目录','catalog/cancel':'已停止读取，未完成的目录暂不能用于监测','alarm-settings':'提示音音量已保存',config:'查询间隔已保存'};if(!quiet)$('actionStatus').textContent=messages[path]||'已完成';
+  const messages={'session/check':'','test-alarm':'已触发测试提醒',ack:'已确认关闭提醒','ack-open':'已确认关闭提醒',start:'本轮监测已开始',stop:'本轮监测已停止','catalog/sync':'已开始读取个人课程目录','catalog/cancel':'已停止读取，未完成的目录暂不能用于监测','alarm-settings':'提示音音量已保存',config:'查询间隔已保存'};if(!quiet)$('actionStatus').textContent=messages[path]??'已完成';
   if(result.alarm&&result.config&&(result.catalog||result.detector)&&generation===stateGeneration){
    ++refreshRequest;activeRefresh?.controller.abort();render(result);
   }else{
@@ -611,7 +641,7 @@ async function startMonitoring(){
  if(intervalDirty){await saveInterval();if(intervalDirty)return;}
  if(startPending||!editable()||!resolvedRows().length||state?.session?.status!=='valid'||!state?.connected||!state?.compatible)return;
  const targets=targetPayload();startPending=true;renderTargetSummary();
- try{if(await act('targets',targets)){const started=await act('start');if(started){location.hash='monitor';navigatePage();}}}finally{startPending=false;if(state&&!quitting)renderCatalog();}
+ try{if(await act('targets',targets)&&!failures){const started=await act('start');if(started){location.hash='monitor';navigatePage();}}}finally{startPending=false;if(state&&!quitting)renderCatalog();}
 }
 async function syncCatalog(){
  if(intervalDirty){await saveInterval();if(intervalDirty)return;}
@@ -622,6 +652,7 @@ $('cancelSession').onclick=()=>act('stop',{},true);
 $('cancelLogin').onclick=()=>$('cancelSession').onclick();
 $('schoolAction').onclick=()=>$('checkSession').onclick();
 $('checkSession').onclick=()=>{
+ if(failures)return;
  const status=state?.session?.status;
  return act('session/check',{action:state?.desktop&&status==='awaiting_login'?'resume':['valid','outside_period'].includes(status)?'check':'open'});
 };
