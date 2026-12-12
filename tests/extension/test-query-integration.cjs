@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function harness({stall=false}={}) {
+function harness({stall=false,missingTabReads=0}={}) {
  const messages=[],requests=[];let listener;
  const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
  const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
@@ -8,7 +8,7 @@ function harness({stall=false}={}) {
  const document={title:'自主选课',body:{innerText:'2026-2027 学年 1 学期 第三轮（选课时间：）'},
  getElementById:id=>id===tab.id?tab:element(id),
  querySelector:selector=>selector.startsWith('[id=')?element(selector.slice(5,-2)):null,
- querySelectorAll:selector=>selector.startsWith('a[role=')?[tab]:[],
+ querySelectorAll:selector=>selector.startsWith('a[role=')&&missingTabReads--<=0?[tab]:[],
  createElement:()=>{let raw='';return {set innerHTML(v){raw=v;},content:{querySelector:selector=>element(selector.slice(5,-2)),querySelectorAll:()=>[],get textContent(){return raw.replace(/<[^>]*>/g,'');}}};}};
  const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:'12',jxbxf:'2',cxbj:'0',fxbj:'0'};
  const detail={jxb_id:'CLASS',jsxx:'private/老师/教授',sksj:'周一',jxdd:'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
@@ -85,4 +85,20 @@ test('connection check validates a fresh category response without reading lists
  assert.equal(h.requests.length,1);assert.ok(h.requests[0].url.includes('Display.html'));
  assert.equal(result.value.observations.length,0);assert.equal(result.value.catalog,undefined);
  assert.ok(!h.messages.some(m=>m.catalog||m.observations?.length));
+});
+
+test('opening check waits for late category tabs without extra school requests',async()=>{
+ const h=harness({missingTabReads:2});
+ const result=await h.scan({mode:'session',sessionAction:'check'});
+ assert.equal(result.ok,true,result.message);
+ assert.equal(h.requests.length,1);
+ assert.equal(result.value.catalog,undefined);
+});
+test('cancelling while categories are pending prevents late reads',async()=>{
+ const h=harness({missingTabReads:100});
+ const result=h.scan({mode:'session',sessionAction:'check'});
+ await new Promise(resolve=>setTimeout(resolve,60));
+ await h.dispatch({type:'watch_abort',opId:'op'});
+ assert.equal((await result).kind,'busy');
+ assert.equal(h.requests.length,0);
 });

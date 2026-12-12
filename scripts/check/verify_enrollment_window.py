@@ -1,6 +1,7 @@
 """Offline integration test for the native reader using a synthetic page."""
 from pathlib import Path
 import sys
+from unittest.mock import patch
 import json
 import re
 import threading
@@ -45,10 +46,26 @@ def test_cycle():
     inputs=''.join(f'<input type="hidden" id="{key}" value="{v}">' for key,v in values.items())
     html="""<h5>2026-2027 学年 1 学期 第三轮（选课时间：模拟）</h5>
         <a role="tab" id="tab_kklx_11" onclick="queryCourse(this,'11','round','2026','major','qualification')">公共选修课</a>"""+inputs
-    window.school.setHtml(html,QUrl(SELECTION_URL))
+    # Exercise the dashboard and HTTP check path. Hold only the external
+    # navigation so the last closed document remains in place while loading.
+    window.dashboard.page().runJavaScript("location.hash='#monitor'")
     settle()
-    mock="""globalThis.count='30';
+    dashboard_click('schoolAction', '重新检查')
+    wait(lambda: controller.activity == 'session')
+    assert controller.session_action == 'check'
+    with patch.object(window.school, 'setUrl') as navigation:
+        controller.tick()
+        navigation.assert_called_once_with(QUrl(SELECTION_URL))
+        settle()
+        assert controller.pending and window.waiting_navigation
+    window.school.setHtml(html.replace('<a role=', '<a hidden role='), QUrl(SELECTION_URL))
+    settle()
+    assert controller.pending and controller.session['status'] == 'checking'
+    assert not controller.running and not controller.catalog.courses
+    mock="""globalThis.count='30';globalThis.requestLog=[];
+    document.querySelector('a[role=tab]').hidden=false;
     globalThis.fetch=async function(url) {
+     globalThis.requestLog.push(url);
      const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
      const detail={jxb_id:'CLASS',jsxx:'private/老师/教授',sksj:'周一',jxdd:'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
      const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):""" + json.dumps(inputs) + """;
@@ -60,13 +77,14 @@ def test_cycle():
         wait(lambda:bool(result))
         assert result[0] is True
     script(mock)
-    controller.check_session()
-    controller.session_action='inspect'
-    controller.tick()
     wait(lambda:controller.activity=='idle')
+    script("requestLog.length===1 && requestLog[0].includes('YzbDisplay.html')")
+    assert not controller.running and not controller.catalog.courses
+    print('PASS dashboard recheck waits for fresh document and late tabs, one category read only')
     print('login',controller.session['status'])
     assert controller.session['status']=='valid',controller.session
-    controller.sync_catalog()
+    dashboard_click('syncCatalog', '更新课程列表')
+    wait(lambda: controller.activity == 'catalog')
     controller.tick()
     wait(lambda:not controller.pending)
     print('catalog',controller.catalog.status,controller.last_error)
@@ -282,7 +300,6 @@ with tempfile.TemporaryDirectory() as tmp:
         wait(lambda: window.tabs.currentWidget() is window.school)
         assert controller.session_run_id == login_run and not controller.pending
         # The offline fixture stands in for a fresh sign-in page after a reload.
-        from unittest.mock import patch
         with patch.object(window.school, 'reload') as reload:
             window.reload_action.trigger()
             reload.assert_called_once()

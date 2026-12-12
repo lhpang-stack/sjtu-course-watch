@@ -312,19 +312,26 @@
     const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     return {key, term, round, accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
   }
-  async function readyContext(operation) {
+  async function readyContext(operation, requireTabs = false) {
     const until=Math.min(operation.deadlineAt,Date.now()+8000);
     while(true){
-      try{return await readContext(operation);}catch(error){
+      try{
+        const context = await readContext(operation);
+        if (!requireTabs) return context;
+        // The portal may render identity fields before mounting the tabs.
+        // Share one deadline and never issue a request while waiting for DOM.
+        const choices = categories(true);
+        if (!choices.length) throw fail('identity','学校页面尚未显示选课类别，请等待加载后检查连接。');
+        return {context, choices};
+      }catch(error){
         if(error.kind!=='identity'||Date.now()>=until)throw error;
         await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,300)));
       }
     }
   }
   async function checkSession(operation) {
-    operation.context=await readyContext(operation);
-    const choices=categories(true);
-    if(!choices.length)throw fail('identity','学校页面尚未显示选课类别，请等待加载后检查连接。');
+    const {context, choices}=await readyContext(operation,true);
+    operation.context=context;
     const tab=document.getElementById(choices[0].id),base=SJTUQueryContext.snapshot(document),args=SJTUQueryContext.categoryArgs(tab);
     const controller=new AbortController(),wake=()=>{try{checkOperation(operation);}catch{controller.abort();}};
     wakeups.add(wake);
