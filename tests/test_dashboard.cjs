@@ -493,6 +493,17 @@ test('expired school session cannot start even with complete catalogue and chose
  const h=await harness();await h.render({active:false},{running:false,activity:'idle',session:{status:'expired'},targets:{categoryIds:['general'],classIds:[],resolvedCount:3}});
  assert.equal(h.get('start').disabled,true);await h.get('start').onclick();assert.equal(h.requests.some(r=>r.url==='/api/start'),false);assert.match(h.get('connectionTitle').textContent,/需要学校登录/);
 });
+test('search follows monitored teaching changes and restores the original catalog',async()=>{
+ const h=await harness(),c=catalog();
+ const live={id:'a',selectionAt:1000,selection:34,capacity:35,teachingChanges:{teachers:'新老师',schedule:'周五',location:'东中院'}};
+ await h.render({active:false},{catalog:c,observations:[live]});
+ for(const [query,n] of [['新老师 周五 东中院',1],['老师甲',0]]){
+  h.get('filter').value=query;h.get('filter').oninput();
+  assert.equal(h.get('shown').textContent,n+' 个教学班');
+ }
+ await h.render({active:false},{catalog:c,observations:[]});
+ assert.equal(h.get('shown').textContent,'1 个教学班');
+});
 test('full-width course codes and independent terms search teachers, campus and day',async()=>{
  const h=await harness(),c=catalog();
  c.courses[0].campus='闵行';c.courses[0].location='东中院';

@@ -733,6 +733,15 @@ class ProductController(Controller):
                              "message": f'{self.last_cycle["uniqueTargets"]} 个教学班 · {round(self.last_cycle["durationSeconds"])} 秒',
                              "outcome": outcome})
 
+    def _reading_summary(self, row):
+        summary = {k: row[k] for k in ("id", "selection", "capacity", "displayState", "selectionAt")}
+        cached = self.catalog.courses.get(row["id"], {})
+        changes = {key: row[key] for key in ("teachers", "schedule", "location")
+                   if key in row and row[key] != cached.get(key)}
+        if changes:
+            summary["teachingChanges"] = changes
+        return summary
+
     def state(self, catalog_version=None):
         with self.lock:
             value = super().state()
@@ -744,8 +753,8 @@ class ProductController(Controller):
                          catalogVersion=version,
                          monitorTimer={"elapsedSeconds": max(0, self.monotonic() - self.monitor_started_mono) if self.monitor_started_mono is not None else self.monitor_elapsed,
                                        "active": self.monitor_started_mono is not None and self.running},
-                         targets=copy.deepcopy(self.targets), observations=[{k: row[k] for k in ("id", "selection", "capacity", "displayState", "selectionAt")}
-                                       for row in self.observations.values()],
+                         targets=copy.deepcopy(self.targets), observations=[
+                             self._reading_summary(row) for row in self.observations.values()],
                          workPage=copy.deepcopy(self.work_page), storageError=self.storage_error, catalogProgress=copy.deepcopy(self.catalog_progress))
             if value["pending"]:
                 value["pending"]["uniqueTargets"] = len(self.pending.get("accepted_ids", set()))

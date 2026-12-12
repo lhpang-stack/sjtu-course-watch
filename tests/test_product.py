@@ -307,6 +307,8 @@ class ProductTests(unittest.TestCase):
         for field in ("teachers", "schedule", "location"):
             self.assertEqual(alert[field], obs[field])
             self.assertEqual(self.controller.catalog.courses[row()["id"]][field], row()[field])
+        summary = self.controller.state()["observations"][0]
+        self.assertEqual(summary["teachingChanges"], {k: obs[k] for k in ("teachers", "schedule", "location")})
         self.assertNotIn("unrelated", alert)
         self.assertEqual(alert["detailFields"]["上课时间"], obs["schedule"])
         self.assertEqual(self.controller.events[-1]["courses"][0]["teachers"], "李老师")
@@ -318,6 +320,7 @@ class ProductTests(unittest.TestCase):
         cached.update({"已选人数": "20", "容量": "20", "已选/容量": "已满"})
         self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
         live = self.controller.alarm["courses"][0]["detailFields"]
+        self.assertNotIn("teachingChanges", self.controller.state()["observations"][0])
         self.assertEqual(live["已选人数"], "19")
         self.assertNotIn("已选/容量", live)
         self.assertEqual(cached["已选人数"], "20")

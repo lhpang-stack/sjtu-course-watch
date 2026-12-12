@@ -270,7 +270,13 @@ function readingSource(reading,fromMonitor){
  const age=Date.now()/1000-reading.selectionAt;
  return !failures&&state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
 }
+function withTeachingChanges(row,reading){
+ const change=reading?.teachingChanges;
+ if(!change)return row;
+ return {...row,teachers:change.teachers??row.teachers,schedule:change.schedule??row.schedule,location:change.location??row.location};
+}
 function showCourseDetails(row,reading,fromMonitor){
+ row=withTeachingChanges(row,reading);
  const source=readingSource(reading,fromMonitor);
  const signature=JSON.stringify([row,reading,source,globalThis.SJTUI18n?.locale()]);
  if($('courseDialog').open&&openDetails?.signature===signature)return;
@@ -282,6 +288,7 @@ function showCourseDetails(row,reading,fromMonitor){
  $('detailStamp').hidden=!row.detailsComplete;
  $('detailOrigin').textContent=reused?'课程详情 · 本机缓存':'课程详情 · 上次读取';
  $('detailTime').textContent=row.detailsAt?readingTime(row.detailsAt):'—';
+ $('teachingChange').hidden=!reading.teachingChanges;
  $('detailHint').hidden=!reused;
  $('detailHint').textContent=reused?'如需核对教师、时间和教室，请勾选“同时刷新已有课程详细信息”后更新课程列表。':'';
 
@@ -335,19 +342,20 @@ function renderCourses(){
  const rows=state?.catalog?.courses||[],query=normalizeSearch($('filter').value),category=$('browseCategory').value,canEdit=editable();
  const queued=!!$('onlyQueued').checked,terms=query?query.split(/\s+/):[];
  const language=globalThis.SJTUI18n?.locale()||'zh-CN',revision=globalThis.SJTUI18n?.revision?.()||0;
+ const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
  const filtered=!category&&!queued&&!query?rows:rows.filter(row=>
   (!category||(row.categoryIds||[]).includes(category))&&(!queued||selected(row))&&
-  (!query||matchesCourse(row,terms,language,revision)));
+  (!query||matchesCourse(withTeachingChanges(row,latest.get(row.id)),terms,language,revision)));
  $('resetSearch').hidden=!query&&!category&&!queued;
  $('searchScope').hidden=!query&&!queued;
  const pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));catalogPage=Math.min(catalogPage,pages-1);
  const pageRows=filtered.slice(catalogPage*PAGE_SIZE,(catalogPage+1)*PAGE_SIZE);
- const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
  const key=JSON.stringify([pageRows,pageRows.map(row=>[latest.get(row.id),readingSource(latest.get(row.id),latest.has(row.id))]),targetPayload(),canEdit,query,category,queued,catalogPage]);
  if(key!==courseRenderKey){
   courseRenderKey=key;$('courses').replaceChildren();
   for(const key of choiceControls.keys())if(key.startsWith('class:'))choiceControls.delete(key);
-  for(const row of pageRows){
+  for(const original of pageRows){
+   const row=withTeachingChanges(original,latest.get(original.id));
    const included=(row.categoryIds||[]).some(id=>chosenCategories.has(id)),checked=selected(row),article=text($('courses'),'article','','courseCard'+(checked?' selected':''));
    const label=text(article,'div','','courseMain');label.setAttribute('role','button');label.tabIndex=canEdit?0:-1;label.setAttribute('aria-pressed',String(checked));label.setAttribute('aria-disabled',String(!canEdit||row.detailsComplete!==true));choiceControls.set('class:'+row.id,label);
    const toggle=()=>{if(!editable()||row.detailsComplete!==true)return;
@@ -391,7 +399,8 @@ function navigatePage(){
 }
 function renderMonitorTargets(){
  if(activePage!=='monitor')return;
- const rows=resolvedRows(),canEdit=editable();
+ const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
+ const rows=resolvedRows().map(row=>withTeachingChanges(row,latest.get(row.id))),canEdit=editable();
  const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule]),canEdit]);
  $('queueCount').textContent=rows.length+' 个教学班';
  $('queueHint').textContent=state?.running?'监测期间队列已锁定，停止后可调整。':state?.alarm?.active?'确认提醒后保留队列，可继续调整。':'';
