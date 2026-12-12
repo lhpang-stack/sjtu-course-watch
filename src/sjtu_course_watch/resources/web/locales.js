@@ -462,6 +462,7 @@ globalThis.SJTU_MESSAGES={
     "学校连接已确认，可复用本机课程库。": "School connection confirmed. Your local catalog can be reused.",
     "学校连接已确认，请读取课程库。": "School connection confirmed. Load your catalog.",
     "学校连接检查失败": "School connection check failed",
+    "学校查询发生跳转，请检查学校登录状态后再继续。": "The school redirected the query. Check your school sign-in before continuing.",
     "学校连接需重新检查": "Recheck school connection",
     "已取消连接检查，课程库与目标草稿保留。": "Connection check canceled. Catalog and target draft retained.",
     "已确认，监测已结束": "Confirmed; monitoring ended",

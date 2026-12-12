@@ -13,9 +13,13 @@
     const timer = setTimeout(abort, timeoutMs);
     try {
       const response = await fetcher(PATHS[kind] + '?gnmkdm=N253512', {method: 'POST', credentials: 'same-origin',
-        cache: 'no-store', redirect: 'error', signal: controller.signal,
+        cache: 'no-store', redirect: 'manual', signal: controller.signal,
         headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
         body: new URLSearchParams(params).toString()});
+      // Fetch hides the destination of a manual redirect. Never follow it or replay the POST.
+      if (controller.signal.aborted) throw failure(signal?.aborted ? 'busy' : 'network', '查询已取消或超时。');
+      if (response.type === 'opaqueredirect' || [301, 302, 303, 307, 308].includes(response.status))
+        throw failure('auth', '学校查询发生跳转，请检查学校登录状态后再继续。');
       if (response.status === 401 || response.status === 403) throw failure('auth', '学校拒绝了查询，请检查登录状态与访问权限。');
       if (response.status === 429) throw failure('rate_limit', '学校提示查询过于频繁，已停止本轮请求。');
       if (!response.ok) throw failure('network', `学校查询返回 HTTP ${response.status}，本轮未读取的数据不会记为空。`);
