@@ -47,11 +47,17 @@ class WindowsWavePlayback:
     stderr = None
 
     def __init__(self, path, percent, api=None):
-        with wave.open(str(path), "rb") as source:
-            if source.getsampwidth() != 2 or source.getcomptype() != "NONE":
-                raise OSError("Windows 铃声需要 16-bit PCM WAV")
-            channels, rate = source.getnchannels(), source.getframerate()
-            data = pcm_volume(source.readframes(source.getnframes()), percent)
+        try:
+            with wave.open(str(path), "rb") as source:
+                if source.getsampwidth() != 2 or source.getcomptype() != "NONE":
+                    raise OSError("Windows 铃声需要 16-bit PCM WAV")
+                channels, rate, frames = source.getnchannels(), source.getframerate(), source.getnframes()
+                raw = source.readframes(frames)
+                if not frames or len(raw) != frames * channels * 2:
+                    raise OSError("铃声文件为空或不完整。")
+                data = pcm_volume(raw, percent)
+        except (wave.Error, EOFError) as exc:
+            raise OSError("铃声文件格式无效。") from exc
         self.api = api if api is not None else ctypes.WinDLL("winmm")
         if api is None:
             handle = ctypes.c_void_p

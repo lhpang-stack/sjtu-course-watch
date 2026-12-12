@@ -225,23 +225,32 @@ class NativeAlarm:
         with self.process_lock:
             if self.notification_process and self.notification_process.poll() not in (None, 0):
                 self.notification_error = "系统通知未能显示，请检查系统通知设置。"
-            return {"sounding": self.active.is_set() and not self.no_audio and self.volume_percent > 0
-                    and self.sound_error is None and not self.closed.is_set()
-                    and self.audio_process is not None and self.audio_process.poll() is None,
-                    "soundError": self.sound_error, "notificationError": self.notification_error}
+            playing = False
+            if (self.active.is_set() and not self.no_audio and self.volume_percent > 0
+                    and self.sound_error is None and not self.closed.is_set() and self.audio_process is not None):
+                try:
+                    playing = self.audio_process.poll() is None
+                except OSError:
+                    # Windows waveOut may fail while releasing a completed buffer.
+                    self.sound_error = "无法确认铃声播放状态，请检查音频设备。"
+            return {"sounding": playing, "soundError": self.sound_error,
+                    "notificationError": self.notification_error}
 
     def _stop_audio(self):
         with self.process_lock:
             process = self.audio_process
-            if process and process.poll() is None:
-                try:
+            if not process:
+                return
+            try:
+                if process.poll() is None:
                     process.terminate()
-                    process.wait(timeout=0.7)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=1)
-                except OSError:
-                    pass
+                    try:
+                        process.wait(timeout=0.7)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                self.sound_error = "铃声设备未能正常关闭，请检查音频设备。"
 
     def _set_error(self, message):
         with self.process_lock:

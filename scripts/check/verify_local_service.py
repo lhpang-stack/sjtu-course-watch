@@ -1,4 +1,6 @@
 """Check the real launcher locally and preserve sanitized startup diagnostics."""
+import io
+import wave
 import json
 import os
 import shutil
@@ -70,6 +72,16 @@ class WindowsExitWait:
             self.handle = None
 
 
+def verify_alarm(data):
+    """Decode the entire bundled sample without opening an output device."""
+    with wave.open(io.BytesIO(data), "rb") as sound:
+        frames = sound.getnframes()
+        payload = sound.readframes(frames)
+        return (sound.getcomptype() == "NONE" and sound.getsampwidth() == 2
+                and sound.getframerate() > 0 and frames > 0
+                and len(payload) == frames * sound.getnchannels() * 2 and any(payload))
+
+
 def run_check(launcher=None, timeout=30):
     executable = Path(launcher or ROOT/'scripts/run_app.py').resolve()
     packaged = executable.suffix.lower() == '.exe'
@@ -122,7 +134,7 @@ def run_check(launcher=None, timeout=30):
                         time.sleep(.1)
                 check('real launcher starts local service', state.get('version') == VERSION)
                 check('fresh package has no login, catalog or monitoring', not state['connected'] and not state['running'] and state['catalog']['status'] == 'empty')
-                check('dashboard and alarm resource included', b'<!doctype html>' in request('/').lower() and request('/assets/alarm.wav')[:4] == b'RIFF')
+                check('dashboard and alarm resource included', b'<!doctype html>' in request('/').lower() and verify_alarm(request('/assets/alarm.wav')))
                 for asset in ('/i18n.js', '/locales.js', '/opencc.js'):
                     check('bundled localization resource ' + asset, len(request(asset)) > 1000)
                 manifest = json.loads((root/'browser-extension/manifest.json').read_text(encoding='utf-8'))

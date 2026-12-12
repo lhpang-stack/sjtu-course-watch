@@ -1,6 +1,11 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "无法确认铃声播放状态，请检查音频设备。": "Could not confirm alarm playback. Check your audio device.",
+    "铃声设备未能正常关闭，请检查音频设备。": "The alarm player could not close normally. Check your audio device.",
+    "铃声文件为空或不完整。": "The alarm file is empty or incomplete.",
+    "铃声文件格式无效。": "Invalid alarm file format.",
+    "闹钟声音未能播放：": "Could not play the alarm: ",
     "队列暂时锁定，恢复连接后请核对监测状态。": "Queue locked until reconnection. Check monitoring status when the connection returns.",
     "学校网站证书验证失败。请检查系统时间和网络连接后重试。": "The portal certificate could not be verified. Check your system clock and network, then retry.",
     "无法解析学校网址。请检查网络或系统代理后重试。": "The portal address could not be resolved. Check your network or system proxy and retry.",

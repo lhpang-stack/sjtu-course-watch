@@ -23,6 +23,43 @@ class WindowsAudioTests(unittest.TestCase):
         for name in ("Open", "PrepareHeader", "Write", "Reset", "UnprepareHeader", "Close"):
             getattr(self.api, "waveOut" + name).return_value = 0
 
+    def test_truncated_or_invalid_audio_is_rejected_before_device_open(self):
+        valid = self.path.read_bytes()
+        for data in (b"", b"not a wave file", valid[:-1], valid[:-4]):
+            with self.subTest(size=len(data)):
+                self.path.write_bytes(data)
+                with self.assertRaises(OSError):
+                    WindowsWavePlayback(self.path, 85, self.api)
+        self.api.waveOutOpen.assert_not_called()
+
+    def test_driver_cleanup_error_cannot_break_status_or_acknowledgement(self):
+        with patch("sjtu_course_watch.server.threading.Thread"):
+            alarm = NativeAlarm()
+        playback = WindowsWavePlayback(self.path, 50, self.api)
+        alarm.audio_process = playback
+        alarm.resume()
+        playback.header.flags |= 1
+        self.api.waveOutClose.side_effect = [5, 5, 0]
+        status = alarm.status()
+        self.assertFalse(status["sounding"])
+        self.assertTrue(status["soundError"])
+        alarm.acknowledge()
+        self.assertFalse(alarm.active.is_set())
+        alarm.close()
+        self.assertEqual(playback.returncode, 0)
+        self.api.waveOutUnprepareHeader.assert_called_once()
+
+    def test_damaged_sound_does_not_kill_the_alarm_loop(self):
+        self.path.write_bytes(b"bad")
+        with patch("sjtu_course_watch.server.threading.Thread"):
+            alarm = NativeAlarm(sound_path=self.path)
+        alarm.resume()
+        with patch("sjtu_course_watch.server.sys.platform", "win32"), patch.object(
+                alarm.closed, "wait", side_effect=lambda _: alarm.closed.set()):
+            alarm._loop()
+        self.assertTrue(alarm.status()["soundError"])
+        alarm.close()
+
     def test_volume_is_pcm_only_and_preserves_length(self):
         data = struct.pack("<hhh", -32768, 0, 32767)
         self.assertEqual(pcm_volume(data, 100), data)

@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from sjtu_course_watch.version import VERSION, PROTOCOL
 from check_packaged_desktop import check_desktop
+from verify_local_service import verify_alarm
 
 
 def require(condition, message):
@@ -115,7 +116,7 @@ def main():
                 require('id="headerMonitorActions"' in html and 'id="themeSettingOptions"' in html, "Header controls or custom menu missing")
                 require('class="card monitorControls"' not in html and 'id="systemVersion"' not in html and 'id="componentVersions"' not in html, "Removed UI returned")
                 require('<details class="technical"' not in html, "Diagnostics must remain expanded")
-                require(request(base, "/assets/alarm.wav")[:4] == b"RIFF", "Alarm resource missing")
+                require(verify_alarm(request(base, "/assets/alarm.wav")), "Alarm resource missing, silent or incomplete")
                 extension = runtime.parent / "browser-extension"
                 manifest = json.loads((extension / "manifest.json").read_text())
                 require(manifest.get("version") == VERSION, "Browser component version mismatch")
