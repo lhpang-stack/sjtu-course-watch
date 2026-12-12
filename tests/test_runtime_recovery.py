@@ -139,3 +139,53 @@ class RuntimeRecoveryTests(unittest.TestCase):
         self.assertEqual(c.activity, "idle")
         self.assertTrue(c.storage_error)
         self.assertFalse(c.running)
+
+    def queued_refresh(self):
+        c = self.launch()
+        peer = Peer()
+        c.connect(peer, "a"*32, BRIDGE_PROTOCOL)
+        c.catalog.context = CONTEXT
+        c.catalog.merge(directory(), 1000)
+        c.set_targets({"categoryIds": [], "classIds": [row(2)["id"], row()["id"]]})
+        c.sync_catalog()
+        c.tick()
+        return c, peer
+
+    def test_failed_final_catalog_write_never_commits_pruning_on_error_save(self):
+        c, peer = self.queued_refresh()
+        def fail_complete(path, value, **kw):
+            if path.name == "catalog.json" and value["status"] == "complete":
+                raise OSError("simulated write failure")
+            atomic_json(path, value, **kw)
+        with patch("sjtu_course_watch.product.atomic_json", side_effect=fail_complete):
+            c.receive_result(peer, {"id": c.pending["id"], "context": CONTEXT,
+                                    "catalog": directory([row()]), "completionReason": "complete"})
+        self.assertEqual(c.catalog.status, "error")
+        self.assertFalse(c.running)
+        self.assertIsNone(c.pending)
+        restored = self.launch()
+        self.assertEqual(restored.catalog.status, "partial")
+        self.assertEqual(restored.targets["classIds"], [row(2)["id"], row()["id"]])
+        self.assertFalse(restored.selected_ids)
+        self.assertFalse(restored.recovered_files)
+        self.assertIn(row(2)["id"], c.catalog.courses)
+
+    def test_target_write_failure_after_complete_catalog_keeps_surviving_selection(self):
+        c, peer = self.queued_refresh()
+        def fail_targets(path, value, **kw):
+            if path.name == "targets.json":
+                raise OSError("simulated write failure")
+            atomic_json(path, value, **kw)
+        with patch("sjtu_course_watch.product.atomic_json", side_effect=fail_targets):
+            c.receive_result(peer, {"id": c.pending["id"], "context": CONTEXT,
+                                    "catalog": directory([row()]), "completionReason": "complete"})
+        self.assertEqual(c.catalog.status, "complete")
+        self.assertTrue(c.storage_error)
+        restored = self.launch()
+        self.assertEqual(restored.targets["classIds"], [row()["id"]])
+        self.assertEqual(restored.selected_ids, {row()["id"]})
+        repaired = json.loads((self.root / "targets.json").read_text())
+        self.assertEqual(repaired["targets"]["classIds"], [row()["id"]])
+        self.assertFalse(restored.running)
+        self.assertEqual(restored.session["status"], "unknown")
+        self.assertFalse(restored.recovered_files)

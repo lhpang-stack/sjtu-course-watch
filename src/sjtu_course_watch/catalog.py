@@ -245,11 +245,14 @@ class Catalog:
             raise ValueError("请先完整读取个人课程目录，再选择监测对象")
         return self.resolve_draft(value)
 
-    def resolve_draft(self, value):
-        """Recover saved selections only. A partial catalog cannot arm a monitor."""
+    def resolve_draft(self, value, *, allow_removed=False):
+        """Only a complete catalog may reconcile a stale on-disk queue."""
         if not isinstance(value, dict) or set(value) != {"categoryIds", "classIds"}:
             raise ValueError("监测对象只接受类别和教学班勾选列表")
         categories, classes = ids(value["categoryIds"], MAX_CATEGORIES), ids(value["classIds"])
+        if allow_removed and self.status == "complete":
+            categories = [key for key in categories if key in self.categories]
+            classes = [key for key in classes if key in self.courses]
         if not set(categories) <= self.categories.keys() or not set(classes) <= self.courses.keys():
             raise ValueError("所选对象不属于当前个人目录，请重新选择")
         selected = set(classes)

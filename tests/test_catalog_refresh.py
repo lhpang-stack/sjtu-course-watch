@@ -84,6 +84,18 @@ class RefreshTests(unittest.TestCase):
         self.assertNotIn('tab-b',self.c.categories)
         self.assertNotIn(row(2)['id'],self.c.courses)
 
+    def test_removed_targets_relaxed_only_for_saved_complete_catalog(self):
+        targets = {"categoryIds":["tab-a", "missing"], "classIds":[row(2)["id"], row(3)["id"]]}
+        with self.assertRaises(ValueError):
+            self.c.resolve(targets)
+        draft, selected = self.c.resolve_draft(targets, allow_removed=True)
+        self.assertEqual(draft["categoryIds"], ["tab-a"])
+        self.assertEqual(draft["classIds"], [row(2)["id"]])
+        self.assertEqual(len(selected), 2)
+        self.c.begin_refresh()
+        with self.assertRaises(ValueError):
+            self.c.resolve_draft(targets, allow_removed=True)
+
     def test_signature_changes_on_identity_but_not_count(self):
         a=row();b={**a,'selection':1};self.assertEqual(cache_signature(a),cache_signature(b))
         self.assertNotEqual(cache_signature(a),cache_signature({**a,'className':'new'}))

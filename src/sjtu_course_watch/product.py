@@ -48,9 +48,13 @@ class ProductController(Controller):
     def _restore_targets(self, saved):
         if saved.get("contextKey") != self.catalog.context["key"]:
             return
-        self.targets, recovered = self.catalog.resolve_draft(saved["targets"])
+        # The new catalog may have reached disk just before targets.json failed.
+        # Only reconcile same-context data against a completed sweep.
+        self.targets, recovered = self.catalog.resolve_draft(saved["targets"], allow_removed=True)
         if self.catalog.status == "complete":
             self.selected_ids = recovered
+            if any(saved["targets"][key] != self.targets[key] for key in ("categoryIds", "classIds")):
+                self._persist_targets()
 
     def _persist_targets(self):
         if self.runtime:
@@ -402,8 +406,16 @@ class ProductController(Controller):
             raise ValueError("监测轮次不能写入课程目录")
         if "context" not in message:
             raise ValueError("目录批次缺少账号上下文")
+        # merge builds new indexes without changing retained records. Restore
+        # the last committed indexes before the interruption handler persists
+        # an error snapshot, including when the final batch pruned classes.
+        previous = copy.copy(self.catalog)
         if self.catalog.merge(batch, self.clock()):
-            self._persist_catalog()
+            try:
+                self._persist_catalog()
+            except OSError:
+                self.catalog = previous
+                raise
         for item in batch.get("courses", []):
             if item["id"] not in self.catalog_progress_ids:
                 self.catalog_progress_ids.add(item["id"])
