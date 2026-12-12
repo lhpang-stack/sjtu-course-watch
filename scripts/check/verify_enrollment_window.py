@@ -379,6 +379,18 @@ def test_cycle():
         controller.tick()
         settle()
     script("requestLog.length===1")
+    targets = json.dumps(controller.targets, sort_keys=True)
+    wait(lambda: visible("document.getElementById('testSound').getClientRects().length>0"))
+    dashboard_click('testSound', '测试弹窗与铃声')
+    wait(lambda: controller.alarm['active'] and controller.alarm['kind']=='test')
+    wait(lambda: visible("document.getElementById('refreshDialog').open && document.getElementById('openSelectionAfterAlert').hidden"))
+    dashboard_click('confirmRefresh', '确认收到，停止测试')
+    wait(lambda: not controller.alarm['active'] and not visible("document.getElementById('refreshDialog').open"))
+    assert controller.session['status']=='outside_period' and controller.activity=='idle'
+    assert not controller.running and not controller.pending
+    assert json.dumps(controller.targets, sort_keys=True)==targets
+    script("requestLog.length===1")
+    print('PASS muted pre-opening test alert preserves targets and makes no new school request')
     dashboard_click('schoolAction', '重新检查')
     wait(lambda: controller.activity=='session')
     assert controller.session_action=='check'
