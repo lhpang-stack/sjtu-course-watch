@@ -1217,6 +1217,10 @@ class Handler(BaseHTTPRequestHandler):
                     if payload:
                         raise ValueError("this command does not accept parameters")
                     controller.cancel_catalog()
+            elif self.path == "/api/ack-open" and hasattr(controller, "acknowledge_and_open"):
+                if set(payload) != {"eventId"}:
+                    raise ValueError("确认提醒只接受 eventId")
+                controller.acknowledge_and_open(payload["eventId"])
             elif self.path == "/api/ack" and hasattr(controller, "activity"):
                 if set(payload) - {"eventId"}:
                     raise ValueError("确认提醒只接受 eventId")

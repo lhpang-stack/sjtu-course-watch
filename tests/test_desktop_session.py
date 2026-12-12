@@ -133,6 +133,21 @@ class DesktopRecoveryTests(unittest.TestCase):
             self.c.start()
         self.c.sync_catalog()
 
+    def test_open_selection_requires_current_event_and_only_dispatches_once(self):
+        self.c.receive_result(self.peer, self.result(self.sample()))
+        event = self.c.alarm["eventId"]
+        for wrong in (None, "", "old-event"):
+            with self.assertRaises(ValueError):
+                self.c.acknowledge_and_open(wrong)
+        self.assertTrue(self.c.alarm["active"])
+        self.c.acknowledge_and_open(event)
+        self.c.acknowledge_and_open(event)
+        self.assertEqual([m for m in self.peer.sent if m["type"] == "open_selection"],
+                         [{"type": "open_selection", "eventId": event}])
+        self.assertFalse(self.c.alarm["active"])
+        self.assertFalse(self.c.running)
+        self.assertEqual(self.c.targets["resolvedCount"], 1)
+
     def test_real_alert_evidence_survives_page_loss_until_confirmation(self):
         self.c.receive_result(self.peer, self.result(self.sample()))
         event = self.c.alarm["eventId"]

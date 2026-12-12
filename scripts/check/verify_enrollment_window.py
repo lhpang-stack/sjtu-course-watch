@@ -101,7 +101,15 @@ def test_cycle():
     settle()
     assert visible("document.querySelector('.seatClass')?.textContent.endsWith('TEST101-01')")
     assert window.grab().save(str(output / 'availability.png'))
-    window.dashboard.page().runJavaScript("document.getElementById('confirmRefresh').click()")
+    assert visible("!document.getElementById('openSelectionAfterAlert').hidden")
+    window.dashboard.page().runJavaScript("document.getElementById('openSelectionAfterAlert').click()")
+    wait(lambda: window.tabs.currentWidget() in window.extra_views)
+    manual = window.tabs.currentWidget()
+    wait(lambda: manual.page().requestedUrl().toString() == SELECTION_URL)
+    assert manual.page().manual and manual.page().webChannel() is None
+    assert window.school.url().toString() == SELECTION_URL
+    window.close_school_tab(manual)
+    print("PASS availability confirmation opens isolated manual selection tab")
     wait(lambda: controller.activity=='idle' and not controller.alarm['active'])
     wait(lambda: visible("!document.getElementById('refreshDialog').open && document.querySelector('.readingOrigin')?.textContent==='历史读数'"))
     assert controller.targets['resolvedCount']==1 and not controller.alarm['active']

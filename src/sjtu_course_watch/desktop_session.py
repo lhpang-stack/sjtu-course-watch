@@ -78,6 +78,19 @@ class DesktopSession(ProductController):
             raise ValueError(GAP_MESSAGE)
         super()._ready()
 
+    def acknowledge_and_open(self, event_id):
+        """Only the current availability event may initiate one manual navigation."""
+        with self.lock:
+            if not isinstance(event_id, str) or not event_id:
+                raise ValueError("请确认当前课程提醒")
+            if event_id in self.acknowledged_events:
+                return
+            if (not self.peer or not self.alarm["active"] or self.alarm["kind"] != "availability"
+                    or event_id != self.alarm.get("eventId")):
+                raise ValueError("提醒已变化，请确认当前弹窗")
+            self.acknowledge(event_id)
+            self.peer.send_json({"type": "open_selection", "eventId": event_id})
+
     def check_session(self, action="check"):
         if action != "resume":
             return super().check_session(action)

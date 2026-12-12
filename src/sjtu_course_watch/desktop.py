@@ -405,6 +405,12 @@ class DesktopWindow(QMainWindow):
     def dispatch(self, message):
         if message["type"] == "ping":
             self.controller.heartbeat(self.peer)
+        elif message["type"] == "open_selection":
+            with self.controller.lock:
+                if (self.controller.alarm["active"] or self.controller.activity != "idle"
+                        or message["eventId"] != self.controller.alarm.get("eventId")):
+                    return
+            self.extra_school_view(manual=True).setUrl(QUrl(SELECTION_URL))
         elif message["type"] == "close_window":
             self.close()
         elif message["type"] == "focus_login":

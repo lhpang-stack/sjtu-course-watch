@@ -51,11 +51,15 @@ function renderRefreshDialog(alarm){
  $('refreshDialogTitle').textContent=isTest?'这是一次测试提醒':isCourseAlarm(alarm)?'目标教学班已显示未满':alarm.title||'监测提醒';
  $('refreshDialogMessage').textContent=isTest?'检查弹窗是否醒目、铃声是否清晰。确认后停止本次测试。':alarm.message||'选课页已显示可用名额，请前往学校页面查看并自行选课。';
  $('confirmExplanation').textContent=isTest?'本次为测试提醒，确认不会改变监测目标或运行状态。':isCourseAlarm(alarm)?'本轮已停止继续查询。确认后停止响铃并关闭弹窗，监测队列保持不变。可直接开始下一轮监测。':'确认后停止响铃并关闭提醒，请按运行记录或学校连接页的提示处理。';
- $('confirmRefresh').textContent=confirmPendingEvent===key?'正在确认…':isTest?'确认收到，停止测试':isCourseAlarm(alarm)?'确认收到，停止监测':'确认收到，关闭提醒';
+ $('confirmRefresh').textContent=confirmPendingEvent===key?'正在确认…':isTest?'确认收到，停止测试':isCourseAlarm(alarm)&&state.desktop?'仅确认，留在助手':isCourseAlarm(alarm)?'确认收到，停止监测':'确认收到，关闭提醒';
  if(interrupted){
   $('refreshDialogTitle').textContent='学校连接中断';
   $('confirmExplanation').textContent='查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。';
  }
+ const open=$('openSelectionAfterAlert');
+ open.hidden=!(state.desktop&&alarm.kind==='availability'&&alarm.eventId);
+ open.disabled=confirmPendingEvent===key;
+ $('confirmRefresh').classList.toggle('primary',open.hidden);
  $('confirmRefresh').disabled=confirmPendingEvent===key;
  $('refreshEvidence').replaceChildren();
  const event=(state.events||[]).find(e=>e.id===alarm.eventId)||{};
@@ -80,15 +84,17 @@ function renderRefreshDialog(alarm){
  dialog.classList.toggle('test',isTest);
  if(!dialog.open){if($('courseDialog').open)$('courseDialog').close();dialog.showModal();$('confirmRefresh').focus();}
 }
-async function confirmRefresh(){
+async function confirmRefresh(openSchool=false){
  const alarm=state?.alarm||{},key=alarmKey(alarm);
  if(!alarm.active||confirmPendingEvent===key)return;
+ if(openSchool&&(!state.desktop||alarm.kind!=='availability'||!alarm.eventId))return;
+ $('openSelectionAfterAlert').disabled=true;
  localSilencedAlarm=alarm.at;pauseBrowserSound();armFutureSoundQuietly(alarm.at);confirmPendingEvent=key;
  $('confirmRefresh').disabled=true;$('confirmStatus').textContent='本页已停声，正在确认关闭…';
- const result=await act('ack',alarm.kind==='test'?{}:alarm.eventId?{eventId:alarm.eventId}:{});
+ const result=await act(openSchool?'ack-open':'ack',alarm.kind==='test'?{}:alarm.eventId?{eventId:alarm.eventId}:{});
  if(confirmPendingEvent===key)confirmPendingEvent=null;
  if(quitting)return;
- if(!result&&alarmKey(state?.alarm)===key&&state?.alarm?.active){$('confirmStatus').textContent='本页已停声，但确认尚未成功。本机铃声可能仍在播放，请重试确认。';$('confirmRefresh').disabled=false;$('confirmRefresh').textContent='重试确认';}
+ if(!result&&alarmKey(state?.alarm)===key&&state?.alarm?.active){$('confirmStatus').textContent='本页已停声，但确认尚未成功。本机铃声可能仍在播放，请重试确认。';$('openSelectionAfterAlert').disabled=false;$('confirmRefresh').disabled=false;$('confirmRefresh').textContent='重试确认';}
  else if(state)renderRefreshDialog(state.alarm||{});
 }
 function busy(){return !!(state?.running||['catalog','monitor','alert','session'].includes(state?.activity)||state?.alarm?.active||startPending||catalogPending);}
@@ -532,7 +538,7 @@ async function act(path,data={},quiet=false){
    ++refreshRequest;activeRefresh?.controller.abort();render(result);
   }else{
    // Late acknowledgements may update only their matching event, never a newer alert.
-   if(path==='ack'&&result.alarm?.active===false&&state.alarm?.active&&result.alarm.at===state.alarm.at&&alarmKey(result.alarm)===alarmKey(state.alarm)){
+   if((path==='ack'||path==='ack-open')&&result.alarm?.active===false&&state.alarm?.active&&result.alarm.at===state.alarm.at&&alarmKey(result.alarm)===alarmKey(state.alarm)){
     const stopped=isCourseAlarm(state.alarm);render({...state,alarm:result.alarm,...(stopped?{running:false,activity:'idle'}:{})});
    }
    await refresh(true);
@@ -559,7 +565,8 @@ $('checkSession').onclick=()=>{
  const status=state?.session?.status;
  return act('session/check',{action:state?.desktop&&status==='awaiting_login'?'resume':['valid','outside_period'].includes(status)?'check':'open'});
 };
-$('confirmRefresh').onclick=confirmRefresh;$('refreshDialog').addEventListener('cancel',event=>{event.preventDefault();$('confirmStatus').textContent='请点击确认收到，以停止响铃并关闭本轮提醒。';});
+$('openSelectionAfterAlert').onclick=()=>confirmRefresh(true);
+$('confirmRefresh').onclick=()=>confirmRefresh();$('refreshDialog').addEventListener('cancel',event=>{event.preventDefault();$('confirmStatus').textContent='请点击确认收到，以停止响铃并关闭本轮提醒。';});
 
 // Returning from the school tab must not show a stale login check.
 document.addEventListener?.('visibilitychange',()=>{

@@ -61,7 +61,7 @@ async function harness(savedStorage={},initialState=null) {
         const body=JSON.parse(options.body||'{}');
         if(url==='/api/config')server.config={...server.config,...body};
         if(url==='/api/alarm-settings')server.alarmSettings.volumePercent=body.volumePercent;
-        if(url==='/api/ack'&&server.alarm.kind==='availability'&&body.eventId===server.alarm.eventId){
+        if(['/api/ack','/api/ack-open'].includes(url)&&server.alarm.kind==='availability'&&body.eventId===server.alarm.eventId){
           server.alarm={...server.alarm,active:false,sounding:false,nativeSounding:false};
           server.running=false;server.activity='idle';
         }
@@ -168,6 +168,18 @@ test('failed test request cannot leave an unclosable looping browser sound',asyn
   assert.equal(h.audio.paused,true);
 });
 
+test('manual enrollment shortcut is restricted to desktop availability alerts',async()=>{
+ const h=await harness(),button=h.get('openSelectionAfterAlert');
+ await h.render(alert(),{desktop:false});assert.equal(button.hidden,true);
+ await h.render(alert({kind:'test'}),{desktop:true});assert.equal(button.hidden,true);
+ await h.render(alert(),{desktop:true});assert.equal(button.hidden,false);
+ assert.equal(h.get('confirmRefresh').textContent,'仅确认，留在助手');
+ h.failPost();await button.onclick();assert.equal(button.disabled,false);
+ h.failPost(false);await button.onclick();
+ const req=h.requests.filter(r=>r.method==='POST').at(-1);
+ assert.equal(req.url,'/api/ack-open');assert.deepEqual(JSON.parse(req.body),{eventId:'wave-1'});
+ assert.equal(h.get('refreshDialog').open,false);
+});
 test('availability alert opens a modal with focused confirmation and evidence',async()=>{
   const h=await harness();
   await h.render(alert(),{events:[{id:'wave-1',indicators:[{code:'BUSS1132',name:'商业模式创新',previousSelection:35,selection:34,trigger:'count_drop'}]}]});
