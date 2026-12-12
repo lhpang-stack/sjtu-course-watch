@@ -18,6 +18,9 @@ def run_stage(stage, runtime):
     from test_server import SilentNotifier
 
     app = QApplication([])
+    if stage == "resume":
+        (runtime / "config.json").write_bytes(b'{"intervalSeconds":')
+        (runtime / "alarm-settings.json").write_bytes(b'{"volumePercent":120}')
     controller = DesktopController(runtime=runtime, notifier=SilentNotifier())
     port_file = runtime / "test-port"
     if stage == "select":
@@ -55,6 +58,15 @@ def run_stage(stage, runtime):
     try:
         window.show()
         expect("document.querySelectorAll('#courses .courseMain').length === 2")
+        if stage == "resume":
+            expect("!document.getElementById('recoveryNotice').hidden && document.querySelectorAll('#recoveryItems li').length===2")
+            assert controller.alarm_settings["volumePercent"] == 85
+            assert len(list(runtime.glob("*.invalid"))) == 2
+            evaluate("document.getElementById('dismissRecovery').click()")
+            expect("document.getElementById('recoveryNotice').hidden")
+        elif stage == "cleared":
+            expect("document.getElementById('recoveryNotice').hidden")
+            assert controller.recovered_files == []
         if stage == "select":
             evaluate("document.querySelectorAll('#courses .courseMain')[1].click()")
             evaluate("document.querySelectorAll('#courses .courseMain')[0].click()")

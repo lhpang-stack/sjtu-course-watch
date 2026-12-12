@@ -49,6 +49,8 @@
 - Mac：`~/Library/Application Support/SJTU Course Watch/runtime/`
 - Windows：`%LOCALAPPDATA%\SJTU Course Watch\runtime\`
 
+若启动时发现配置、课程库或队列文件损坏，应用会在本机原目录保留带有 `.invalid` 后缀的文件，并在首页提示需要核对的项目。请先检查音量、查询间隔和监测队列。若课程库无法恢复，登录后重新更新课程。异常文件可能包含个人信息，请勿上传或分享。
+
 更换应用不会删除此目录。数据、队列、设置及界面偏好留在本机，学校登录会话不持久化；这些数据目录不随安装包分享。
 
 当前候选包支持 Apple Silicon / macOS 14+ 和 Windows x64 / Windows 10 1809+。包尚未进行 Apple Developer ID 公证或 Windows 发布者签名。

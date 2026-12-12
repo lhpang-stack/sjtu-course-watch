@@ -25,7 +25,7 @@ def check_desktop(binary, archive, directory):
         raise RuntimeError('Native package check failed:\n' + json.dumps(report) + '\n' +
                            log_path.read_text(errors='replace')[-6000:])
     from verify_desktop_launch import run as verify_launch
-    check = {'name': 'native duplicate activation, settings preservation and restart', 'passed': False}
+    check = {'name': 'native duplicate activation, settings preservation, damaged configuration recovery and restart', 'passed': False}
     report['checks'].append(check)
     try:
         verify_launch(binary)

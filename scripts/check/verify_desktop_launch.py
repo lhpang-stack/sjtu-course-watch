@@ -86,6 +86,11 @@ def run(binary=None):
                 else:
                     raise RuntimeError("Native window did not start")
                 assert not initial["running"] and initial["session"]["status"] == "unknown"
+                if not duplicate:
+                    assert initial["recoveredFiles"] == ["config"]
+                    assert initial["config"]["intervalSeconds"] == 5
+                    original, = runtime.glob("config.json.*.invalid")
+                    assert original.read_bytes() == b'{"intervalSeconds":'
                 if duplicate:
                     files = [runtime / filename for filename in ("pairing.json", "alarm-settings.json")]
                     stamps = [path.stat().st_mtime_ns for path in files]
@@ -106,8 +111,9 @@ def run(binary=None):
                     child.wait(timeout=10)
 
         check_launch(True)
+        (runtime / "config.json").write_bytes(b'{"intervalSeconds":')
         check_launch(False)
-        print("PASS native shutdown, lock release and restart")
+        print("PASS native shutdown, lock release, truncated file recovery and restart")
 
 
 if __name__ == "__main__":

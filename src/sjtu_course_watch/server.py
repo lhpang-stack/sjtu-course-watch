@@ -18,6 +18,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -114,13 +115,29 @@ def normalize_scan_status(value):
 
 def atomic_json(path, value, *, compact=False):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as output:
-        json.dump(value, output, ensure_ascii=False, indent=None if compact else 2,
-                  separators=(",", ":") if compact else None)
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, path)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(value, output, ensure_ascii=False, allow_nan=False, indent=None if compact else 2,
+                      separators=(",", ":") if compact else None)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def _token_from_saved(value):
+    token = value.get("token")
+    if not isinstance(token, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", token):
+        raise ValueError("invalid pairing data")
+    return token
+
+
+def _save_setting(path, value):
+    try:
+        atomic_json(path, value)
+    except OSError as exc:
+        raise ValueError("无法保存设置，请检查磁盘空间和数据目录权限后重试。") from exc
 
 
 class NativeAlarm:
@@ -297,27 +314,25 @@ class Controller:
         self.config = copy.deepcopy(DEFAULT_CONFIG)
         self.config_migrated = False
         self.token = secrets.token_urlsafe(32)
+        self.recovered_files = []
         if self.runtime:
             self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.chmod(self.runtime, 0o700)
-            token_file = self.runtime / "pairing.json"
-            if token_file.exists():
-                saved = json.loads(token_file.read_text(encoding="utf-8"))
-                if isinstance(saved.get("token"), str) and 32 <= len(saved["token"]) <= 128:
-                    self.token = saved["token"]
-            atomic_json(token_file, {"token": self.token})
-            config_file = self.runtime / "config.json"
-            if config_file.exists():
-                self.config, self.config_migrated = migrate_config(json.loads(config_file.read_text(encoding="utf-8")))
-                if self.config_migrated:
-                    atomic_json(config_file, self.config)
-            alarm_file = self.runtime / "alarm-settings.json"
-            if alarm_file.exists():
-                try:
-                    self.alarm_settings = validate_alarm_settings(json.loads(alarm_file.read_text(encoding="utf-8")))
-                except ValueError:
-                    self.alarm_settings = copy.deepcopy(DEFAULT_ALARM_SETTINGS)
-            atomic_json(alarm_file, self.alarm_settings)
+            token = self._load_local("pairing", _token_from_saved)
+            if token is None:
+                atomic_json(self.runtime / "pairing.json", {"token": self.token})
+            else:
+                self.token = token
+            config = self._load_local("config", migrate_config)
+            if config is not None:
+                self.config, self.config_migrated = config
+            if self.config_migrated or "config" in self.recovered_files:
+                atomic_json(self.runtime / "config.json", self.config)
+            settings = self._load_local("alarm-settings", validate_alarm_settings)
+            if settings is None:
+                atomic_json(self.runtime / "alarm-settings.json", self.alarm_settings)
+            else:
+                self.alarm_settings = settings
         if hasattr(self.notifier, "set_volume"):
             self.notifier.set_volume(self.alarm_settings["volumePercent"])
         self.detector = self._new_detector()
@@ -348,6 +363,27 @@ class Controller:
         self.snooze_deadline = None
         self.closed = threading.Event()
         self.scheduler = None
+
+    def _load_local(self, name, decode):
+        """Keep invalid data privately before any default can replace it.
+
+        I/O failures propagate: a file we cannot read may still be valid.
+        """
+        path = self.runtime / (name + ".json")
+        if path.is_symlink():
+            raise OSError("不能通过软链接读取本机数据。")
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            return None
+        try:
+            value = strict_json(raw.decode("utf-8"))
+            return decode(value)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            saved = path.with_name(path.name + "." + secrets.token_hex(12) + ".invalid")
+            path.rename(saved)
+            self.recovered_files.append(name)
+            return None
 
     def _new_detector(self):
         return Detector(window_seconds=60, stale_seconds=600)
@@ -547,7 +583,7 @@ class Controller:
                 raise ValueError("请先停止观察，再修改配置")
             config = validate_config(self.config, patch)
             if self.runtime:
-                atomic_json(self.runtime / "config.json", config)
+                _save_setting(self.runtime / "config.json", config)
             self.config = config
             self.detector = self._new_detector()
             self.detector_state = self.detector.process([], now=self.clock())
@@ -594,7 +630,7 @@ class Controller:
         with self.lock:
             settings = validate_alarm_settings(patch)
             if self.runtime:
-                atomic_json(self.runtime / "alarm-settings.json", settings)
+                _save_setting(self.runtime / "alarm-settings.json", settings)
             self.alarm_settings = settings
             if hasattr(self.notifier, "set_volume"):
                 self.notifier.set_volume(settings["volumePercent"])
@@ -667,7 +703,7 @@ class Controller:
                 "lastCycle": self.last_cycle, "recovery": self.recovery,
                 "retryInSeconds": max(0, self.next_sample - self.monotonic()) if self.running and not self.pending else None,
                 "scope": self.scope, "alarm": self.alarm, "events": self.events, "token": self.token,
-                "alarmSettings": self.alarm_settings,
+                "alarmSettings": self.alarm_settings, "recoveredFiles": self.recovered_files,
                 "baselineReset": self.detector_state.get("baselineReset"),
                 "extensionId": self.extension_id, "version": VERSION,
                 "extensionPath": str(ROOT / "extension"),

@@ -1,6 +1,15 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "已在本机保留异常文件": "Original files were kept on this device",
+    "知道了": "Dismiss",
+    "轮询设置已恢复默认值，请核对查询间隔。": "Polling settings were reset. Check the interval.",
+    "提示音音量已恢复为 85%，请在监测前确认。": "Alert volume was reset to 85%. Check it before monitoring.",
+    "已重新生成本机连接凭据，无需修改 jAccount 密码。": "Local connection credentials were renewed. Your jAccount password is unaffected.",
+    "课程库无法恢复，请连接学校并重新更新课程列表。": "The catalog could not be restored. Reconnect and refresh the course list.",
+    "未能恢复上次保存的监测目标，请核对队列。": "Saved targets could not be restored. Review your queue.",
+    "无法保存设置，请检查磁盘空间和数据目录权限后重试。": "Settings could not be saved. Check free space and folder permissions, then try again.",
+    "无法保存课程列表，请检查磁盘空间和数据目录权限后重试。": "The course list could not be saved. Check free space and folder permissions, then try again.",
     "查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。": "Queries stopped. Your queue is saved. Reconnect to the portal, then start monitoring manually.",
     "应用响应中断，学校状态需要重新确认。请重新连接学校。": "The app stopped responding. Reconnect to check your school session.",
     "学校连接中断": "School connection interrupted",
@@ -480,6 +489,15 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "已在本机保留异常文件": "Fichiers d’origine conservés sur cet appareil",
+    "知道了": "Compris",
+    "轮询设置已恢复默认值，请核对查询间隔。": "Réglages par défaut rétablis. Vérifiez l’intervalle.",
+    "提示音音量已恢复为 85%，请在监测前确认。": "Volume rétabli à 85 %. Vérifiez-le avant la surveillance.",
+    "已重新生成本机连接凭据，无需修改 jAccount 密码。": "Les identifiants de connexion locale ont été renouvelés. Votre mot de passe jAccount reste inchangé.",
+    "课程库无法恢复，请连接学校并重新更新课程列表。": "Le catalogue n’a pas pu être restauré. Reconnectez-vous et actualisez les cours.",
+    "未能恢复上次保存的监测目标，请核对队列。": "Les groupes enregistrés n’ont pas pu être restaurés. Vérifiez la file.",
+    "无法保存设置，请检查磁盘空间和数据目录权限后重试。": "Enregistrement impossible. Vérifiez l’espace libre et les droits du dossier, puis réessayez.",
+    "无法保存课程列表，请检查磁盘空间和数据目录权限后重试。": "Liste non enregistrée. Vérifiez l’espace libre et les droits du dossier, puis réessayez.",
     "查询已停止，队列已保留。请重新连接学校，确认后手动开始监测。": "Requêtes arrêtées. La file est conservée. Reconnectez-vous au portail et relancez la surveillance manuellement.",
     "应用响应中断，学校状态需要重新确认。请重新连接学校。": "L’application a cessé de répondre. Reconnectez-vous pour vérifier votre session.",
     "学校连接中断": "Connexion universitaire interrompue",

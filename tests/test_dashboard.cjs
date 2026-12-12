@@ -546,6 +546,21 @@ test('account context change asks for a new directory rather than claiming logou
 test('new course alarm opens even with no running monitor and disconnected browser',async()=>{
  const h=await harness();await h.render(alert(),{running:false,activity:'alert',connected:false});assert.equal(h.get('refreshDialog').open,true);assert.equal(h.get('start').disabled,true);assert.match(h.get('confirmRefresh').textContent,/停止监测/);
 });
+test('only known recovery types are shown, dismissal survives refresh',async()=>{
+ const h=await harness();
+ await h.render({active:false},{recoveredFiles:['alarm-settings','private/unknown']});
+ assert.equal(h.get('recoveryNotice').hidden,false);
+ assert.equal(h.get('recoveryItems').children.length,1);
+ assert.match(h.get('recoveryItems').children[0].textContent,/85%/);
+ h.get('dismissRecovery').onclick();await h.tick();
+ assert.equal(h.get('recoveryNotice').hidden,true);
+});
+test('failed volume save restores the applied slider value and audio level',async()=>{
+ const h=await harness();await h.render({active:false},{alarmSettings:{volumePercent:42}});
+ h.failPost();h.get('volume').value=80;h.get('volume').oninput();await h.get('volume').onchange();
+ assert.equal(h.get('volume').value,42);assert.equal(h.get('volumeLabel').textContent,'42%');
+ assert.equal(h.audio.volume,.42);
+});
 test('storage failures remain visible outside individual catalogue errors',async()=>{
  const h=await harness();await h.render({active:false},{storageError:'本机日志无法写入'});assert.equal(h.get('storageError').hidden,false);assert.match(h.get('storageError').textContent,/日志/);
 });

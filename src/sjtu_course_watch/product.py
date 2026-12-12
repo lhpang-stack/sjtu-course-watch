@@ -37,22 +37,20 @@ class ProductController(Controller):
         self.catalog_context_confirmed = False
         self.catalog_progress = {"reused": 0, "fetched": 0}
         self.catalog_progress_ids = set()
-        if self.runtime and (self.runtime / "catalog.json").exists():
-            try:
-                self.catalog.load(json.loads((self.runtime / "catalog.json").read_text(encoding="utf-8")))
-            except (OSError, ValueError, TypeError, KeyError):
+        if self.runtime:
+            self._load_local("catalog", self.catalog.load)
+            if "catalog" in self.recovered_files:
                 self.catalog = Catalog()
                 self.catalog.error = "上次目录未能完整恢复，请重新读取。"
+            if self.catalog.context and self.catalog.status in {"complete", "partial"}:
+                self._load_local("targets", self._restore_targets)
 
-        if self.runtime and self.catalog.context and self.catalog.status in {"complete", "partial"}:
-            try:
-                saved = json.loads((self.runtime / "targets.json").read_text(encoding="utf-8"))
-                if saved.get("contextKey") == (self.catalog.context or {}).get("key"):
-                    self.targets, recovered = self.catalog.resolve_draft(saved["targets"])
-                    if self.catalog.status == "complete":
-                        self.selected_ids = recovered
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                pass
+    def _restore_targets(self, saved):
+        if saved.get("contextKey") != self.catalog.context["key"]:
+            return
+        self.targets, recovered = self.catalog.resolve_draft(saved["targets"])
+        if self.catalog.status == "complete":
+            self.selected_ids = recovered
 
     def _persist_targets(self):
         if self.runtime:
@@ -74,6 +72,13 @@ class ProductController(Controller):
     def _persist_catalog(self):
         if self.runtime:
             atomic_json(self.runtime / "catalog.json", self.catalog.snapshot(detached=False), compact=True)
+
+    def _save_interrupted_catalog(self):
+        # Disk failures must not block cancellation, logout or alarm handling.
+        try:
+            self._persist_catalog()
+        except OSError:
+            self.storage_error = "本机目录无法保存，请检查用户数据目录的权限与可用空间。"
 
     def _write_event(self, event):
         try:
@@ -98,10 +103,7 @@ class ProductController(Controller):
         self.activity = "idle"
         self._finish_monitor_timer()
         self.running = False
-        try:
-            self._persist_catalog()
-        except OSError:
-            self.storage_error = "本机目录无法保存，请检查用户数据目录的权限与可用空间。"
+        self._save_interrupted_catalog()
 
     def _ready(self):
         if self.peer is None or not self.compatible:
@@ -152,7 +154,11 @@ class ProductController(Controller):
             self.failures = 0
             self._finish_cycle("complete", "session", False)
         except (ValueError, TypeError, OSError) as error:
-            kind = errors[0].get("kind") if errors else "identity"
+            if isinstance(error, OSError):
+                error = ValueError("无法保存课程列表，请检查磁盘空间和数据目录权限后重试。")
+                kind = "storage"
+            else:
+                kind = errors[0].get("kind") if errors else "identity"
             status = {"auth": "expired", "identity": "identity_error", "context": "identity_error",
                       "version": "upgrade_required", "network": "connection_error"}.get(kind, "connection_error")
             self.session.update(status=status, checkedAt=self.clock(), message=str(error)[:300])
@@ -170,10 +176,7 @@ class ProductController(Controller):
         if self.activity == "catalog":
             self.catalog.status = "partial"
             self.catalog_run_id = None
-            try:
-                self._persist_catalog()
-            except OSError:
-                self.storage_error = "本机目录无法保存，请检查用户数据目录的权限与可用空间。"
+            self._save_interrupted_catalog()
         self._finish_cycle("cancelled" if self.activity == "monitor" else "complete",
                            "outside_period", self.activity != "session")
         self.pending = None
@@ -205,7 +208,16 @@ class ProductController(Controller):
             self.catalog_context_confirmed = False
             self.catalog_progress = {"reused": 0, "fetched": 0}
             self.catalog_progress_ids = set()
+            # Only begin scheduling after the initial snapshot is durable.
+            previous = self.catalog
+            self.catalog = copy.copy(previous)
+            self.catalog.categories = copy.deepcopy(previous.categories)
             self.catalog.begin_refresh()
+            try:
+                self._persist_catalog()
+            except OSError as exc:
+                self.catalog = previous
+                raise ValueError("无法保存课程列表，请检查磁盘空间和数据目录权限后重试。") from exc
             self.observations.clear()
             self.catalog_run_id = secrets.token_hex(16)
             self.activity = "catalog"
@@ -217,7 +229,6 @@ class ProductController(Controller):
             self.seen_alerts.clear()
             self.session.update(status="unknown", checkedAt=None, message="正在通过选课页确认登录并读取个人目录。")
             self.next_sample = self.monotonic()
-            self._persist_catalog()
 
     def cancel_catalog(self):
         with self.lock:
@@ -271,7 +282,7 @@ class ProductController(Controller):
                 return
             if self.activity == "catalog" and self.catalog.status == "syncing":
                 self.catalog.status = "partial"
-                self._persist_catalog()
+                self._save_interrupted_catalog()
             self.activity = "alert" if self.alarm["active"] else "idle"
             self._finish_monitor_timer()
             self.running = False
@@ -329,7 +340,7 @@ class ProductController(Controller):
             self._cancel_pending("context_changed", "failed")
             self._clear_targets()
             self.catalog = Catalog()
-            self._persist_catalog()
+            self._save_interrupted_catalog()
             self.activity = "idle"
             self.session = {"status": "context_changed", "contextKey": ctx["key"], "checkedAt": self.clock(),
                             "message": "学校账号、学期或选课轮次发生变化，请重新读取个人课程目录。"}
@@ -352,7 +363,7 @@ class ProductController(Controller):
         self._cancel_pending("auth", "failed")
         if self.catalog.status == "syncing":
             self.catalog.status = "partial"
-            self._persist_catalog()
+            self._save_interrupted_catalog()
         self.observations = {}  # Keep the target draft, never reuse its old readings.
         self.activity = "idle"
         kind = auth.get("kind")
@@ -513,7 +524,10 @@ class ProductController(Controller):
                     # The browser may already have advanced its local cursor.
                     # Never continue that run after the authoritative store has
                     # rejected a batch, or a later empty completion can hide loss.
-                    self._invalidate_catalog_run("课程目录批次未完整保存，请重新读取目录。" + str(exc)[:200])
+                    if isinstance(exc, OSError):
+                        self._invalidate_catalog_run("无法保存课程列表，请检查磁盘空间和数据目录权限后重试。")
+                    else:
+                        self._invalidate_catalog_run("课程目录批次未完整保存，请重新读取目录。" + str(exc)[:200])
                     self._failure("dom", self.catalog.error)
                     return True
                 errors.append({"kind": "dom", "message": str(exc)[:300]})
@@ -535,7 +549,7 @@ class ProductController(Controller):
                 if self.activity == "catalog":
                     self.catalog.status = "partial"
                     self.catalog.error = str(first.get("message", "课程读取未完成"))[:500]
-                    self._persist_catalog()
+                    self._save_interrupted_catalog()
             elif not pending["accepted_rows"] and not pending["catalogBatches"]:
                 self._finish_cycle("partial", reason)
                 if reason != "budget":

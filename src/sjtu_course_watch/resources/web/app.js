@@ -416,7 +416,26 @@ function renderMonitorTimer(){
  $('monitorElapsed').textContent=[[hours,units[0]],[minutes,units[1]],[seconds,units[2]]].filter(([n],i)=>n||(!total&&i===2)).map(([n,u])=>n+' '+u).join('  ');
 }
 setInterval(renderMonitorTimer,250);
+const recoveryMessages={
+ 'config':'轮询设置已恢复默认值，请核对查询间隔。',
+ 'alarm-settings':'提示音音量已恢复为 85%，请在监测前确认。',
+ 'pairing':'已重新生成本机连接凭据，无需修改 jAccount 密码。',
+ 'catalog':'课程库无法恢复，请连接学校并重新更新课程列表。',
+ 'targets':'未能恢复上次保存的监测目标，请核对队列。'
+};
+let recoverySignature='';
+$('dismissRecovery').onclick=()=>{$('recoveryNotice').hidden=true;};
+function renderRecovery(files){
+ const keys=Array.isArray(files)?files.filter(key=>Object.hasOwn(recoveryMessages,key)):[];
+ const signature=JSON.stringify(keys);
+ if(signature===recoverySignature)return;
+ recoverySignature=signature;
+ $('recoveryItems').replaceChildren();
+ for(const key of keys)text($('recoveryItems'),'li',recoveryMessages[key]);
+ $('recoveryNotice').hidden=!keys.length;
+}
 function render(s){
+ renderRecovery(s.recoveredFiles);
  globalThis.SJTUI18n?.configureTranslation?.({token:s.token,available:!!s.offlineTranslation});
  if(s.catalog&&!Object.hasOwn(s.catalog,'courses')){
   if(!state?.catalog?.courses||s.catalogVersion!==state.catalogVersion)throw Error('课程仓库缓存已失效，请刷新页面');
@@ -498,7 +517,18 @@ window.addEventListener('hashchange',navigatePage);
 navigatePage();
 $('start').onclick=startMonitoring;$('stop').onclick=()=>act('stop');$('testSound').onclick=testAlarm;
 $('syncCatalog').onclick=syncCatalog;$('cancelCatalog').onclick=()=>act('catalog/cancel');$('clearSelection').onclick=()=>{if(editable()){clearDraft();queueChanged();}};
-$('volume').oninput=()=>{volumeEditing=true;$('volumeLabel').textContent=$('volume').value+'%';browserAlarm.volume=Number($('volume').value)/100;};$('volume').onchange=async()=>{await act('alarm-settings',{volumePercent:Number($('volume').value)});volumeEditing=false;};
+let volumeRevision=0;
+$('volume').oninput=()=>{volumeRevision++;volumeEditing=true;$('volumeLabel').textContent=$('volume').value+'%';browserAlarm.volume=Number($('volume').value)/100;};
+$('volume').onchange=async()=>{
+ const revision=++volumeRevision;
+ const saved=await act('alarm-settings',{volumePercent:Number($('volume').value)});
+ if(revision!==volumeRevision)return;
+ volumeEditing=false;
+ if(!saved){
+  const applied=state?.alarmSettings?.volumePercent??85;
+  $('volume').value=applied;$('volumeLabel').textContent=applied+'%';browserAlarm.volume=applied/100;
+ }
+};
 $('filter').oninput=()=>{catalogPage=0;renderCourses();};$('browseCategory').onchange=()=>{catalogPage=0;renderCourses();};$('previousPage').onclick=()=>{catalogPage=Math.max(0,catalogPage-1);renderCourses();};$('nextPage').onclick=()=>{catalogPage++;renderCourses();};
 let intervalDirty=false,intervalSaving=false,intervalTimer=null;
 async function saveInterval(){
