@@ -10,7 +10,7 @@
  let pattern=null,entries={};
  let revision=0;
  let translationConfig=null,translationTimer=null,translationBusy=false;
- const translated=new Map(),queued=new Map();
+ const translated=new Map(),queued=new Map(),failed=new Set();
  const han=/[\u3400-\u9fff]/u;
  const keyFor=(language,kind,value)=>JSON.stringify([language,kind,value]);
  function dynamic(source,kind='text'){
@@ -30,16 +30,23 @@
   translationBusy=true;const batch=[],keys=[];let length=0;
   for(const [key,item] of queued){if(item.language!==locale)continue;if(batch.length===32||length+item.text.length>16000)break;keys.push(key);batch.push(item);length+=item.text.length;}
   if(!batch.length){translationBusy=false;return;}
-  for(const key of keys)queued.delete(key);
+  // Keep in-flight keys in the map so rendering again cannot enqueue duplicates.
   try{
    const response=await fetch('/api/translate',{method:'POST',headers:{'Content-Type':'application/json','X-Watch-Token':translationConfig.token},body:JSON.stringify({locale:batch[0].language,items:batch.map(({text,kind})=>({text,kind}))})});
    if(!response.ok)throw Error('Offline translation failed');
    const result=await response.json();
-   if(!Array.isArray(result.translations)||result.translations.length!==batch.length||result.translations.some(value=>typeof value!=='string'))throw Error('Invalid translation result');
+   if(!Array.isArray(result.translations)||result.translations.length!==batch.length||result.translations.some(value=>typeof value!=='string'||!value.trim()))throw Error('Invalid translation result');
    for(let i=0;i<keys.length;i++)translated.set(keys[i],result.translations[i]);
   }catch{
-   for(let i=0;i<keys.length;i++)translated.set(keys[i],'Translation unavailable');
-  }finally{revision++;translationBusy=false;apply();if(queued.size&&!translationTimer)translationTimer=setTimeout(flushTranslations,30);}
+   for(let i=0;i<keys.length;i++){
+    failed.add(keys[i]);
+    translated.set(keys[i],batch[i].text+' (Translation unavailable)');
+   }
+  }finally{
+   for(const key of keys)queued.delete(key);
+   revision++;translationBusy=false;apply();
+   if(queued.size&&!translationTimer)translationTimer=setTimeout(flushTranslations,30);
+  }
  }
  function configureTranslation(value){const changed=!!value?.available!==!!translationConfig?.available;translationConfig=value;if(changed)apply();}
  function rebuild(){entries={...(dictionaries[locale]||{})};const keys=Object.keys(entries).sort((a,b)=>b.length-a.length);pattern=keys.length?new RegExp(keys.map(escape).join('|'),'gu'):null;}
@@ -74,7 +81,14 @@
  });
  function observe(){observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder']});}
  function apply(){observer.disconnect();document.documentElement.lang=locale;visit(document.documentElement);observe();}
- function change(value){if(!locales.includes(value))return;locale=value;rebuild();try{localStorage.setItem('sjtu-language',locale);}catch{}apply();document.dispatchEvent(new Event('sjtu-language-change'));}
+ function change(value){
+  if(!locales.includes(value))return;
+  // Retry failed text on explicit return to English, never on each status poll.
+  if(value==='en'&&locale!=='en'&&failed.size){
+   for(const key of failed)translated.delete(key);
+   failed.clear();revision++;
+  }
+  locale=value;rebuild();try{localStorage.setItem('sjtu-language',locale);}catch{}apply();document.dispatchEvent(new Event('sjtu-language-change'));}
  document.addEventListener('DOMContentLoaded',()=>{
   const select=document.getElementById('languageSetting');select.value=locale;select.onchange=()=>change(select.value);
   rebuild();apply();

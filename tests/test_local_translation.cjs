@@ -25,6 +25,17 @@ test('late English translation preserves the original across language changes',a
 });
 test('unavailable translation has an explicit localized result and keeps original',async()=>{
  const f=fixture(),api=f.context.SJTUI18n;api.change('en');await until(()=>f.requests.length===1);
- f.holds[0]({ok:false});await until(()=>f.node.nodeValue==='Translation unavailable');
+ f.holds[0]({ok:false});await until(()=>f.node.nodeValue==='陌生课程测试名称 (Translation unavailable)');
+ assert.equal(api.lookup('陌生课程测试名称'),f.node.nodeValue);
  api.change('zh-CN');assert.equal(f.node.nodeValue,'陌生课程测试名称');
+ api.change('en');await until(()=>f.requests.length===2);
+ f.finish(1,'Recovered course');await until(()=>f.node.nodeValue==='Recovered course');
+ assert.equal(api.lookup('陌生课程测试名称'),'Recovered course');
+});
+test('redrawing during an in-flight translation does not enqueue it again',async()=>{
+ const f=fixture(),api=f.context.SJTUI18n;api.change('en');await until(()=>f.requests.length===1);
+ api.change('zh-TW');api.change('en');
+ f.finish(0,'Course');await until(()=>f.node.nodeValue==='Course');
+ await new Promise(resolve=>setTimeout(resolve,100));
+ assert.equal(f.requests.length,1);
 });
