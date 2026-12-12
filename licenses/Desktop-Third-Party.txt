@@ -19,7 +19,7 @@ SentencePiece 0.2.1: Apache-2.0, copyright Google and contributors.
 https://github.com/google/sentencepiece/tree/v0.2.1
 pypinyin, NumPy, PyYAML: notices copied from their installed distributions.
 
-Argos Translate model packages zh_en 1.9 and en_fr 1.9
+Argos Translate model package zh_en 1.9
 Models are used locally. Model README and metadata are retained alongside
 the bundled model files. The model package README declares CC-BY-4.0:
 https://creativecommons.org/licenses/by/4.0/

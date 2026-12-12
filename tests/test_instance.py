@@ -38,8 +38,8 @@ class InstanceTests(unittest.TestCase):
     def test_connection_hint_includes_port_in_all_locales(self):
         with tempfile.TemporaryDirectory() as directory:
             messages = [error_text(directory, locale, "technical", True, port=19999)[1]
-                        for locale in ("zh-CN", "zh-TW", "en", "fr")]
-            self.assertEqual(len(set(messages)), 4)
+                        for locale in ("zh-CN", "zh-TW", "en")]
+            self.assertEqual(len(set(messages)), 3)
             for message in messages:
                 self.assertIn("19999", message)
                 self.assertNotIn("technical", message)

@@ -12,18 +12,19 @@ class FakeTranslator(OfflineTranslator):
         return True
 
     def _infer(self, values, pair):
-        return ["Physics" if pair == "zh_en" else "Physique" for value in values]
+        return ["Physics" for value in values]
 
 
 class TranslationTests(unittest.TestCase):
     def test_unknown_free_text_uses_local_model_and_identifiers_survive(self):
         translator = FakeTranslator()
         self.assertEqual(translator.translate([{"text": "PHY1262大学物理"}], "en"), ["PHY1262 Physics"])
-        self.assertEqual(translator.translate([{"text": "大学物理"}], "fr"), ["Physique"])
+        with self.assertRaises(ValueError):
+            translator.translate([{"text": "大学物理"}], "fr")
 
     def test_numbers_and_ascii_are_returned_exactly(self):
         source = "EE1503 · 2026-2027-1 · 9/15"
-        self.assertEqual(FakeTranslator().translate([{"text": source}], "fr"), [source])
+        self.assertEqual(FakeTranslator().translate([{"text": source}], "en"), [source])
 
     def test_identifiers_numerals_and_separators_survive_in_prose(self):
         output = FakeTranslator().translate([{"text": "EE1503 · 工程实践I 9/15"}], "en")[0]
@@ -35,8 +36,8 @@ class TranslationTests(unittest.TestCase):
         translator = FakeTranslator()
         self.assertEqual(translator.translate([{"text": "星期五第9-10节{1-16周}", "kind": "schedule"}], "en"),
                          ["Fri · periods 9-10 · weeks 1-16"])
-        self.assertEqual(translator.translate([{"text": "星期三第1-2节{1-15周(单)}", "kind": "schedule"}], "fr"),
-                         ["mer. · cours 1-2 · semaines 1-15 · impaires"])
+        self.assertEqual(translator.translate([{"text": "星期三第1-2节{1-15周(单)}", "kind": "schedule"}], "en"),
+                         ["Wed · periods 1-2 · weeks 1-15 · odd"])
 
     def test_oversized_and_unexpected_requests_rejected_before_inference(self):
         translator = FakeTranslator()
@@ -61,6 +62,7 @@ class TranslationTests(unittest.TestCase):
             (model / 'model.bin').write_bytes(b'original-model')
             (model / 'config.json').write_bytes(b'{}')
             (root / 'zh_en' / 'sentencepiece.model').write_bytes(b'original-tokenizer')
+            self.assertTrue(OfflineTranslator(root).available)
             backend, tokenizer = Mock(), Mock()
             with patch.dict('sys.modules', {'ctranslate2': backend, 'sentencepiece': tokenizer}), \
                  patch('sjtu_course_watch.translation.sys.platform', 'win32'):

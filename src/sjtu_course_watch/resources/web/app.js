@@ -443,9 +443,10 @@ function renderSession(s){
  }
  const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;
- $('checkSession').textContent=(waiting||session.status==='connection_error')?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
+ $('checkSession').textContent=waiting&&native?'继续登录':session.status==='connection_error'?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
  $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;
- $('schoolAction').textContent=waiting?'取消检查':$('checkSession').textContent;
+ $('schoolAction').textContent=$('checkSession').textContent;
+ $('cancelLogin').hidden=!native||!waiting||activePage==='connection';
  $('processDetail').hidden=!native||activePage==='connection';
  const context=confirmed?s.catalog?.context||{}:{};
  $('accountBadge').textContent=context.accountLabel?context.accountLabel.replace(/^(.{3})[•*]+(.{3})$/,'$1*****$2'):'待确认';
@@ -458,7 +459,7 @@ function renderMonitorTimer(){
  const timer=state?.monitorTimer;
  const elapsed=Math.max(0,Number(timer?.elapsedSeconds)||0)+(timer?.active&&!document.body.classList.contains?.('offline')?Math.max(0,Date.now()-timerReceivedAt)/1000:0);
  const total=Math.floor(elapsed),hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60;
- const language=globalThis.SJTUI18n?.locale()||'zh-CN',units=language==='en'||language==='fr'?['h','min','s']:[language==='zh-TW'?'時':'时','分','秒'];
+ const language=globalThis.SJTUI18n?.locale()||'zh-CN',units=language==='en'?['h','min','s']:[language==='zh-TW'?'時':'时','分','秒'];
  $('monitorElapsed').setAttribute('data-no-translate','');
  $('monitorElapsed').textContent=[[hours,units[0]],[minutes,units[1]],[seconds,units[2]]].filter(([n],i)=>n||(!total&&i===2)).map(([n,u])=>n+' '+u).join('  ');
 }
@@ -552,8 +553,12 @@ async function syncCatalog(){
  catalogPending=true;renderCatalog();try{const result=await act('catalog/sync', $('refreshDetails').checked?{refreshDetails:true}:{});if(result){catalogPage=0;}}finally{catalogPending=false;if(state&&!quitting)renderCatalog();}
 }
 $('cancelSession').onclick=()=>act('stop',{},true);
-$('schoolAction').onclick=()=>state?.session?.status==='awaiting_login'?$('cancelSession').onclick():$('checkSession').onclick();
-$('checkSession').onclick=()=>act('session/check',{action:['valid','outside_period'].includes(state?.session?.status)?'check':'open'});
+$('cancelLogin').onclick=()=>$('cancelSession').onclick();
+$('schoolAction').onclick=()=>$('checkSession').onclick();
+$('checkSession').onclick=()=>{
+ const status=state?.session?.status;
+ return act('session/check',{action:state?.desktop&&status==='awaiting_login'?'resume':['valid','outside_period'].includes(status)?'check':'open'});
+};
 $('confirmRefresh').onclick=confirmRefresh;$('refreshDialog').addEventListener('cancel',event=>{event.preventDefault();$('confirmStatus').textContent='请点击确认收到，以停止响铃并关闭本轮提醒。';});
 
 // Returning from the school tab must not show a stale login check.
@@ -622,7 +627,7 @@ function setTheme(mode){themeMode=typeof mode==='boolean'?(mode?'dark':'light'):
 
 $('themeSetting').onchange=()=>setTheme($('themeSetting').value);
 systemTheme?.addEventListener('change',()=>{if(themeMode==='system')applyTheme();});
-const preferenceOptions={themeSetting:[['system','跟随系统'],['light','浅色'],['dark','深色']],languageSetting:[['zh-CN','简体中文'],['zh-TW','繁體中文'],['en','English'],['fr','Français']]};
+const preferenceOptions={themeSetting:[['system','跟随系统'],['light','浅色'],['dark','深色']],languageSetting:[['zh-CN','简体中文'],['zh-TW','繁體中文'],['en','English']]};
 function preferenceTrigger(id){return $(id==='themeSetting'?'themeToggle':id+'Button');}
 function closePreferenceMenus(){for(const id of Object.keys(preferenceOptions)){$(id+'Options').hidden=true;preferenceTrigger(id).setAttribute('aria-expanded','false');}}
 function updatePreferenceMenus(){

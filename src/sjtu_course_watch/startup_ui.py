@@ -5,7 +5,6 @@ MESSAGES = {
     'zh-CN': ('SJTU选课助手未启动', '无法启动应用。请检查安装是否完整，并查看下方错误记录。', '无法建立本机连接。请先退出已有助手程序，再重新启动。'),
     'zh-TW': ('SJTU選課助手未啟動', '無法啟動應用程式。請確認安裝完整，並查看下方錯誤記錄。', '無法建立本機連線。請先結束已有助手程式，再重新啟動。'),
     'en': ('SJTU Course Watch could not start', 'The app could not start. Check that the installation is complete and review the error log below.', 'The local connection could not be established. Quit any existing assistant instance, then try again.'),
-    'fr': ('SJTU Course Watch n’a pas démarré', 'L’application n’a pas pu démarrer. Vérifiez que l’installation est complète et consultez le journal d’erreur ci-dessous.', 'La connexion locale n’a pas pu être établie. Quittez toute instance de l’assistant, puis réessayez.'),
 }
 
 
@@ -49,5 +48,4 @@ def connection_hint(locale, port):
         "zh-CN": "无法连接已有窗口或使用本机端口 {port}。请先查看已打开的助手。如果正在监测，请保留原窗口。",
         "zh-TW": "無法連接現有視窗或使用本機連接埠 {port}。請先查看已開啟的助手。若正在監測，請保留原視窗。",
         "en": "Could not reach the existing window or use local port {port}. Check the open app. Keep it open if monitoring is active.",
-        "fr": "Impossible de joindre la fenêtre existante ou d’utiliser le port local {port}. Vérifiez la fenêtre ouverte. Gardez-la ouverte si la surveillance est active.",
     }.get(locale, MESSAGES["zh-CN"][2]).format(port=port)

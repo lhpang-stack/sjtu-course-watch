@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert js("document.querySelectorAll('.courseCard').length") == 40
         js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true}))")
         assert js("document.activeElement.id") == 'filter'
-        for lang in ('zh-CN','zh-TW','en','fr'):
+        for lang in ('zh-CN','zh-TW','en'):
             js("SJTUI18n.change('"+lang+"')")
             search('DEMO')
             for width in (1280, 915, 680):
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert js("document.documentElement.scrollWidth <= innerWidth"), (lang,width)
                 assert js("Array.from(document.querySelectorAll('#searchTools button,#topPages button')).every(e=>e.scrollWidth<=e.clientWidth+2)"), (lang,width)
         assert not controller.running and window.school.url().isEmpty()
-        print("PASS 120 synthetic classes, shortcut events, paging, combined search, selected-only, reset and 12 layouts")
+        print("PASS 120 synthetic classes, shortcut events, paging, combined search, selected-only, reset and 9 layouts")
     finally:
         window.close()
         window.dispose_pages()

@@ -107,7 +107,7 @@ def main():
                 for asset in ("/i18n.js", "/locales.js", "/opencc.js"):
                     require(len(request(base, asset)) > 1000, f"Localization resource missing: {asset}")
                 html = request(base, "/").decode("utf-8")
-                require('value="fr"' in html and 'value="zh-TW"' in html and 'value="ja"' not in html and 'value="de"' not in html, "Four-language selector mismatch")
+                require('value="zh-CN"' in html and 'value="en"' in html and 'value="fr"' not in html and 'value="zh-TW"' in html and 'value="ja"' not in html and 'value="de"' not in html, "Three-language selector mismatch")
                 require('id="courseDialog"' in html and 'id="themeSetting"' in html, "New UI controls missing")
                 require('class="monitorQueue"' in html and 'id="processIcon"' in html and "系统日程" in html, "Queue and status UI missing")
                 require('id="monitorElapsed"' in html and 'id="pairingGuide"' in html, "Timer or pairing guide missing")

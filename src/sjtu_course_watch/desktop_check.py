@@ -32,12 +32,12 @@ def run_check(output):
                 try:
                     check("offline models bundled", controller.translator.available)
                     check("native traditional translation bundled", controller.translator.traditional('课程监测') == '課程監測')
+                    check("only the English model is bundled", not (controller.translator.models / "en_fr").exists())
                     items = [{"text": "大学物理"}, {"text": "PHY1262大学物理"}]
-                    for locale in ["en", "fr"]:
-                        values = controller.translator.translate(items, locale)
-                        check(f"{locale} inference works locally", bool(values[0].strip()) and
-                              not any("\u3400" <= letter <= "\u9fff" for letter in values[0]))
-                        check(f"{locale} preserves course identifiers", values[1].startswith("PHY1262"))
+                    values = controller.translator.translate(items, "en")
+                    check("English inference works locally", bool(values[0].strip()) and
+                          not any("\u3400" <= letter <= "\u9fff" for letter in values[0]))
+                    check("English preserves course identifiers", values[1].startswith("PHY1262"))
                 except Exception as error:
                     check("offline translation engine " + type(error).__name__, False)
                     # Only an isolated runtime is used here, so diagnostics contain
@@ -61,11 +61,11 @@ def run_check(output):
                     check("dashboard renders monitoring view", isinstance(value, list) and value[0] == "监测中心")
                     check("dashboard cannot access school native channel", isinstance(value, list) and value[1] == "undefined")
                     def shell_checked():
-                        check("native tabs follow French interface", window.tabs.tabText(1) == "Inscription aux cours")
-                        check("native chrome follows dark theme", window.chrome_state == ["fr", True])
+                        check("native tabs follow English interface", window.tabs.tabText(1) == "School enrollment")
+                        check("native chrome follows dark theme", window.chrome_state == ["en", True])
                         ui_done.set()
                     window.dashboard.page().runJavaScript(
-                        "SJTUI18n.change('fr');document.body.classList.add('darkTheme')")
+                        "SJTUI18n.change('en');document.body.classList.add('darkTheme')")
                     QTimer.singleShot(1500, shell_checked)
                 window.dashboard.page().runJavaScript("JSON.stringify([document.getElementById('pageTitle')?.textContent,typeof qt])", inspected)
             window.dashboard.loadFinished.connect(loaded)

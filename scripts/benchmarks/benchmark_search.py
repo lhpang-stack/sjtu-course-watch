@@ -63,7 +63,7 @@ def run():
                 if time.monotonic()>deadline:raise RuntimeError('Dashboard not ready')
                 time.sleep(.03)
             report={'courses':5000,'scope':'Qt WebEngine synchronous input and layout, 30 typing and 15 repeat inputs per language, no school or network timing','languages':{}}
-            for locale in ['zh-CN','en','zh-TW','fr']:
+            for locale in ['zh-CN','en','zh-TW']:
                 evaluate("SJTUI18n.change('"+locale+"')")
                 data=json.loads(evaluate(WORKLOAD))
                 for key in ['typingMs','repeatMs']:

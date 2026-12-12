@@ -22,8 +22,8 @@ class OfflineTranslator:
 
     @property
     def available(self):
-        return all((self.models / pair / "model/model.bin").is_file() and
-                   (self.models / pair / "sentencepiece.model").is_file() for pair in ["zh_en", "en_fr"])
+        model = self.models / "zh_en"
+        return (model / "model/model.bin").is_file() and (model / "sentencepiece.model").is_file()
 
     def _engine(self, pair):
         if pair not in self.engines:
@@ -73,15 +73,14 @@ class OfflineTranslator:
             return " ".join(word.capitalize()
                             for word in lazy_pinyin(source, errors=lambda value: [value]))
         if kind == "schedule":
-            days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] if locale == "en" else ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
+            days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
             def schedule(match):
                 day, periods, weeks, parity = match.groups()
                 index = "一二三四五六日".find("日" if day == "天" else day)
-                parts = [days[index], ("periods " if locale == "en" else "cours ") + periods,
-                         ("weeks " if locale == "en" else "semaines ") + weeks]
+                parts = [days[index], ("periods ") + periods,
+                         ("weeks ") + weeks]
                 if parity:
-                    parts.append(({"单": "odd", "双": "even"} if locale == "en" else
-                                  {"单": "impaires", "双": "paires"})[parity])
+                    parts.append(({"单": "odd", "双": "even"})[parity])
                 return " · ".join(parts)
             source = re.sub(r"星期([一二三四五六日天])第([\d,-]+)节\{([\d,-]+)周(?:[（(]([单双])[）)])?\}", schedule, source)
         # Preserve course identifiers exactly; translate only surrounding prose.
@@ -95,8 +94,6 @@ class OfflineTranslator:
                 indices.append(i)
         if chunks:
             translated = self._infer(chunks, "zh_en")
-            if locale == "fr":
-                translated = self._infer(translated, "en_fr")
             replacements = {}
             for index, value in zip(indices, translated):
                 if not value.strip():
@@ -112,7 +109,7 @@ class OfflineTranslator:
         return output.translate(str.maketrans({"（": "(", "）": ")"}))
 
     def translate(self, values, locale):
-        if locale not in {"en", "fr"} or not isinstance(values, list) or not 1 <= len(values) <= 32:
+        if locale != "en" or not isinstance(values, list) or not 1 <= len(values) <= 32:
             raise ValueError("Invalid translation batch")
         if any(not isinstance(item, dict) or set(item) - {"text", "kind"} or
                not isinstance(item.get("text"), str) or not 0 < len(item["text"]) <= 4000 or

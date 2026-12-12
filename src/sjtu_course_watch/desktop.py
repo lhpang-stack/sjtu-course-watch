@@ -75,11 +75,10 @@ PORTAL_LABELS = {
     "zh-CN": ("学校页面", "关闭此页", "返回助手", "检查选课状态"),
     "zh-TW": ("學校頁面", "關閉此頁", "返回助手", "檢查選課狀態"),
     "en": ("University portal", "Close tab", "Assistant", "Check enrollment"),
-    "fr": ("Portail universitaire", "Fermer l’onglet", "Assistant", "Vérifier les inscriptions"),
 }
 
 
-ALERT_LABELS = {"zh-CN": "查看提醒", "zh-TW": "查看提醒", "en": "View alert", "fr": "Voir l’alerte"}
+ALERT_LABELS = {"zh-CN": "查看提醒", "zh-TW": "查看提醒", "en": "View alert"}
 
 
 def is_login_page(url):
@@ -96,7 +95,7 @@ class SchoolPage(QWebEnginePage):
 
     def createWindow(self, window_type):
         # Only login popups from the reader participate in its return flow.
-        return self.host.extra_school_view(manual=self.manual).page()
+        return self.host.extra_school_view(manual=self.manual, login_run=getattr(self, "login_run", None)).page()
 
 
 class DashboardPage(QWebEnginePage):
@@ -128,11 +127,11 @@ class DesktopController(DesktopSession):
         try:
             if locale == 'zh-TW':
                 return self.translator.traditional(title), self.translator.traditional(message)
-            if locale in {'en', 'fr'}:
+            if locale == 'en':
                 return tuple(self.translator.translate([{'text': title}, {'text': message}], locale))
             return title, message
         except (ImportError, OSError, ValueError, RuntimeError):
-            return ('SJTU Course Watch', {'fr': 'Traduction indisponible. Consultez l’application.',
+            return ('SJTU Course Watch', {
                 'en': 'Translation unavailable. See the application.',
                 'zh-TW': '翻譯暫時無法使用，請查看應用程式。'}.get(locale, '翻译暂时无法使用，请查看应用。'))
 
@@ -281,14 +280,13 @@ class DesktopWindow(QMainWindow):
             save_locale(self.controller.runtime, locale)
             labels = {"zh-CN": ["SJTU选课助手", "学校教学信息服务网", "学校登录"],
                       "zh-TW": ["SJTU選課助手", "學校教學資訊服務網", "學校登入"],
-                      "en": ["SJTU Course Watch", "School enrollment", "School sign-in"],
-                      "fr": ["SJTU Course Watch", "Inscription aux cours", "Connexion à l’université"]}.get(locale, ["SJTU Course Watch", "School enrollment", "School sign-in"])
+                      "en": ["SJTU Course Watch", "School enrollment", "School sign-in"]}.get(locale, ["SJTU Course Watch", "School enrollment", "School sign-in"])
             self.setWindowTitle(labels[0])
             for index in range(self.tabs.count()):
                 page = self.tabs.widget(index).page()
                 self.tabs.setTabText(index, portal if getattr(page, "manual", False) else labels[min(index, 2)])
             toolbar_labels = {"zh-CN": ["返回", "刷新学校页面"], "zh-TW": ["返回", "重新整理學校頁面"],
-                "en": ["Back", "Reload school page"], "fr": ["Retour", "Actualiser la page universitaire"]}[locale]
+                "en": ["Back", "Reload school page"]}[locale]
             self.back_action.setText(toolbar_labels[0])
             self.reload_action.setText(toolbar_labels[1])
             background, surface, text, muted, border = ("#141922", "#202936", "#edf3ff", "#adbbcf", "#364356") if dark else ("#f5f7fb", "#ffffff", "#202b3e", "#68778e", "#dbe2ed")
@@ -305,15 +303,17 @@ class DesktopWindow(QMainWindow):
             origin = url.scheme() + "://" + url.host() if url.host() else "—"
             self.origin_label.setText(origin)
 
-    def extra_school_view(self, manual):
+    def extra_school_view(self, manual, login_run=None):
         view = QWebEngineView(self)
         page = SchoolPage(self.school_profile, self, manual=manual)
+        if not manual:
+            page.login_run = login_run or self.controller.session_run_id
         view.setPage(page)
         view.urlChanged.connect(self.show_school_origin)
         self.extra_views.append(view)
         label = PORTAL_LABELS[self.locale][0] if manual else {
             "zh-CN": "学校登录", "zh-TW": "學校登入",
-            "en": "School sign-in", "fr": "Connexion à l’université"}[self.locale]
+            "en": "School sign-in"}[self.locale]
         self.tabs.addTab(view, label)
         self.tabs.setCurrentWidget(view)
         page.windowCloseRequested.connect(lambda: self.close_school_tab(view))
@@ -344,7 +344,8 @@ class DesktopWindow(QMainWindow):
         view.deleteLater()
 
     def login_popup_loaded(self, view, ok):
-        if not ok or not self.follow_login or view not in self.extra_views or view.page().manual:
+        if (not ok or not self.follow_login or view not in self.extra_views or view.page().manual
+                or view.page().login_run != self.controller.session_run_id):
             return
         # Popups share the ephemeral school profile. Only the main school
         # view owns a reader, so never transfer a redirect URL or credentials.
@@ -379,7 +380,7 @@ class DesktopWindow(QMainWindow):
                     if self.controller.activity == "idle" and not self.controller.alarm["active"]:
                         self.controller.check_session()
                         return
-            if view is self.school:
+            if view is self.school and self.controller.session["status"] != "awaiting_login":
                 self.controller.stop()
             view.reload()
 
@@ -387,6 +388,18 @@ class DesktopWindow(QMainWindow):
     def dispatch(self, message):
         if message["type"] == "ping":
             self.controller.heartbeat(self.peer)
+        elif message["type"] == "focus_login":
+            with self.controller.lock:
+                if (message["run"] != self.controller.session_run_id or not self.follow_login
+                        or self.controller.session["status"] != "awaiting_login"):
+                    return
+            # Focus an existing tab without reloading a QR code or in-progress form.
+            for view in reversed(self.extra_views):
+                if (not view.page().manual and view.page().login_run == message["run"]
+                        and is_login_page(view.url())):
+                    self.tabs.setCurrentWidget(view)
+                    return
+            self.tabs.setCurrentWidget(self.school)
         elif message["type"] == "cancel_login":
             if self.controller.session_run_id == message["run"]:
                 self.follow_login = False

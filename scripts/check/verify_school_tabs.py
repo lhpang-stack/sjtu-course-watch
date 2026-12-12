@@ -35,6 +35,16 @@ def settle(seconds=.6):
         time.sleep(.01)
 
 
+def wait_document(window, view, origin):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        settle(.05)
+        if (window.tabs.currentWidget() is view and not view.page().isLoading()
+                and window.origin_label.text() == origin):
+            return
+    raise AssertionError(("School origin not rendered", origin, window.origin_label.text()))
+
+
 def check_tabs(window, controller):
     settle(1.5)
     assert window.school.url().isEmpty()
@@ -73,8 +83,7 @@ def check_tabs(window, controller):
         assert manual.page().webChannel() is None and manual.page().scripts().count() == 0
         assert window.school.url().toString() == SELECTION_URL
         manual.setHtml("<p>合成页面</p>", QUrl("https://i.sjtu.edu.cn/xtgl/index_initMenu.html?private=never-display"))
-        settle()
-        assert window.origin_label.text() == "https://i.sjtu.edu.cn"
+        wait_document(window, manual, "https://i.sjtu.edu.cn")
         window.reload_action.trigger()
         settle()
         assert controller.running and controller.monitor_run_id == run
@@ -90,7 +99,7 @@ def check_tabs(window, controller):
     settle()
     manual = window.tabs.currentWidget()
     manual.setHtml("<p>模拟认证</p>", QUrl("https://jaccount.sjtu.edu.cn/login?private=never-display"))
-    settle()
+    wait_document(window, manual, "https://jaccount.sjtu.edu.cn")
     assert not controller.running and not controller.pending and controller.targets["resolvedCount"] == 1
     assert controller.session["status"] != "valid" and controller.alarm["kind"] == "disconnected"
     assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
@@ -105,7 +114,7 @@ def check_tabs(window, controller):
     print("PASS visible alert shortcut preserves the school page and requires acknowledgement")
     manual.setHtml("<p>模拟教学信息服务网</p>", QUrl(PORTAL_URL))
     settle()
-    for lang, label in (("fr","Portail universitaire"), ("en","University portal"),
+    for lang, label in (("en","University portal"),
                         ("zh-TW","學校頁面"), ("zh-CN","学校页面")):
         window.dashboard.page().runJavaScript("SJTUI18n.change('" + lang + "')")
         settle(.15)
@@ -118,7 +127,7 @@ def check_tabs(window, controller):
     controller.stop()
     window.close_tab_action.trigger()
     assert window.tabs.currentWidget() == window.dashboard
-    print("PASS manual check after sign-in and four language labels")
+    print("PASS manual check after sign-in and three language labels")
 
 
 with tempfile.TemporaryDirectory() as temp:

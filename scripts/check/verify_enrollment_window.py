@@ -169,13 +169,60 @@ with tempfile.TemporaryDirectory() as tmp:
             controller.tick()
             assert not controller.pending
 
+        def dashboard_click(button, label):
+            window.assistant_action.trigger()
+            window.dashboard.page().runJavaScript("refresh(true)")
+            def click():
+                result = []
+                window.dashboard.page().runJavaScript(
+                    "(()=>{const b=document.getElementById('" + button + "');"
+                    "if(b.hidden||b.disabled||b.textContent!=='" + label + "')return false;"
+                    "b.click();return true})()", result.append)
+                wait(lambda: bool(result), 2)
+                return result[0] is True
+            wait(click)
+
         login_page()
-        controller.stop()
-        assert not window.follow_login
+        login_run = controller.session_run_id
+        window.assistant_action.trigger()
+        window.dashboard.page().runJavaScript("refresh(true)")
+        settle()
+        assert window.grab().save(str(output / 'awaiting-login.png'))
+        dashboard_click('schoolAction', '继续登录')
+        wait(lambda: window.tabs.currentWidget() is window.school)
+        assert controller.session_run_id == login_run and not controller.pending
+        # The offline fixture stands in for a fresh sign-in page after a reload.
+        from unittest.mock import patch
+        with patch.object(window.school, 'reload') as reload:
+            window.reload_action.trigger()
+            reload.assert_called_once()
+        assert window.follow_login and controller.session['status'] == 'awaiting_login'
+        popup = window.extra_school_view(manual=False)
+        popup.setHtml('<input id="draft" value="local-test">', QUrl('https://jaccount.sjtu.edu.cn/login'))
+        settle()
+        dashboard_click('schoolAction', '继续登录')
+        wait(lambda: window.tabs.currentWidget() is popup)
+        value = []
+        popup.page().runJavaScript("document.querySelector('#draft').value", value.append)
+        wait(lambda: bool(value))
+        assert value == ['local-test'] and not controller.pending
+        dashboard_click('cancelLogin', '取消检查')
+        wait(lambda: controller.session['status'] == 'unknown' and not window.follow_login)
+        print('PASS dashboard sign-in resume, popup focus, reload handler and explicit cancellation')
         window.school.setHtml('<html><body>当前不属于选课阶段</body></html>', QUrl(SELECTION_URL))
         settle()
         assert controller.session['status'] == 'unknown' and controller.activity == 'idle'
         login_page()
+        assert controller.session_run_id != login_run
+        window.assistant_action.trigger()
+        popup.setHtml('<p>stale login</p>', QUrl(SELECTION_URL))
+        settle()
+        assert controller.session['status'] == 'awaiting_login' and popup in window.extra_views
+        assert window.tabs.currentWidget() is window.dashboard
+        window.dispatch({'type': 'focus_login', 'run': login_run})
+        assert window.tabs.currentWidget() is window.dashboard
+        window.close_school_tab(popup)
+        print('PASS stale popup return and delayed focus ignored during next login')
         window.school.setHtml('<html><head><title>自主选课</title></head><body>缴费 查询 重置条件 对不起，当前不属于选课阶段，如有需要，请与管理员联系！</body></html>', QUrl(SELECTION_URL))
         settle()
         wait(lambda: controller.activity == 'session')

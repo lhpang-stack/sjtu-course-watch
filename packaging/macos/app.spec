@@ -9,7 +9,8 @@ VERSION = runpy.run_path(str(root / "src/sjtu_course_watch/version.py"))["VERSIO
 stage = root / "build" / "release-resources"
 a = Analysis([str(root / "scripts/run_app.py")], pathex=[str(root / "src")],
              binaries=[], datas=[(str(root / "src/sjtu_course_watch/resources"), "sjtu_course_watch/resources"),
-             (str(root / "build/translation-models/models"), "sjtu_course_watch/resources/models"),
+             (str(root / "build/translation-models/models/zh_en"), "sjtu_course_watch/resources/models/zh_en"),
+           (str(root / "build/translation-models/models/manifest.json"), "sjtu_course_watch/resources/models"),
              (str(stage / "licenses"), "licenses"),
              (str(stage / "build-info.json"), ".")] + collect_data_files("opencc"),
              hiddenimports=["sjtu_course_watch.server", "sjtu_course_watch.product", "sjtu_course_watch.platform_paths", "sjtu_course_watch.platform_services"],

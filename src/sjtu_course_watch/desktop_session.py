@@ -78,6 +78,17 @@ class DesktopSession(ProductController):
             raise ValueError(GAP_MESSAGE)
         super()._ready()
 
+    def check_session(self, action="check"):
+        if action != "resume":
+            return super().check_session(action)
+        with self.lock:
+            if (self.session["status"] != "awaiting_login" or self.activity != "idle"
+                    or self.pending or not self.session_run_id):
+                # A late click must not reopen login after completion or cancellation.
+                return
+            self._ready()
+            self.peer.send_json({"type": "focus_login", "run": self.session_run_id})
+
     def await_login(self, command_id):
         """End the timed document check while the user authenticates."""
         with self.lock:

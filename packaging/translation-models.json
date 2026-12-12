@@ -4,11 +4,5 @@
     "sha256": "62e7af5a3a48b530e47b7b3e5c78c2de79073ecd815750d2bf3ab35b4a67da2d",
     "folder": "translate-zh_en-1_9",
     "license": "CC-BY-4.0"
-  },
-  "en_fr": {
-    "url": "https://argos-net.com/v1/translate-en_fr-1_9.argosmodel",
-    "sha256": "3a65ed83364f4e7b06e30f9dd823db1934899ed3ce839e63f46dc7b09dc797b4",
-    "folder": "translate-en_fr-1_9",
-    "license": "CC-BY-4.0"
   }
 }

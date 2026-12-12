@@ -16,15 +16,15 @@ function fixture(){
  return {context,node,requests,holds,finish(index,text){holds[index]({ok:true,json:async()=>({translations:[text]})});}};
 }
 async function until(fn){const deadline=Date.now()+2000;while(!fn()){if(Date.now()>deadline)throw Error('Test deadline');await new Promise(resolve=>setTimeout(resolve,10));}}
-test('late English result cannot overwrite French or destroy school original',async()=>{
+test('late English translation preserves the original across language changes',async()=>{
  const f=fixture(),api=f.context.SJTUI18n;api.change('en');await until(()=>f.requests.length===1);
- assert.equal(f.node.nodeValue,'…');api.change('fr');f.finish(0,'English course name');await until(()=>f.requests.length===2);
- assert.equal(f.requests[1].locale,'fr');f.finish(1,'Nom de cours français');await until(()=>f.node.nodeValue==='Nom de cours français');
- api.change('zh-CN');assert.equal(f.node.nodeValue,'陌生课程测试名称');api.change('en');assert.equal(f.node.nodeValue,'English course name');
- assert.equal(f.requests.length,2);
+ assert.equal(f.node.nodeValue,'…');api.change('zh-TW');const converted=f.node.nodeValue;
+ assert.equal(converted,'陌生課程測試名稱');f.finish(0,'English course name');await until(()=>api.revision()>0);
+ assert.equal(f.node.nodeValue,converted);api.change('zh-CN');assert.equal(f.node.nodeValue,'陌生课程测试名称');
+ api.change('en');assert.equal(f.node.nodeValue,'English course name');assert.equal(f.requests.length,1);
 });
 test('unavailable translation has an explicit localized result and keeps original',async()=>{
- const f=fixture(),api=f.context.SJTUI18n;api.change('fr');await until(()=>f.requests.length===1);
- f.holds[0]({ok:false});await until(()=>f.node.nodeValue==='Traduction indisponible');
+ const f=fixture(),api=f.context.SJTUI18n;api.change('en');await until(()=>f.requests.length===1);
+ f.holds[0]({ok:false});await until(()=>f.node.nodeValue==='Translation unavailable');
  api.change('zh-CN');assert.equal(f.node.nodeValue,'陌生课程测试名称');
 });

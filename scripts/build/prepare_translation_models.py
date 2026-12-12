@@ -1,4 +1,4 @@
-"""Download and verify the two pinned, redistributable offline models."""
+"""Download and verify the pinned, redistributable offline model."""
 from __future__ import annotations
 import hashlib
 import json

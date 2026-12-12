@@ -8,7 +8,7 @@
 | 本机服务与通信 | `test_server.py`、`test_websocket_fragments.py`、`test_native_peer.py` |
 | 平台、启动与通知 | `test_packaging.py`、`test_platform_services.py`、`test_startup_ui.py`、`test_notification_translation.py` |
 | 版本与构建信息 | `test_repository_tools.py` |
-| 界面与四语 | `test_dashboard.cjs`、`test_i18n.cjs`、`test_local_translation.cjs`、`test_translation.py` |
+| 界面与三语 | `test_dashboard.cjs`、`test_i18n.cjs`、`test_local_translation.cjs`、`test_translation.py` |
 | 内置查询桥 | `test_native_reader.cjs` |
 | 共用学校查询及兼容扩展 | `extension/test-*.cjs` |
 

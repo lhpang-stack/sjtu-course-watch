@@ -83,7 +83,7 @@ GitHub Actions 的包位于对应运行记录的 Artifacts 中；这是临时验
 ## 验证与正式发布
 
 1. 执行 `python -X utf8 scripts/run_tests.py`，校验版本并运行 Python、查询器、界面与语言回归。
-2. CI 在 Mac 与 Windows 上重复回归，分别构建两套包。构建脚本自动解压，使用隔离数据、端口及不含 Python/Node 的子进程 PATH 检查启动、退出、持久化、Qt 通道、资源和英法模型。
+2. CI 在 Mac 与 Windows 上重复回归，分别构建两套包。构建脚本自动解压，使用隔离数据、端口及不含 Python/Node 的子进程 PATH 检查启动、退出、持久化、Qt 通道、资源和中英模型。
 3. 按 [实机验收](ACCEPTANCE.md)记录真实学校登录、完整课程读取、持续监测、人工听音及 VPN/代理环境。离线检查明确记录未访问学校，不能代替这些结果。
 4. 验收完成后设为 `stable`，更新变更记录；核对最终提交的 CI 通过，再合入 `main`。从确定的同一提交构建两平台包，确认构建来源与校验文件。
 5. 创建该提交的 `vX.Y.Z` 标签和 GitHub Release，将两平台 ZIP、SHA-256 与检查报告一同发布。说明列出实际验证范围。发布完成后更新 `LATEST_RELEASED_VERSION` 并重新生成 本文档 状态表。
