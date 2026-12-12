@@ -832,6 +832,19 @@ test('custom menu selects theme, closes and returns focus',async()=>{
  h.get('themeSettingOptions').children[2].onclick();assert.equal(h.get('themeSetting').value,'dark');
  assert.equal(h.get('themeSettingOptions').hidden,true);assert.equal(h.get('themeToggle')['aria-expanded'],'false');assert.ok(h.get('themeToggle').focusCalls);
 });
+test('a missing monitored class shows its previous reading as historical until confirmed',async()=>{
+ const h=await harness(),s={running:true,activity:'monitor',targets:{categoryIds:[],classIds:['a'],resolvedCount:1},
+  observations:[{id:'a',selection:20,capacity:20,selectionAt:1000,displayState:'full'}]};
+ await h.render({active:false},{...s,unconfirmedIds:['a']});
+ const row=h.get('monitorTargets').children[0];
+ assert.equal(row.children[6].textContent,'未确认余量');
+ row.children[4].onclick();
+ assert.equal(h.get('readingSource').textContent,'历史读数');
+ assert.equal(h.get('lastLabel').textContent,'历史读数');
+ await h.render({active:false},{...s,unconfirmedIds:[]});
+ assert.equal(h.get('monitorTargets').children[0].children.length,6);
+ assert.equal(h.get('readingSource').textContent,'监测读数');
+});
 test('queue details remain usable during monitoring without changing targets',async()=>{
  const h=await harness();await h.render({active:false},{running:true,activity:'monitor',targets:{categoryIds:['general'],classIds:[],resolvedCount:2},observations:[{id:'a',selection:19,capacity:20}]});
  const row=h.get('monitorTargets').children[0];assert.equal(row.children[5].disabled,true);row.children[4].onclick();

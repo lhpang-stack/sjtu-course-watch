@@ -30,6 +30,8 @@ class ProductController(Controller):
         self.work_page = None
         self.targets = {"categoryIds": [], "classIds": [], "resolvedCount": 0}
         self.selected_ids = set()
+        self.sweep_ids = set()
+        self.unconfirmed_ids = set()
         self.observations = {}
         self.acknowledged_events = set()
         self.storage_error = None
@@ -298,6 +300,8 @@ class ProductController(Controller):
                 raise ValueError("请至少选择一个有教学班的类别或一个教学班")
             self.activity, self.running = "monitor", True
             self.monitor_run_id = secrets.token_hex(16)
+            self.sweep_ids.clear()
+            self.unconfirmed_ids.clear()
             self.monitor_started_mono = self.monotonic()
             self.monitor_elapsed = 0.0
             self.auth_paused = False
@@ -500,7 +504,12 @@ class ProductController(Controller):
                 details[field] = str(value) if value is not None else "未能确认"
             self.observations[class_id] = item
             if state == "unknown":
+                self.sweep_ids.discard(class_id)
+                self.unconfirmed_ids.add(class_id)
+                self.pending["accepted_ids"].discard(class_id)
                 continue
+            self.unconfirmed_ids.discard(class_id)
+            self.sweep_ids.add(class_id)
             self.pending["accepted_ids"].add(class_id)
             self.pending["accepted_rows"] += 1
             self.pending["lastProgressAt"] = now
@@ -626,6 +635,12 @@ class ProductController(Controller):
             if reason not in {"complete", "budget"}:
                 all_errors.append({"kind": "dom", "message": "读取结束状态无效"})
             catalog_done = self.activity == "catalog" and self.catalog.status == "complete"
+            finished_sweep = (self.activity == "monitor" and reason == "complete" and not all_errors
+                              and not message.get("scope", {}).get("partial"))
+            if finished_sweep:
+                self.unconfirmed_ids = self.selected_ids - self.sweep_ids
+                pending["sweepCount"] = len(self.sweep_ids)
+                self.sweep_ids.clear()
             if all_errors:
                 first = all_errors[0]
                 self._finish_cycle("failed", "error")
@@ -636,7 +651,9 @@ class ProductController(Controller):
                     self.catalog.status = "partial"
                     self.catalog.error = str(first.get("message", "课程读取未完成"))[:500]
                     self._save_interrupted_catalog()
-            elif not pending["accepted_rows"] and not pending["catalogBatches"]:
+            elif finished_sweep and self.unconfirmed_ids and pending["sweepCount"]:
+                self._finish_cycle("partial", "unconfirmed")
+            elif not pending["accepted_rows"] and not pending["catalogBatches"] and not pending.get("sweepCount"):
                 self._finish_cycle("partial", reason)
                 if reason != "budget":
                     self._failure("dom", "本轮没有取得目标教学班的有效新数据；旧读数不会作为当前状态。")
@@ -764,11 +781,13 @@ class ProductController(Controller):
         super()._finish_cycle(outcome, reason, partial)
         if self.pending and self.last_cycle:
             self.last_cycle["uniqueTargets"] = len(self.pending.get("accepted_ids", set()))
+            if "sweepCount" in self.pending:
+                self.last_cycle["uniqueTargets"] = self.pending["sweepCount"]
             if self.activity == "monitor" and not self.pending.get("cycleEventRecorded"):
                 self.pending["cycleEventRecorded"] = True
                 labels = {"complete": "查询完成", "partial": "分批查询完成", "failed": "查询失败", "cancelled": "查询已取消"}
                 self._event({"kind": "monitor_cycle", "cycleId": self.last_cycle["id"],
-                             "title": labels.get(outcome, "查询结束"),
+                             "title": "部分教学班未确认" if reason == "unconfirmed" else labels.get(outcome, "查询结束"),
                              "message": f'{self.last_cycle["uniqueTargets"]} 个教学班 · {round(self.last_cycle["durationSeconds"])} 秒',
                              "outcome": outcome})
 
@@ -788,6 +807,7 @@ class ProductController(Controller):
                                    self.catalog.context, self.catalog.error], sort_keys=True)
             version = hashlib.sha256(revision.encode()).hexdigest()[:24]
             value.update(product="sjtu-course-watch", activity=self.activity,
+                         unconfirmedIds=sorted(self.unconfirmed_ids) if self.running else [],
                          schoolWaitSeconds=max(0, self.school_retry_at - self.monotonic()),
                          session=copy.deepcopy(self.session), catalog=self.catalog.snapshot(include_courses=catalog_version != version),
                          catalogVersion=version,

@@ -171,7 +171,16 @@ def test_cycle():
     assert controller.running and controller.monitor_run_id == run
     print('PASS local dashboard reload retains the active monitor and school document')
     print('PASS local status failure, offline navigation, historical details and same-run recovery')
-    script("globalThis.count='29'; true")
+    script("globalThis.detailCount=null; true")
+    controller.next_sample=controller.monotonic()
+    controller.tick()
+    wait(lambda:not controller.pending)
+    assert controller.running and not controller.alarm['active']
+    wait(lambda: visible("document.querySelector('.unconfirmedSeat')?.textContent==='未确认余量'"))
+    settle()
+    assert window.grab().save(str(output / 'unconfirmed.png'))
+    print('PASS missing seat count marks the queue without raising availability')
+    script("delete globalThis.detailCount; globalThis.count='29'; true")
     controller.next_sample=controller.monotonic()
     controller.tick()
     wait(lambda:not controller.pending)

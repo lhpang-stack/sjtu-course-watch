@@ -183,6 +183,32 @@ class ProductTests(unittest.TestCase):
         value.update(updates)
         return value
 
+    def test_missing_target_is_partial_until_a_fresh_reading_arrives(self):
+        self.start(categories=["tab-a", "tab-b"])
+        full = lambda i: self.observation(i, selection=20, displayState="full")
+        self.controller.receive_result(self.peer, self.message(observations=[full(1)]))
+        state = self.controller.state()
+        self.assertEqual(state["unconfirmedIds"], [row(2)["id"]])
+        self.assertEqual(state["lastCycle"]["outcome"], "partial")
+        self.assertEqual(state["events"][-1]["title"], "部分教学班未确认")
+        self.assertFalse(state["alarm"]["active"])
+        self.clock.advance(15)
+        self.controller.tick()
+        self.controller.receive_result(self.peer, self.message(observations=[full(1), full(2)]))
+        self.assertEqual(self.controller.state()["unconfirmedIds"], [])
+        self.assertEqual(self.controller.last_cycle["outcome"], "complete")
+
+    def test_budget_continuation_counts_both_batches_without_false_missing_targets(self):
+        self.start(categories=["tab-a", "tab-b"])
+        for i, reason in [(1, "budget"), (2, "complete")]:
+            self.controller.receive_result(self.peer, self.message(
+                completionReason=reason, observations=[self.observation(i, selection=20, displayState="full")]))
+            self.assertFalse(self.controller.state()["unconfirmedIds"])
+            self.clock.advance(15)
+            self.controller.tick()
+        self.assertEqual(self.controller.last_cycle["uniqueTargets"], 2)
+        self.assertEqual(self.controller.last_cycle["outcome"], "complete")
+
     def test_completed_monitor_queries_enter_timeline_once(self):
         self.start()
         self.assertFalse(any(e.get("kind") == "monitor_cycle" for e in self.controller.events))

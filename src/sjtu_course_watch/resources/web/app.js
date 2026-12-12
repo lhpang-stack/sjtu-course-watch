@@ -271,10 +271,11 @@ function renderCategories(){
 }
 function teacherNames(value){return display(value).split(/[；;、]/).map(part=>part.split(/[/／]/)[0].trim()).filter(Boolean).join('、');}
 let openDetails=null;
+let unconfirmedIds=new Set();
 function readingSource(reading,fromMonitor){
  if(!fromMonitor)return '目录快照';
  const age=Date.now()/1000-reading.selectionAt;
- return !failures&&state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
+ return !unconfirmedIds.has(reading.id)&&!failures&&state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
 }
 function renderLastReading(s){
  // Catalog batches also advance lastSuccess. Only timestamp verified seat observations here.
@@ -420,12 +421,13 @@ function renderMonitorTargets(){
  if(activePage!=='monitor')return;
  const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
  const rows=resolvedRows().map(row=>withTeachingChanges(row,latest.get(row.id))),canEdit=editable();
- const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule]),canEdit]);
+ const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule,unconfirmedIds.has(row.id)]),canEdit]);
  $('queueCount').textContent=rows.length+' 个教学班';
  $('queueHint').textContent=state?.running?'监测期间队列已锁定，停止后可调整。':state?.alarm?.active?'确认提醒后保留队列，可继续调整。':'';
  if(rows.length&&!catalogReady()&&!state?.alarm?.active){
   $('queueHint').textContent=state?.activity==='catalog'?'正在核对队列，完整更新后才会移除已下架的教学班。':'队列草稿已保留。请完整更新课程列表后再开始监测。';
  }
+ if(state?.running&&unconfirmedIds.size)$('queueHint').textContent='部分教学班尚未取得有效读数，已在队列中标出。监测将继续。';
  if(failures)$('queueHint').textContent='队列暂时锁定，恢复连接后请核对监测状态。';
  $('queueHint').hidden=!$('queueHint').textContent;
  if(key===monitorRenderKey)return;monitorRenderKey=key;const scroller=$('monitorTargets'),scroll=scroller.scrollTop||0;scroller.replaceChildren();
@@ -435,6 +437,7 @@ function renderMonitorTargets(){
   for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
   const details=text(line,'button','查看教学班详情','courseDetailsButton queueDetails');details.type='button';details.onclick=()=>{const reading=(state?.observations||[]).find(item=>item.id===row.id);const current=(state?.catalog?.courses||[]).find(item=>item.id===row.id)||row;showCourseDetails(current,reading||current,!!reading);};
   const remove=text(line,'button','×','queueRemove');remove.type='button';remove.disabled=!canEdit;remove.setAttribute('aria-label','移出监测队列：'+row.code+' '+row.name);remove.title='移出监测队列';choiceControls.set('queue:'+row.id,remove);
+  if(unconfirmedIds.has(row.id))text(line,'span','未确认余量','unconfirmedSeat');
   remove.onclick=()=>{if(!editable())return;const index=queueOrder.indexOf(row.id);removeQueuedRow(row);queueChanged();const next=queueOrder[Math.min(index,queueOrder.length-1)];if(next)choiceControls.get('queue:'+next)?.focus();else $('queueHeading').focus();};
  }
  scroller.scrollTop=scroll;
@@ -597,6 +600,7 @@ function render(s){
   if(!state?.catalog?.courses||s.catalogVersion!==state.catalogVersion)throw Error('课程仓库缓存已失效，请刷新页面');
   s={...s,catalog:{...s.catalog,courses:state.catalog.courses}};
  }
+ unconfirmedIds=new Set(s.running?s.unconfirmedIds||[]:[]);
  stateGeneration++;state=s;timerReceivedAt=Date.now();failures=0;document.body.classList.remove('offline');renderMonitorTimer();const ready=s.connected&&s.compatible;
  $('bridge').textContent=s.desktop?(ready?'内置查询器已就绪':'内置查询器未连接'):(ready?'浏览器已连接':s.connected?'请重新加载连接组件':'浏览器未连接');$('bridge').className='pill '+(ready?'good':'bad');
  syncDraft(s);renderScanStatus(s,ready);renderSession(s);renderCatalog();
