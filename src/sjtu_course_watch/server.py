@@ -1188,6 +1188,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/quit":
                 if payload:
                     raise ValueError("this command does not accept parameters")
+                if hasattr(controller, "request_window_close"):
+                    controller.request_window_close()
+                    self._reply(200, {"deferred": True})
+                    return
                 controller.stop()
                 if hasattr(controller, "activity"):
                     controller.acknowledge(controller.alarm.get("eventId") if controller.alarm.get("kind") == "availability" else None)

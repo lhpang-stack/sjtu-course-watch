@@ -11,7 +11,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QLabel
+from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QToolBar, QLabel, QMessageBox
 
 from .instance import channel_name, own_runtime
 from .launcher import LaunchError
@@ -113,7 +113,23 @@ class DashboardPage(QWebEnginePage):
             self.host.extra_school_view(manual=True).setUrl(QUrl(url))
 
 
+EXIT_LABELS = {
+    "zh-CN": ("退出选课助手？", "继续使用", "退出应用", "退出会停止当前任务并结束学校会话。监测队列会保留。",
+              "还有未确认的提醒。退出会停止铃声并关闭提醒。", "登录尚未完成。退出后需要重新登录。"),
+    "zh-TW": ("退出選課助手？", "繼續使用", "退出應用程式", "退出會停止目前的工作並結束學校連線。監測佇列會保留。",
+              "還有未確認的提醒。退出會停止鈴聲並關閉提醒。", "登入尚未完成。退出後需要重新登入。"),
+    "en": ("Quit SJTU Course Watch?", "Keep open", "Quit", "Quitting stops the current task and ends your school session. Your queue will be kept.",
+           "An alert is pending. Quitting will silence and close it.", "Sign-in is incomplete. You will need to sign in again."),
+}
+
+
 class DesktopController(DesktopSession):
+    def request_window_close(self):
+        with self.lock:
+            if self.peer is None:
+                raise ValueError("窗口已关闭")
+            self.peer.send_json({"type": "close_window"})
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         from .translation import OfflineTranslator
@@ -162,6 +178,7 @@ class DesktopWindow(QMainWindow):
         self.portal_redirected = False
         self.wait_started = 0
         self.extra_views = []
+        self.exit_prompt = None
         self.locale = "zh-CN"
         self.setWindowTitle("SJTU选课助手")
         self.setWindowIcon(QIcon(str(resource_directory() / 'web/app-icon.png')))
@@ -388,6 +405,8 @@ class DesktopWindow(QMainWindow):
     def dispatch(self, message):
         if message["type"] == "ping":
             self.controller.heartbeat(self.peer)
+        elif message["type"] == "close_window":
+            self.close()
         elif message["type"] == "focus_login":
             with self.controller.lock:
                 if (message["run"] != self.controller.session_run_id or not self.follow_login
@@ -514,14 +533,56 @@ class DesktopWindow(QMainWindow):
                 "globalThis.SJTUDesktopReader.sample(" + json.dumps(command, ensure_ascii=False) + ")", WORLD)
         self.school.page().runJavaScript("!!globalThis.SJTUDesktopReader", WORLD, ready)
 
+    def exit_context(self):
+        c = self.controller
+        if c.alarm["active"]:
+            return ("alert", c.alarm.get("eventId"), c.alarm.get("at"), c.alarm["kind"])
+        if c.session["status"] == "awaiting_login" or c.activity == "session":
+            return ("login", c.session_run_id)
+        if c.running or c.activity in {"monitor", "catalog"}:
+            return (c.activity, c.monitor_run_id, getattr(c, "catalog_run_id", None))
+        return None
+
     def closeEvent(self, event):
-        self.ready_timer.stop()
-        self.heartbeat.stop()
-        self.ui_timer.stop()
-        self.controller.stop()
-        self.controller.disconnect(self.peer)
-        self.peer.close()
-        event.accept()
+        if self.exit_prompt is not None:
+            event.ignore()
+            self.exit_prompt.raise_()
+            return
+        with self.controller.lock:
+            context = self.exit_context()
+        if context:
+            title, keep, quit_label, work, alert, login = EXIT_LABELS[self.locale]
+            prompt = QMessageBox(self)
+            self.exit_prompt = prompt
+            prompt.setWindowTitle(self.windowTitle())
+            prompt.setText(title)
+            prompt.setInformativeText({"alert": alert, "login": login}.get(context[0], work))
+            cancel = prompt.addButton(keep, QMessageBox.ButtonRole.RejectRole)
+            leave = prompt.addButton(quit_label, QMessageBox.ButtonRole.DestructiveRole)
+            prompt.setDefaultButton(cancel)
+            prompt.setEscapeButton(cancel)
+            try:
+                # Keep the scheduler and the Qt reader running during the decision.
+                prompt.exec()
+                if prompt.clickedButton() != leave:
+                    event.ignore()
+                    return
+            finally:
+                self.exit_prompt = None
+                prompt.deleteLater()
+        with self.controller.lock:
+            # A late alert or new task needs its own explicit decision.
+            if self.exit_context() not in (None, context):
+                event.ignore()
+                self.tabs.setCurrentWidget(self.dashboard)
+                return
+            self.ready_timer.stop()
+            self.heartbeat.stop()
+            self.ui_timer.stop()
+            self.controller.stop()
+            self.controller.disconnect(self.peer)
+            self.peer.close()
+            event.accept()
 
     def dispose_pages(self):
         # Delete pages before their app-owned profile (Qt requires this ordering).

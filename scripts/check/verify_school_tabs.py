@@ -7,6 +7,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QMessageBox
 from PySide6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
 from sjtu_course_watch.desktop import QApplication, DesktopController, DesktopWindow, QUrl, SELECTION_URL, PORTAL_URL
 from sjtu_course_watch.server import WatchServer
@@ -45,6 +47,23 @@ def wait_document(window, view, origin):
     raise AssertionError(("School origin not rendered", origin, window.origin_label.text()))
 
 
+def decide(window, leave=False, interrupt=None):
+    seen = []
+    def click():
+        dialog = window.exit_prompt
+        if dialog is None:
+            return
+        seen.append(dialog.defaultButton().text())
+        if interrupt:
+            interrupt()
+        if leave:
+            next(b for b in dialog.buttons() if dialog.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole).click()
+        else:
+            dialog.defaultButton().click()
+    QTimer.singleShot(150, click)
+    return seen
+
+
 def check_tabs(window, controller):
     settle(1.5)
     assert window.school.url().isEmpty()
@@ -62,6 +81,23 @@ def check_tabs(window, controller):
     controller.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
     controller.start()
     run = controller.monitor_run_id
+    seen = decide(window)
+    assert not window.close() and seen == ["继续使用"]
+    assert window.isVisible() and controller.running and not window.peer.closed
+    # Exercise the dashboard POST and native message queue, not just closeEvent.
+    window.dashboard.page().runJavaScript("document.getElementById('quit').click()")
+    seen = []
+    def dismiss():
+        if window.exit_prompt:
+            seen.append(window.exit_prompt.defaultButton().text())
+            window.exit_prompt.defaultButton().click()
+        elif not seen:
+            QTimer.singleShot(50, dismiss)
+    QTimer.singleShot(50, dismiss)
+    settle(1)
+    assert seen == ["继续使用"] and controller.monitor_run_id == run and controller.running
+    assert window.heartbeat.isActive() and window.ui_timer.isActive()
+    print("PASS cancel native close and dashboard quit without interrupting monitoring")
     window.tabs.setCurrentWidget(window.school)
     window.update_toolbar()
     assert not window.reload_action.isEnabled() and not window.check_action.isEnabled()
@@ -108,6 +144,8 @@ def check_tabs(window, controller):
     assert window.tabs.currentWidget() is manual and window.assistant_action.text() == "查看提醒"
     window.assistant_action.trigger()
     assert window.tabs.currentWidget() is window.dashboard and controller.alarm["active"]
+    seen = decide(window)
+    assert not window.close() and seen and controller.alarm["active"]
     controller.acknowledge()
     window.tabs.setCurrentWidget(manual)
     assert window.assistant_action.text() == "返回助手"
@@ -128,6 +166,13 @@ def check_tabs(window, controller):
     window.close_tab_action.trigger()
     assert window.tabs.currentWidget() == window.dashboard
     print("PASS manual check after sign-in and three language labels")
+    controller.session.update(status="valid", contextKey=CONTEXT["key"])
+    controller.start()
+    seen = decide(window, leave=True, interrupt=lambda: controller.school_interrupted("模拟中断"))
+    assert not window.close() and seen and controller.alarm["active"] and window.isVisible()
+    seen = decide(window, leave=True)
+    assert window.close() and seen and window.peer.closed and not window.heartbeat.isActive()
+    print("PASS new alert supersedes pending quit, explicit exit closes native window")
 
 
 with tempfile.TemporaryDirectory() as temp:
@@ -143,6 +188,9 @@ with tempfile.TemporaryDirectory() as temp:
         window.show()
         check_tabs(window, controller)
     finally:
+        controller.stop()
+        if controller.alarm["active"]:
+            controller.acknowledge(controller.alarm.get("eventId"))
         window.close()
         window.dispose_pages()
         app.processEvents()
