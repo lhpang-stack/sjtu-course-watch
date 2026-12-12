@@ -35,8 +35,25 @@ WORKLOAD = r"""
   for(const q of ['cs1420','张老师','cs1420 张老师','ＣＳ１４２０ 闵行 星期一','cs1420 王老师']){
    trial(q);output.matches[q]=document.querySelectorAll('#courses .courseCard').length;
   }
+  const queue=document.getElementById('monitorTargets');
+  const measure=fn=>{
+   const start=performance.now();
+   fn();
+   void queue.offsetHeight;
+   return performance.now()-start;
+  };
+  box.value='';
+  state={...state,activity:'idle',running:false,catalog:{...state.catalog,categories:[{id:'demo',label:'专业选修'}]}};
+  const addMs=measure(()=>selectCategory('demo',true));
+  const initial=queue.children.length;
+  const refreshMs=measure(()=>renderCatalog());
+  const removeMs=measure(()=>queue.querySelectorAll('.queueRemove')[1500].click());
+  const remaining=queue.children.length;
+  const clearMs=measure(()=>selectCategory('demo',false));
+  if(initial!==5000||remaining!==4999||resolvedRows().length)throw Error('Incorrect queue membership');
+  output.queue={addMs,refreshMs,removeMs,clearMs,initial,remaining};
   return JSON.stringify(output);
- } finally {state=original; box.value='';renderCatalog();}
+ } finally {clearDraft();state=original; box.value='';renderCatalog();}
 })()
 """
 def run():
@@ -62,7 +79,7 @@ def run():
             while not evaluate('typeof state!=="undefined" && !!state && !!window.SJTUI18n'):
                 if time.monotonic()>deadline:raise RuntimeError('Dashboard not ready')
                 time.sleep(.03)
-            report={'courses':5000,'scope':'Qt WebEngine synchronous input and layout, 30 typing and 15 repeat inputs per language, no school or network timing','languages':{}}
+            report={'courses':5000,'scope':'Qt WebEngine synchronous input and layout, 30 typing, 15 repeat inputs and one queue trial per language, no school or network timing','languages':{}}
             for locale in ['zh-CN','en','zh-TW']:
                 evaluate("SJTUI18n.change('"+locale+"')")
                 data=json.loads(evaluate(WORKLOAD))

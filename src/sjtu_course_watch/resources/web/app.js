@@ -249,14 +249,22 @@ function renderTargetSummary(){
 }
 function renderCategories(){
  const allCategories=state?.catalog?.categories||[],rows=state?.catalog?.courses||[],canEdit=editable();
- const counts=new Map();for(const row of rows)for(const id of row.categoryIds||[])counts.set(id,(counts.get(id)||0)+1);
+ const counts=new Map(),picked=new Map();
+ for(const row of rows){
+  const included=selected(row);
+  for(const id of row.categoryIds||[]){
+   counts.set(id,(counts.get(id)||0)+1);
+   if(included)picked.set(id,(picked.get(id)||0)+1);
+  }
+ }
  const categories=allCategories.filter(category=>(counts.get(category.id)||0)>0);
  if(!categories.some(category=>category.id===$('browseCategory').value))$('browseCategory').value='';
- const key=JSON.stringify([categories,[...counts],targetPayload(),canEdit,$('browseCategory').value]);
+ const key=JSON.stringify([categories,[...counts],[...picked],targetPayload(),canEdit,$('browseCategory').value]);
  if(key!==categoryRenderKey){
   categoryRenderKey=key;$('categories').replaceChildren();
+  for(const key of choiceControls.keys())if(key.startsWith('category:'))choiceControls.delete(key);
   for(const category of categories){
-   const members=rows.filter(row=>(row.categoryIds||[]).includes(category.id)),selectedCount=members.filter(selected).length,allSelected=members.length>0&&selectedCount===members.length;
+   const selectedCount=picked.get(category.id)||0,allSelected=selectedCount===counts.get(category.id);
    const label=text($('categories'),'div','','categoryChoice'+(allSelected?' selected':'')+($('browseCategory').value===category.id?' browsing':''));
    const check=document.createElement('input');check.type='checkbox';check.checked=allSelected;check.indeterminate=selectedCount>0&&!allSelected;check.disabled=!canEdit;label.appendChild(check);choiceControls.set('category:'+category.id,check);
    check.setAttribute('aria-label','全选'+(category.label||'未命名类别'));
@@ -417,11 +425,13 @@ function navigatePage(){
  if(typeof window.scrollTo==='function')window.scrollTo({top:0,left:0,behavior:'instant'});
  if(state)renderCatalog();
 }
+const queueLines=new Map();
 function renderMonitorTargets(){
  if(activePage!=='monitor')return;
  const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
  const rows=resolvedRows().map(row=>withTeachingChanges(row,latest.get(row.id))),canEdit=editable();
- const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule,unconfirmedIds.has(row.id)]),canEdit]);
+ const language=globalThis.SJTUI18n?.locale()||'zh-CN',context=state?.catalog?.context?.key;
+ const key=JSON.stringify([language,context,needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule,row.categoryIds,unconfirmedIds.has(row.id)]),canEdit]);
  $('queueCount').textContent=rows.length+' 个教学班';
  const draft=rows.length>0&&needsSchoolCheck(state)&&!state?.running;
  $('draftOrigin').hidden=!draft;
@@ -433,13 +443,35 @@ function renderMonitorTargets(){
  if(state?.running&&unconfirmedIds.size)$('queueHint').textContent='部分教学班尚未取得有效读数，已在队列中标出。监测将继续。';
  if(failures)$('queueHint').textContent='队列暂时锁定，恢复连接后请核对监测状态。';
  $('queueHint').hidden=!$('queueHint').textContent;
- if(key===monitorRenderKey)return;monitorRenderKey=key;const scroller=$('monitorTargets'),scroll=scroller.scrollTop||0;scroller.replaceChildren();
+ if(key===monitorRenderKey)return;
+ monitorRenderKey=key;
+ const scroller=$('monitorTargets'),scroll=scroller.scrollTop||0;
+ const ids=new Set(rows.map(row=>row.id));
+ for(const [id,entry] of queueLines){
+  if(ids.has(id))continue;
+  if(rows.length)scroller.removeChild(entry.line);
+  queueLines.delete(id);
+  choiceControls.delete('queue:'+id);
+ }
+ if(!queueLines.size)scroller.replaceChildren();
  if(!rows.length)text(scroller,'p',needsSchoolCheck(state)?'确认选课开放并更新课程后，即可添加教学班。':'当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
- for(const row of rows){
-  const line=text(scroller,'div','','queueRow');line.setAttribute('role','listitem');
+ for(const [index,row] of rows.entries()){
+  const signature=JSON.stringify([context,language,row.code,row.name,row.teachers,row.schedule,row.categoryIds,unconfirmedIds.has(row.id)]);
+  const old=queueLines.get(row.id);
+  if(old?.signature===signature){
+   const disabled=!canEdit;
+   if(old.remove.disabled!==disabled)old.remove.disabled=disabled;
+   if(scroller.children[index]!==old.line)scroller.insertBefore(old.line,scroller.children[index]||null);
+   continue;
+  }
+  if(old)scroller.removeChild(old.line);
+  const line=document.createElement('div');line.className='queueRow';line.setAttribute('role','listitem');
+  if(!old&&index===queueLines.size)scroller.appendChild(line);
+  else scroller.insertBefore(line,scroller.children[index]||null);
   for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
   const details=text(line,'button','查看教学班详情','courseDetailsButton queueDetails');details.type='button';details.onclick=()=>{const reading=(state?.observations||[]).find(item=>item.id===row.id);const current=(state?.catalog?.courses||[]).find(item=>item.id===row.id)||row;showCourseDetails(current,reading||current,!!reading);};
   const remove=text(line,'button','×','queueRemove');remove.type='button';remove.disabled=!canEdit;remove.setAttribute('aria-label','移出监测队列：'+row.code+' '+row.name);remove.title='移出监测队列';choiceControls.set('queue:'+row.id,remove);
+  queueLines.set(row.id,{signature,line,remove});
   if(unconfirmedIds.has(row.id))text(line,'span','未确认余量','unconfirmedSeat');
   remove.onclick=()=>{if(!editable())return;const index=queueOrder.indexOf(row.id);removeQueuedRow(row);queueChanged();const next=queueOrder[Math.min(index,queueOrder.length-1)];if(next)choiceControls.get('queue:'+next)?.focus();else $('queueHeading').focus();};
  }

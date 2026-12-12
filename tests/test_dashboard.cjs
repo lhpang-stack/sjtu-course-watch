@@ -15,6 +15,8 @@ function element() {
     addEventListener(type,listener){(this.listeners[type]||(this.listeners[type]=[])).push(listener);},
     dispatchEvent(event){for(const listener of this.listeners[event.type]||[])listener(event);return !event.defaultPrevented;},
     appendChild(child){this.children.push(child);return child;},
+    removeChild(child){const i=this.children.indexOf(child);assert.ok(i>=0);this.children.splice(i,1);return child;},
+    insertBefore(child,before){if(this.children.includes(child))this.removeChild(child);this.children.splice(before?this.children.indexOf(before):this.children.length,0,child);return child;},
     replaceChildren(...children){this.children=children;},
     querySelector(){return this.button||(this.button=element());}};
 }
@@ -637,6 +639,19 @@ test('overlapping category deselection keeps all other selected classes',async()
 });
 test('active monitoring locks card choice while keeping details accessible',async()=>{
  const h=await harness();h.get('courses').children[0].children[0].onclick();assert.equal(h.run('chosenClasses.size'),0);h.get('courses').children[0].children[1].onclick();assert.equal(h.get('courseDialog').open,true);await h.render(alert());assert.equal(h.get('courseDialog').open,false);assert.equal(h.get('refreshDialog').open,true);
+});
+test('queue preserves unaffected controls, removes stale handlers and tracks changed category membership',async()=>{
+ const h=await harness(),c=catalog(),s={catalog:c,running:false,activity:'idle',targets:{categoryIds:[],classIds:['a','b'],resolvedCount:2}};
+ await h.render({active:false},s);
+ const original=h.get('monitorTargets').children[0];
+ h.get('monitorTargets').children[1].children[5].onclick();
+ assert.equal(h.get('monitorTargets').children[0],original);
+ assert.equal(h.run("choiceControls.has('queue:b')"),false);
+ assert.equal(h.get('categories').children[1].children[0].checked,false);
+ c.courses[0].categoryIds=['general','major'];c.courses[2].categoryIds=['general'];
+ await h.render({active:false},s);
+ assert.equal(h.get('categories').children[1].children[0].checked,true);
+ assert.notEqual(h.get('monitorTargets').children[0],original);
 });
 test('queue has all four fields, no seat count, and red removal updates category selection',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle'});h.get('categories').children[0].children[0].checked=true;h.get('categories').children[0].children[0].onchange();
