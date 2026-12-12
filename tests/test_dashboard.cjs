@@ -180,6 +180,19 @@ test('manual enrollment shortcut is restricted to desktop availability alerts',a
  assert.equal(req.url,'/api/ack-open');assert.deepEqual(JSON.parse(req.body),{eventId:'wave-1'});
  assert.equal(h.get('refreshDialog').open,false);
 });
+test('history expands all frozen readings and remains open on a status refresh',async()=>{
+ const h=await harness(),events=[{kind:'availability',title:'提醒',id:'saved',at:900,message:'当前 1/2',
+  courses:[...alert().courses,{className:'TEST-2',name:'另一班',selection:18,capacity:20,selectionAt:899}]}];
+ await h.render({active:false},{desktop:true,events});
+ const item=h.get('events').children[0],details=item.children[2];
+ assert.equal(details.className,'pastAlert');assert.equal(details.children.length,1);
+ details.open=true;details.dispatchEvent({type:'toggle'});
+ const rows=details.children[2].children;
+ assert.equal(rows.length,2);assert.equal(rows[0].children[1].textContent,'34 / 35');
+ assert.equal(rows[1].children[1].textContent,'18 / 20');
+ await h.render({active:false},{desktop:true,events});
+ assert.equal(h.get('events').children[0],item);assert.equal(details.open,true);
+});
 test('availability alert opens a modal with focused confirmation and evidence',async()=>{
   const h=await harness();
   await h.render(alert(),{events:[{id:'wave-1',indicators:[{code:'BUSS1132',name:'商业模式创新',previousSelection:35,selection:34,trigger:'count_drop'}]}]});

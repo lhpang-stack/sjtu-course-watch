@@ -114,6 +114,19 @@ def test_cycle():
     wait(lambda: visible("!document.getElementById('refreshDialog').open && document.querySelector('.readingOrigin')?.textContent==='历史读数'"))
     assert controller.targets['resolvedCount']==1 and not controller.alarm['active']
     print('Synthetic course: 30/30 full -> 29/30 alert -> confirmed, queue retained')
+    window.dashboard.page().runJavaScript("location.hash='#records'")
+    wait(lambda: visible("!!document.querySelector('.pastAlert summary')"))
+    window.dashboard.page().runJavaScript("document.querySelector('.pastAlert summary').click()")
+    wait(lambda: visible("document.querySelector('.pastAlert .seatNumbers')?.textContent==='29 / 30'"))
+    settle()
+    assert visible("document.querySelector('.pastAlert').open")
+    assert visible("document.querySelector('.pastAlert .seatClass').textContent.endsWith('TEST101-01')")
+    window.dashboard.page().runJavaScript("document.querySelector('.pastAlert').scrollIntoView({block:'center'})")
+    settle()
+    assert window.grab().save(str(output / 'alert-history.png'))
+    window.dashboard.page().runJavaScript("location.hash='#monitor'")
+    settle()
+    print('PASS historical seat reading retained after acknowledgement and dashboard refresh')
     # Interrupt the GUI after a completed sample, then recover through the
     # actual /api/session/check and /api/start handlers. The simulated
     # document remains in place so no school navigation is required.

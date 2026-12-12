@@ -1,6 +1,9 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "本轮监测已结束": "Monitoring ended",
+    "查看提醒时的教学班": "Classes at the time of the alert",
+    "仅供回查，当前余位请以学校页面为准。": "Historical readings. Check the school page for current availability.",
     "学校系统暂不可用，请稍后重新检查。": "The university system is temporarily unavailable. Check again later.",
     "管理学校连接": "Manage connection",
     "停止监测": "Stop monitoring",

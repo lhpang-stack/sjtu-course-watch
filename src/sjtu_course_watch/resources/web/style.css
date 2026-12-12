@@ -104,3 +104,7 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface)
 #topPages{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 #topPages button{font-size:20px;line-height:1;min-height:32px;padding:4px 11px}
 .searchScope{margin:-7px 0 18px;line-height:1.6}
+
+.pastAlert summary{cursor:pointer;color:var(--accent);font-weight:600;padding:6px 0}
+.pastAlert .refreshEvidence{margin:8px 0;max-height:none}
+.pastAlert .seatEvidence{background:var(--soft);padding:14px;border:1px solid var(--line);border-radius:10px}

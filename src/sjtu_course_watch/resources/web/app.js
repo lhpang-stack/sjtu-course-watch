@@ -41,6 +41,54 @@ function armFutureSoundQuietly(at){
 }
 function alarmKey(alarm){return alarm?.eventId||String(alarm?.at??'');}
 function availability(row){return row.displayState==='numeric'&&Number.isFinite(row.selection)&&Number.isFinite(row.capacity)&&row.selection>=0&&row.capacity>row.selection;}
+function seatEvidence(parent,row,at){
+   const item=text(parent,'li','','seatEvidence');
+   text(item,'strong',[row.code,row.name].filter(Boolean).join(' · ')).setAttribute('data-school-text','');
+   text(item,'b',row.selection+' / '+row.capacity,'seatNumbers').setAttribute('data-no-translate','');
+   if(row.className)text(item,'span',row.className,'seatClass').setAttribute('data-no-translate','');
+   const teacher=text(item,'span',teacherNames(row.teachers)||'老师待确认');
+   teacher.setAttribute('data-school-text','');teacher.setAttribute('data-translation-kind','name');
+   const schedule=text(item,'span',display(row.schedule)||'时间待确认');
+   schedule.setAttribute('data-school-text','');schedule.setAttribute('data-translation-kind','schedule');
+   text(item,'time',readingTime(row.selectionAt||at)).setAttribute('data-no-translate','');
+}
+
+let eventListKey=null;
+function renderEvents(s){
+ const recent=(s.events||[]).slice(-30).reverse();
+ // Availability events are immutable. Avoid recreating open controls on each poll.
+ const key=JSON.stringify([globalThis.SJTUI18n?.locale(),s.desktop,recent.map(({courses,...info})=>info)]);
+ if(key===eventListKey)return;
+ eventListKey=key;
+ const list=$('events'),expanded=new Set();
+ for(const el of list.querySelectorAll?.('details[open]')||[])expanded.add(el.getAttribute('data-event'));
+ list.replaceChildren();
+ for(const e of recent){
+  const li=text(list,'li','');
+  text(li,'time',time(e.at||e.timestamp));
+  const title=e.kind==='availability_acknowledged'?'本轮监测已结束':e.title;
+  text(li,'div',title||e.message||e.type||e.kind||'运行事件');
+  if(s.desktop&&e.kind==='availability'&&e.id&&e.courses?.length){
+   const details=text(li,'details','','pastAlert');
+   details.setAttribute('data-event',e.id);
+   text(details,'summary','查看提醒时的教学班'+' · '+e.courses.length);
+   const populate=()=>{
+    if(!details.open||details.children.length>1)return;
+    text(details,'p','仅供回查，当前余位请以学校页面为准。','confirmedNote');
+    const rows=text(details,'ul','','refreshEvidence');
+    for(const row of e.courses)seatEvidence(rows,row,e.at);
+   };
+   details.addEventListener('toggle',populate);
+   if(expanded.has(e.id)){details.open=true;populate();}
+  }else if(title&&e.message){
+   text(li,'div',e.kind==='availability'?e.message.replace('本次监测已暂停，确认后结束；请自行前往选课。',''):e.message);
+  }
+  if(e.occurrences>1)text(li,'div','累计 '+e.occurrences+' 次 · 最近 '+time(e.lastAt||e.at),'confirmedNote');
+  if(e.recoveredAt)text(li,'div','已恢复 · '+time(e.recoveredAt),'confirmedNote');
+  if(e.acknowledgedAt)text(li,'div','已确认 · '+time(e.acknowledgedAt),'confirmedNote');
+ }
+ if(!recent.length)text(list,'li','还没有记录');
+}
 function renderRefreshDialog(alarm){
  const dialog=$('refreshDialog'),show=alarm.active;
  if(!show){if(dialog.open)dialog.close();dialogEvent=null;return;}
@@ -68,15 +116,7 @@ function renderRefreshDialog(alarm){
  if(showEvidence)$('refreshDialogMessage').textContent='人数为提醒触发时的记录。请在学校页面确认余位并自行选课。';
  for(const row of courses){
   if(showEvidence){
-   const item=text($('refreshEvidence'),'li','','seatEvidence');
-   text(item,'strong',[row.code,row.name].filter(Boolean).join(' · ')).setAttribute('data-school-text','');
-   text(item,'b',row.selection+' / '+row.capacity,'seatNumbers').setAttribute('data-no-translate','');
-   if(row.className)text(item,'span',row.className,'seatClass').setAttribute('data-no-translate','');
-   const teacher=text(item,'span',teacherNames(row.teachers)||'老师待确认');
-   teacher.setAttribute('data-school-text','');teacher.setAttribute('data-translation-kind','name');
-   const schedule=text(item,'span',display(row.schedule)||'时间待确认');
-   schedule.setAttribute('data-school-text','');schedule.setAttribute('data-translation-kind','schedule');
-   text(item,'time',readingTime(row.selectionAt||alarm.at)).setAttribute('data-no-translate','');
+   seatEvidence($('refreshEvidence'),row,alarm.at);
    continue;
   }
   text($('refreshEvidence'),'li',[row.name||row.code||'目标教学班',teacherNames(row.teachers)||'老师待确认',display(row.schedule)||row.className||'时间待确认',Number.isFinite(row.selection)&&Number.isFinite(row.capacity)?row.selection+' / '+row.capacity+' 人':'已显示未满'].join(' · '));
@@ -517,7 +557,7 @@ function render(s){
  $('soundError').hidden=!alarm.soundError&&!alarm.notificationError;$('soundError').textContent=[alarm.soundError?(alarm.soundError+(audioReady?' 已启用浏览器备用声音，请保持观察台打开。':' 请点击“测试弹窗与铃声”启用备用声音。')):'',alarm.notificationError||''].filter(Boolean).join(' ');
  syncBrowserSound(alarm);renderRefreshDialog(alarm);refreshOpenDetails(s);
  $('alarm').hidden=!alarm.active;$('alarm').classList.toggle('test',alarm.kind==='test');$('alarmKind').textContent=alarm.kind==='test'?'测试提醒':isCourseAlarm(alarm)?'目标课程提醒':'请检查监测状态';$('alarmTitle').textContent=alarm.title||'监测提醒';$('alarmMessage').textContent=alarm.message||'';document.title='SJTU选课助手';
- $('events').replaceChildren();for(const original of [...(s.events||[])].reverse().slice(0,30)){const e={...original};if(e.kind==='availability_acknowledged')e.title='本轮监测已结束';if(e.kind==='availability'&&typeof e.message==='string')e.message=e.message.replace('本次监测已暂停，确认后结束；请自行前往选课。','');const li=text($('events'),'li','');text(li,'time',time(e.at||e.timestamp));text(li,'div',e.title||e.message||e.type||e.kind||'运行事件');if(e.title&&e.message)text(li,'div',e.message);if(e.occurrences>1)text(li,'div','累计 '+e.occurrences+' 次 · 最近 '+time(e.lastAt||e.at),'confirmedNote');if(e.recoveredAt)text(li,'div','已恢复 · '+time(e.recoveredAt),'confirmedNote');if(e.acknowledgedAt)text(li,'div','已确认 · '+time(e.acknowledgedAt),'confirmedNote');}if(!s.events?.length)text($('events'),'li','还没有记录');
+ renderEvents(s);
 }
 async function refresh(force=false){
  if(quitting)return;if(activeRefresh&&!force)return;if(activeRefresh)activeRefresh.controller.abort();
@@ -533,7 +573,7 @@ async function act(path,data={},quiet=false){
  try{
   if(!quiet)$('actionStatus').textContent='处理中…';const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Watch-Token':state.token},body:JSON.stringify(data),signal:controller.signal});const result=await r.json();
   if(quitting)return null;if(!r.ok||result.error)throw Error(result.error||result.message||'操作失败');clearTimeout(timeout);
-  const messages={'test-alarm':'已触发测试提醒',ack:'已确认关闭提醒',start:'本轮监测已开始',stop:'本轮监测已停止','catalog/sync':'已开始读取个人课程目录','catalog/cancel':'已停止读取，未完成的目录暂不能用于监测','alarm-settings':'提示音音量已保存',config:'查询间隔已保存'};if(!quiet)$('actionStatus').textContent=messages[path]||'已完成';
+  const messages={'test-alarm':'已触发测试提醒',ack:'已确认关闭提醒','ack-open':'已确认关闭提醒',start:'本轮监测已开始',stop:'本轮监测已停止','catalog/sync':'已开始读取个人课程目录','catalog/cancel':'已停止读取，未完成的目录暂不能用于监测','alarm-settings':'提示音音量已保存',config:'查询间隔已保存'};if(!quiet)$('actionStatus').textContent=messages[path]||'已完成';
   if(result.alarm&&result.config&&(result.catalog||result.detector)&&generation===stateGeneration){
    ++refreshRequest;activeRefresh?.controller.abort();render(result);
   }else{
