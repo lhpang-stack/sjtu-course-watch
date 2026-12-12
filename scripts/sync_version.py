@@ -1,4 +1,4 @@
-"""Synchronize version literals and the README status from version.py."""
+"""Synchronize version literals and the RELEASE.md status from version.py."""
 import argparse
 import json
 from pathlib import Path
@@ -22,7 +22,7 @@ def main(argv=None):
     parser.add_argument('--set', metavar='X.Y.Z', help='Set a new application version and update browser files')
     parser.add_argument('--check', action='store_true', help='Validate only; this is also the default')
     parser.add_argument('--channel', choices=['candidate', 'stable'], help='Set the build channel')
-    parser.add_argument('--docs', action='store_true', help='Refresh the README version status')
+    parser.add_argument('--docs', action='store_true', help='Refresh the RELEASE.md version status')
     args = parser.parse_args(argv)
     if args.check and (args.set or args.channel or args.docs):
         parser.error('--check cannot be combined with updates')
@@ -68,22 +68,22 @@ def main(argv=None):
     if mismatches:
         raise SystemExit('Version mismatch: ' + ', '.join(mismatches))
 
-    readme = ROOT / 'README.md'
+    release_doc = ROOT / 'docs/development/RELEASE.md'
     state = '候选版，待验收' if channel == 'candidate' else '正式构建'
     status = ('<!-- version-status:start -->\n'
               '| 状态 | 版本 | 获取方式 |\n| --- | --- | --- |\n'
               f'| 已发布 | {released} | [GitHub Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) |\n'
-              f'| 当前源码（{state}） | {version} | 当前分支；CI 安装包见 [构建与验收](docs/development/RELEASE.md) |\n'
+              f'| 当前源码（{state}） | {version} | [本机构建](../../packaging/README.md) · [实机验收](ACCEPTANCE.md) |\n'
               '<!-- version-status:end -->')
-    content = readme.read_text(encoding='utf-8')
+    content = release_doc.read_text(encoding='utf-8')
     marker = r'<!-- version-status:start -->[\s\S]*?<!-- version-status:end -->'
     current = re.findall(marker, content)
     if len(current) != 1:
-        raise SystemExit('README must contain one version status section')
+        raise SystemExit('RELEASE.md must contain one version status section')
     if args.set or args.channel or args.docs:
-        updates[readme] = re.sub(marker, lambda _: status, content)
+        updates[release_doc] = re.sub(marker, lambda _: status, content)
     elif current[0] != status:
-        raise SystemExit('README version status mismatch; run scripts/sync_version.py --docs')
+        raise SystemExit('RELEASE.md version status mismatch; run scripts/sync_version.py --docs')
     for path, value in updates.items():
         path.write_text(value, encoding='utf-8')
     print(f'Version synchronized: {version} ({channel}); latest release: {released}')

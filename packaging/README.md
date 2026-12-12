@@ -1,5 +1,11 @@
 # 打包资产
 
+## Mac 拖放安装包
+
+在 Apple Silicon Mac 的仓库根目录执行 `python3 scripts/build/build_macos.py --dmg`。构建程序先检查 ZIP，再创建只读磁盘映像，挂载并复制到带中文和空格的临时目录。推出映像后校验签名并从副本启动离线桌面测试。全程不写入系统“应用程序”目录。
+
+使用 `dist/releases/SJTU选课助手-macOS-arm64.dmg` 安装。相邻的校验文件和桌面检查报告用于核对内容。构建失败时请检查输出和报告中的提交与校验值，避免分发上次留下的文件。
+
 | 位置 | 用途 |
 | --- | --- |
 | `macos/app.spec`、`macos/INSTALL.zh-CN.txt` | Mac 应用布局、图标和随包快速步骤 |

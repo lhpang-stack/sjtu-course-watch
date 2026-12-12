@@ -30,7 +30,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "releases")
     parser.add_argument("--skip-smoke", action="store_true", help="Only for debugging; not a validated release")
+    parser.add_argument("--dmg", action="store_true", help="Build and verify a drag-to-install disk image")
     args = parser.parse_args()
+    if args.dmg and args.skip_smoke:
+        parser.error("--dmg requires package verification")
     if sys.platform != "darwin" or platform.machine() != "arm64":
         parser.error("This iteration builds on an Apple Silicon Mac only.")
     build_python = ROOT / ".venv-native-build" / "bin" / "python"
@@ -80,6 +83,9 @@ def main():
     archive.with_suffix(".zip.sha256").write_text(f"{checksum}  {archive.name}\n", encoding="ascii")
     if not args.skip_smoke:
         run([sys.executable, ROOT / "scripts/check/smoke_macos_package.py", archive])
+    if args.dmg:
+        from make_disk_image import build_image
+        build_image(app, args.output)
     print(f"Deployment package: {archive}")
     print(f"SHA-256: {checksum}")
     return 0

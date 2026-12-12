@@ -47,7 +47,8 @@ class VersionTests(ToolFixture):
         self.write(self.extension + 'manifest.json', '{"version": "1.1.0"}')
         self.write(self.extension + 'reader.js', "(() => {\n  const VERSION = '1.1.0';\n})();\n")
         self.write(self.extension + 'worker.js', "const VERSION = '1.1.0';\n")
-        self.readme = self.write('README.md', '# Product\n<!-- version-status:start -->\n'
+        self.home = self.write('README.md', '# Product home')
+        self.release_doc = self.write('docs/development/RELEASE.md', '# Product\n<!-- version-status:start -->\n'
                                 'outdated\n<!-- version-status:end -->\nKeep this text.\n')
 
     def run_tool(self, *arguments):
@@ -66,15 +67,16 @@ class VersionTests(ToolFixture):
         manifest = json.loads((self.root / self.extension / 'manifest.json').read_text())
         self.assertEqual(manifest['version'], '1.2.0')
         self.assertIn("  const VERSION = '1.2.0';", (self.root / self.extension / 'reader.js').read_text())
-        self.assertIn('| 已发布 | 1.0.1 |', self.readme.read_text(encoding='utf-8'))
-        self.assertIn('Keep this text.', self.readme.read_text())
+        self.assertIn('| 已发布 | 1.0.1 |', self.release_doc.read_text(encoding='utf-8'))
+        self.assertEqual(self.home.read_text(), '# Product home')
+        self.assertIn('Keep this text.', self.release_doc.read_text())
         before = self.snapshot()
         self.run_tool('--check')
         self.assertEqual(self.snapshot(), before)
 
-    def test_check_detects_readme_drift_without_writing(self):
+    def test_check_detects_release_doc_drift_without_writing(self):
         before = self.snapshot()
-        with self.assertRaisesRegex(SystemExit, 'README version status mismatch'):
+        with self.assertRaisesRegex(SystemExit, 'RELEASE.md version status mismatch'):
             self.run_tool('--check')
         self.assertEqual(self.snapshot(), before)
         self.run_tool('--docs')
@@ -99,6 +101,38 @@ class VersionTests(ToolFixture):
         with self.assertRaisesRegex(SystemExit, 'Version mismatch'):
             self.run_tool('--docs')
         self.assertEqual(self.snapshot(), before)
+
+
+class InstallerTests(ToolFixture):
+    def setUp(self):
+        super().setUp()
+        self.image = load_tool('make_disk_image', 'scripts/build/make_disk_image.py')
+        self.app = self.root / 'SJTU选课助手.app'
+        self.info = self.write('SJTU选课助手.app/Contents/Resources/build-info.json', 'info')
+        self.guide = self.write('开始使用.txt', 'guide')
+
+    def verify(self):
+        return self.image.verify_layout(self.root, b'info', b'guide')
+
+    def test_missing_shortcut_and_duplicate_app(self):
+        with self.assertRaisesRegex(ValueError, 'shortcut'):
+            self.verify()
+        (self.root / 'other.app').mkdir()
+        with self.assertRaisesRegex(ValueError, 'one self-contained'):
+            self.verify()
+
+    def test_layout_requires_matching_application_and_guide(self):
+        try:
+            (self.root / 'Applications').symlink_to('/Applications', target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        self.assertEqual(self.verify(), self.app)
+        self.info.write_bytes(b'unexpected')
+        with self.assertRaisesRegex(ValueError, 'provenance'):
+            self.verify()
+        self.guide.write_bytes(b'outdated')
+        with self.assertRaisesRegex(ValueError, 'guide'):
+            self.verify()
 
 
 class ProvenanceTests(ToolFixture):

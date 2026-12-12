@@ -4,19 +4,25 @@
 
 Mac 与 Windows 共用源码，分别构建安装包。本项目是非官方工具，不自动选课或退课。
 
-<!-- version-status:start -->
-| 状态 | 版本 | 获取方式 |
-| --- | --- | --- |
-| 已发布 | 1.0.1 | [GitHub Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) |
-| 当前源码（候选版，待验收） | 1.1.0 | 当前分支；CI 安装包见 [构建与验收](docs/development/RELEASE.md) |
-<!-- version-status:end -->
+## 安装独立桌面应用
 
-## 下载与使用
+应用自带浏览引擎与离线翻译模型，无需安装浏览器扩展或开发环境。
 
-- **已发布的 1.0 系列**：从 [Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) 下载对应平台的 ZIP，按 [1.0 使用指南](docs/guides/LEGACY-1.0.md)安装。学校连接使用已验证的 Chrome 扩展方式。
-- **当前独立客户端候选版**：使用内置学校窗口，无需外部浏览器或插件；课程文字在本机离线翻译。先读 [客户端使用指南](docs/guides/USAGE.md)，试用步骤及反馈见 [实机验收](docs/development/ACCEPTANCE.md)。尚未正式发布。
+| 电脑 | 安装方式 |
+| --- | --- |
+| Apple Silicon Mac，macOS 14 起 | 打开磁盘映像，将 **SJTU选课助手** 拖入 **Applications**。等复制完成，推出映像，从“应用程序”启动。 |
+| Windows 10 1809 起或 Windows 11，x64 | 完整解压 ZIP，保留同目录下的 `_internal` 文件夹，双击 **SJTU选课助手.exe**。 |
 
-两种方式的课程库、监测队列、提醒流程与四语界面来自共享业务代码。停止或确认提醒后保留队列；失败、缺失或过期的读数不会被当作空余名额。
+独立应用目前在本机构建和验证，仓库尚未提供对应的直接下载。GitHub 的源码压缩包不能直接安装。开发者可按[本机构建说明](packaging/README.md)生成安装包。
+
+## 第一次使用
+
+1. 点击“连接学校”，在内置学校页面用 jAccount 完成认证。
+2. 如果显示“不在选课阶段”，可以先测试提醒。开放后点击“重新检查”，核对身份、学期和选课阶段。
+3. 更新课程列表，搜索课程号、教师或时间，加入需要的教学班并开始监测。
+4. 有余量时在助手中核对提醒，前往学校页面自行选课。确认提醒会保留队列。
+
+[使用指南](docs/guides/USAGE.md) · [实机验收](docs/development/ACCEPTANCE.md)
 
 ## 仓库导航
 
@@ -45,7 +51,5 @@ python scripts/sync_version.py --check
 ```
 
 独立客户端启动需要 Qt 与本机翻译依赖；离线回归只需要 Python 和 Node.js，不需要学校账号、模型或 Qt。依赖安装、模型准备及两系统启动方式见 [开发约定](CONTRIBUTING.md)。
-
-`main` 保持已合入并通过检查的代码。独立客户端目前在 `codex/standalone-desktop` 与 [PR #8](https://github.com/lhpang-stack/sjtu-course-watch/pull/8) 中验收；分支和 CI 产物不等于正式 Release。标签、版本号和源码提交的对应规则见 [版本与发布](docs/development/RELEASE.md)。
 
 [更新记录](CHANGELOG.md) · [架构](docs/development/ARCHITECTURE.md) · [第三方许可](licenses/README.md)

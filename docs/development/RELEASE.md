@@ -1,5 +1,12 @@
 # 版本、分支与发布
 
+<!-- version-status:start -->
+| 状态 | 版本 | 获取方式 |
+| --- | --- | --- |
+| 已发布 | 1.0.1 | [GitHub Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) |
+| 当前源码（候选版，待验收） | 1.1.0 | [本机构建](../../packaging/README.md) · [实机验收](ACCEPTANCE.md) |
+<!-- version-status:end -->
+
 ## 版本来源
 
 版本起点为 1.0.0，历史开发编号保留在 Git 历史。已经发布的最新版本为 1.0.1；当前 1.1.0 是独立客户端候选版，不因有 CI 安装包就视为正式发布。
@@ -10,10 +17,10 @@
 | --- | --- |
 | `VERSION` | 当前源码和两平台安装包的版本 |
 | `RELEASE_CHANNEL` | `candidate` 或 `stable`，写入两平台构建信息 |
-| `LATEST_RELEASED_VERSION` | 实际已经发布的最新版本，用于 README 下载说明 |
+| `LATEST_RELEASED_VERSION` | 实际已经发布的最新版本，用于 本文档 下载说明 |
 | `PROTOCOL` | 通信协议；只有协议发生变化时才修改 |
 
-查询器与兼容扩展必须使用静态版本，由同步脚本维护。README 的状态表也从这份版本信息生成，不手工复制版本号：
+查询器与兼容扩展必须使用静态版本，由同步脚本维护。本文档 的状态表也从这份版本信息生成，不手工复制版本号：
 
 ```sh
 # 校验当前版本，不写入文件；回归和构建都会先运行此检查
@@ -22,11 +29,11 @@ python scripts/sync_version.py --check
 # 更新当前候选版的静态版本和说明；不会创建 Git 标签或发布
 python scripts/sync_version.py --set 1.1.0 --channel candidate
 
-# 仅在修改已发布版本记录后刷新 README 状态表
+# 仅在修改已发布版本记录后刷新 本文档 状态表
 python scripts/sync_version.py --docs
 ```
 
-同步脚本在写入前检查版本格式、正式版记录、查询器和 README 标记。`LATEST_RELEASED_VERSION` 不能大于 `VERSION`；正式发布完成后再更新该记录。产品变化统一写在根目录 `CHANGELOG.md`，未发布改动保持“开发中，尚未发布”。
+同步脚本在写入前检查版本格式、正式版记录、查询器和 本文档 标记。`LATEST_RELEASED_VERSION` 不能大于 `VERSION`；正式发布完成后再更新该记录。产品变化统一写在根目录 `CHANGELOG.md`，未发布改动保持“开发中，尚未发布”。
 
 ## 分支与标签
 
@@ -79,7 +86,7 @@ GitHub Actions 的包位于对应运行记录的 Artifacts 中；这是临时验
 2. CI 在 Mac 与 Windows 上重复回归，分别构建两套包。构建脚本自动解压，使用隔离数据、端口及不含 Python/Node 的子进程 PATH 检查启动、退出、持久化、Qt 通道、资源和英法模型。
 3. 按 [实机验收](ACCEPTANCE.md)记录真实学校登录、完整课程读取、持续监测、人工听音及 VPN/代理环境。离线检查明确记录未访问学校，不能代替这些结果。
 4. 验收完成后设为 `stable`，更新变更记录；核对最终提交的 CI 通过，再合入 `main`。从确定的同一提交构建两平台包，确认构建来源与校验文件。
-5. 创建该提交的 `vX.Y.Z` 标签和 GitHub Release，将两平台 ZIP、SHA-256 与检查报告一同发布。说明列出实际验证范围。发布完成后更新 `LATEST_RELEASED_VERSION` 并重新生成 README 状态表。
+5. 创建该提交的 `vX.Y.Z` 标签和 GitHub Release，将两平台 ZIP、SHA-256 与检查报告一同发布。说明列出实际验证范围。发布完成后更新 `LATEST_RELEASED_VERSION` 并重新生成 本文档 状态表。
 
 需要单独检查源码服务启动时运行 `python scripts/check/verify_local_service.py`，报告默认写入 `build/verification-local.json`；它不访问学校。文件布局有变更时，还需完成两个原生包检查，确认从其他工作目录启动、后台子进程和资源定位正常。
 
