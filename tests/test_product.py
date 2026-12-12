@@ -287,6 +287,30 @@ class ProductTests(unittest.TestCase):
         self.assertFalse(self.controller.alarm["active"])
         self.assertEqual(self.controller.observations, {})
 
+    def test_class_identity_mismatch_never_triggers_an_availability_alert(self):
+        for field in ("code", "className"):
+            with self.subTest(field=field):
+                self.start()
+                obs = self.observation(**{field:"OTHER"})
+                self.controller.receive_result(self.peer, self.message(observations=[obs]))
+                self.assertNotEqual(self.controller.alarm["kind"], "availability")
+                self.assertFalse(self.controller.observations)
+                self.controller.stop()
+
+    def test_availability_evidence_uses_fresh_teacher_and_time_without_mutating_cache(self):
+        self.start()
+        obs = self.observation(code=row()["code"], className=row()["className"],
+                               teachers="李老师", schedule="周三 3-4 节", location="新教室",
+                               unrelated="not part of the observation")
+        self.controller.receive_result(self.peer, self.message(observations=[obs]))
+        alert = self.controller.alarm["courses"][0]
+        for field in ("teachers", "schedule", "location"):
+            self.assertEqual(alert[field], obs[field])
+            self.assertEqual(self.controller.catalog.courses[row()["id"]][field], row()[field])
+        self.assertNotIn("unrelated", alert)
+        self.assertEqual(alert["detailFields"]["上课时间"], obs["schedule"])
+        self.assertEqual(self.controller.events[-1]["courses"][0]["teachers"], "李老师")
+
     def test_alarm_evidence_replaces_cached_detail_counts_without_mutating_catalog(self):
         self.start()
         key = row()["id"]

@@ -190,14 +190,17 @@ class Catalog:
                 value["detailFields"]["已选人数"] = str(value["selection"]) if value.get("selection") is not None else "未能确认"
                 value["detailFields"]["详情来源"] = "复用本机目录；实时余量由监测重新查询"
             item = course(value)
+            previous = courses.get(item["id"])
             if refresh_seen is not None:
+                if (previous and any(previous[k] != item[k] for k in ("code", "className"))
+                        and any(item["id"] in seen for seen in refresh_seen.values())):
+                    raise ValueError("同一教学班在本轮返回了不同的课程号或班名，请重新更新课程列表。")
                 for category_id in item["categoryIds"]:
                     if category_id not in refresh_seen:
                         raise ValueError("教学班不属于本轮课程类别，请重新更新课程列表。")
                     refresh_seen[category_id].add(item["id"])
             if not set(item["categoryIds"]) <= categories.keys():
                 raise ValueError("教学班引用了未发现的分类")
-            previous = courses.get(item["id"])
             if previous:
                 item["categoryIds"] = list(dict.fromkeys(previous["categoryIds"] + item["categoryIds"]))
                 item["queryRefs"] = {**previous.get("queryRefs", {}), **item.get("queryRefs", {})}

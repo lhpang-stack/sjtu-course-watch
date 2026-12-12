@@ -1,6 +1,8 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "同一教学班在本轮返回了不同的课程号或班名，请重新更新课程列表。": "Conflicting course codes or class names were returned for one class. Update the course list again.",
+    "课程号或教学班名称与目录不一致，请更新课程列表后重试。": "The course code or class name differs from the catalog. Update the course list and try again.",
     "课程详情 · 本机缓存": "Class details · Cached",
     "课程详情 · 上次读取": "Class details · Last read",
     "如需核对教师、时间和教室，请勾选“同时刷新已有课程详细信息”后更新课程列表。": "To check the instructor, time and room, select “Also refresh existing course details” and update the course list.",

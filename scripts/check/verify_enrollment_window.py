@@ -67,7 +67,7 @@ def test_cycle():
     globalThis.fetch=async function(url) {
      globalThis.requestLog.push(url);
      const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
-     const detail={jxb_id:'CLASS',jsxx:'private/老师/教授',sksj:'周一',jxdd:'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
+     const detail={jxb_id:'CLASS',jsxx:globalThis.count==='29'?'private/新老师/教授':'private/老师/教授',sksj:globalThis.count==='29'?'周五':'周一',jxdd:globalThis.count==='29'?'新教室':'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
      const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):""" + json.dumps(inputs) + """;
      return {ok:true,status:200,text:async()=>data};
     }; true"""
@@ -153,6 +153,8 @@ def test_cycle():
     wait(lambda: visible("document.getElementById('refreshDialog').open && !document.getElementById('courseDialog').open && document.getElementById('refreshEvidence').textContent.includes('29 / 30')"))
     settle()
     assert visible("document.querySelector('.seatClass')?.textContent.endsWith('TEST101-01')")
+    assert visible("['新老师','周五','新教室'].every(t=>document.getElementById('refreshEvidence').textContent.includes(t))")
+    assert controller.catalog.courses['CLASS']['schedule']=='周一'
     assert window.grab().save(str(output / 'availability.png'))
     assert visible("!document.getElementById('openSelectionAfterAlert').hidden")
     window.dashboard.page().runJavaScript("document.getElementById('openSelectionAfterAlert').click()")
@@ -176,6 +178,8 @@ def test_cycle():
     assert visible("document.querySelector('.pastAlert .seatClass').textContent.endsWith('TEST101-01')")
     window.dashboard.page().runJavaScript("document.querySelector('.pastAlert').scrollIntoView({block:'center'})")
     settle()
+    assert visible("['新老师','周五','新教室'].every(t=>document.querySelector('.pastAlert').textContent.includes(t))")
+    print('PASS updated instructor, schedule and room in alert and history without mutating the catalog')
     assert window.grab().save(str(output / 'alert-history.png'))
     window.dashboard.page().runJavaScript("location.hash='#monitor'")
     settle()

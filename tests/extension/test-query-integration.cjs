@@ -73,6 +73,10 @@ test('point monitoring sends course filter for both list and detail, using catal
  assert.equal(result.ok,true,result.message);assert.equal(h.requests.length,3);
  assert.equal(h.requests[1].params['filter_list[0]'],'TEST101');assert.equal(h.requests[2].params['filter_list[0]'],'TEST101');
  const obs=h.messages.flatMap(m=>m.observations||[]);assert.equal(obs.length,1);assert.equal(obs[0].id,'CLASS');
+ assert.equal(obs[0].teachers,'老师 / 教授');
+ assert.equal(obs[0].schedule,'周一');
+ assert.equal(obs[0].location,'教室');
+ assert.ok(!JSON.stringify(obs).includes('private'));
 });
 
 test('shared-category point targets consolidate one course query while preserving the exact union',()=>{

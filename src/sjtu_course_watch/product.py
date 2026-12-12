@@ -7,7 +7,7 @@ import json
 import re
 import secrets
 
-from .catalog import Catalog, context as normalize_context, cache_signature
+from .catalog import Catalog, context as normalize_context, cache_signature, text
 from .server import (Controller, MAX_OBSERVATIONS, SELECTION_URL, atomic_json, normalize_count,
                     normalize_scan_status, normalize_scope, number, VERSION)
 
@@ -459,7 +459,13 @@ class ProductController(Controller):
             previous = self.observations.get(class_id)
             if previous and stamp <= previous["selectionAt"]:
                 continue
-            candidate = (stamp, state, selection, capacity)
+            if any(field in row and text(row[field], limit, True) != known[field]
+                   for field, limit in (("code", 40), ("className", 200))):
+                raise ValueError("课程号或教学班名称与目录不一致，请更新课程列表后重试。")
+            # Carry only human-readable fields from the same detail response.
+            fresh = {field: text(row[field], limit) for field, limit in
+                     (("teachers", 1000), ("schedule", 3000), ("location", 2000)) if field in row}
+            candidate = (stamp, state, selection, capacity, fresh)
             current = newest.get(class_id)
             if not current or stamp > current[0]:
                 newest[class_id] = candidate
@@ -470,13 +476,16 @@ class ProductController(Controller):
         # A rejected batch must not leave a new count, success time or alert.
         if conflicts:
             raise ValueError("同一教学班的同时读数不一致，本批数据未采用。")
-        for _, state, selection, capacity in newest.values():
+        for _, state, selection, capacity, _ in newest.values():
             if state == "numeric" and (selection is None or capacity is None or not 0 <= selection < capacity):
                 raise ValueError("未满读数缺少有效人数与容量，不会触发提醒")
-        for class_id, (stamp, state, selection, capacity) in newest.items():
+        for class_id, (stamp, state, selection, capacity, fresh) in newest.items():
             item = copy.deepcopy(self.catalog.courses[class_id])
             item.update(selection=selection, capacity=capacity, displayState=state, selectionAt=stamp)
             details = item["detailFields"]
+            for field, label in (("teachers", "上课教师"), ("schedule", "上课时间"), ("location", "教学地点")):
+                if field in fresh:
+                    item[field] = details[label] = fresh[field]
             details.pop("已选/容量", None)
             for field, value in (("已选人数", selection), ("容量", capacity)):
                 details[field] = str(value) if value is not None else "未能确认"

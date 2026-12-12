@@ -68,6 +68,19 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(item["teachers"], "张老师")
         self.assertEqual(set(item["queryRefs"]), {"tab-b"})
 
+    def test_cross_category_identity_conflict_does_not_replace_first_class(self):
+        self.c.begin_refresh()
+        self.c.merge(directory([row()], False), 1001)
+        before = self.c.snapshot()
+        for key in ("code", "className"):
+            changed = {**row(categories=["tab-b"]), key: "changed"}
+            with self.assertRaisesRegex(ValueError, "同一教学班"):
+                self.c.merge(directory([changed]), 1002)
+            self.assertEqual(before, self.c.snapshot())
+        self.c.begin_refresh()
+        self.c.merge(directory([changed]), 1003)
+        self.assertEqual(self.c.courses[row()["id"]]["className"], "changed")
+
     def test_bad_reuse_identity_is_atomic(self):
         self.c.begin_refresh();before=self.c.snapshot()
         bad=self.reuse(row());bad['className']='changed'

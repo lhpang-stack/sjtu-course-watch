@@ -781,6 +781,7 @@
       const all = config.targets?.categoryIds?.includes(category.id);
       const observations = catalog ? [] : records.filter(r=>all||targets.has(r.id)).map(r=>({
         id:r.id,code:r.code,name:r.name,className:r.className,selection:r.selection,
+        teachers:r.teachers,schedule:r.schedule,location:r.location,
         capacity:r.capacity>0?r.capacity:null,displayState:r.displayState,selectionAt:r.observedAt,
         category:category.label,categoryId:category.id,
       }));

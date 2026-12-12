@@ -54,6 +54,7 @@ function seatEvidence(parent,row,at){
    teacher.setAttribute('data-school-text','');teacher.setAttribute('data-translation-kind','name');
    const schedule=text(item,'span',display(row.schedule)||'时间待确认');
    schedule.setAttribute('data-school-text','');schedule.setAttribute('data-translation-kind','schedule');
+   if(row.location)text(item,'span',display(row.location)).setAttribute('data-school-text','');
    text(item,'time',readingTime(row.selectionAt||at)).setAttribute('data-no-translate','');
 }
 
