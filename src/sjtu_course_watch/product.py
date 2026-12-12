@@ -683,6 +683,17 @@ class ProductController(Controller):
     def receive_result(self, peer, result):
         return self._receive(peer, result, True)
 
+    def acknowledge_notice(self, kind, at):
+        """A delayed test confirmation must never silence its replacement."""
+        with self.lock:
+            if not isinstance(kind, str) or not kind or not number(at):
+                raise ValueError("确认提醒参数无效")
+            if not self.alarm["active"]:
+                return
+            if (self.alarm.get("eventId") or kind != self.alarm["kind"] or at != self.alarm["at"]):
+                raise ValueError("提醒已变化，请确认当前弹窗；旧确认不会关闭新的提醒")
+            self.acknowledge()
+
     def acknowledge(self, event_id=None):
         with self.lock:
             if event_id in self.acknowledged_events:

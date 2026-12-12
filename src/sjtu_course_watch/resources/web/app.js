@@ -142,7 +142,7 @@ async function confirmRefresh(openSchool=false){
  $('openSelectionAfterAlert').disabled=true;
  localSilencedAlarm=key;pauseBrowserSound();armFutureSoundQuietly(key);confirmPendingEvent=key;
  $('confirmRefresh').disabled=true;$('confirmStatus').textContent='本页已停声，正在确认关闭…';
- const result=await act(openSchool?'ack-open':'ack',alarm.kind==='test'?{}:alarm.eventId?{eventId:alarm.eventId}:{});
+ const result=await act(openSchool?'ack-open':'ack',alarm.eventId?{eventId:alarm.eventId}:{kind:alarm.kind,at:alarm.at});
  if(confirmPendingEvent===key)confirmPendingEvent=null;
  if(quitting)return;
  if(!result&&alarmKey(state?.alarm)===key&&state?.alarm?.active){$('confirmStatus').textContent='本页已停声，但确认尚未成功。本机铃声可能仍在播放，请重试确认。';$('openSelectionAfterAlert').disabled=false;$('confirmRefresh').disabled=false;$('confirmRefresh').textContent='重试确认';}

@@ -492,6 +492,7 @@ globalThis.SJTU_MESSAGES={
     "当前系统无法使用 macOS 音频播放器。": "macOS audio player is unavailable.",
     "所选对象不属于当前个人目录，请重新选择": "Target is outside your current catalog. Select again.",
     "找不到闹钟铃声文件 assets/alarm.wav。": "Alarm sound file assets/alarm.wav not found.",
+    "确认提醒参数无效": "Invalid alert confirmation. Check the current dialog and try again.",
     "提醒已变化，请确认当前弹窗；旧确认不会关闭新的提醒": "Alert changed. Confirm the current dialog; old confirmations do not close new alerts.",
     "收到过期教学班读数，本轮不会采用": "Stale class reading received; ignored for this cycle",
     "教师待定": "Instructor pending",

@@ -293,12 +293,12 @@ test('a delayed old confirmation response cannot close a newer event modal',asyn
   assert.equal(h.get('refreshDialog').open,true,'late old inactive state closed the newer event');
   assert.equal(h.run('dialogEvent'),'wave-2');assert.match(h.get('refreshDialogMessage').textContent,/新事件必须保留/);assert.equal(h.audio.paused,false);
 });
-test('test confirmation calls ordinary ack without an event ID',async()=>{
+test('test confirmation identifies the visible notice by kind and timestamp',async()=>{
   const h=await harness();await h.enable();await h.render(alert({kind:'test',eventId:null,at:901}));
   await h.get('confirmRefresh').onclick();
   const posts=h.requests.filter(request=>request.method==='POST');
   assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/ack');
-  assert.deepEqual(JSON.parse(posts[0].body),{});
+  assert.deepEqual(JSON.parse(posts[0].body),{kind:'test',at:901});
   assert.equal(h.serverState().baselineReset,undefined);
   assert.equal(h.get('refreshDialog').open,false);
 });

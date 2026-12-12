@@ -1253,9 +1253,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("确认提醒只接受 eventId")
                 controller.acknowledge_and_open(payload["eventId"])
             elif self.path == "/api/ack" and hasattr(controller, "activity"):
-                if set(payload) - {"eventId"}:
-                    raise ValueError("确认提醒只接受 eventId")
-                controller.acknowledge(payload.get("eventId"))
+                if set(payload) == {"kind", "at"}:
+                    controller.acknowledge_notice(payload["kind"], payload["at"])
+                elif not payload or set(payload) == {"eventId"}:
+                    controller.acknowledge(payload.get("eventId"))
+                else:
+                    raise ValueError("确认提醒参数无效")
             elif self.path == "/api/alarm-settings":
                 controller.set_alarm_settings(payload)
             elif self.path == "/api/ack-refresh":

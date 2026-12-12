@@ -893,6 +893,19 @@ class ProductHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/targets", {"categoryIds": ["unknown"], "classIds": []})[0], 400)
         self.assertEqual(self.request("POST", "/api/catalog/sync")[0], 400)
 
+    def test_test_confirmation_cannot_silence_replacement_notice(self):
+        original = self.request("POST", "/api/test-alarm")[2]["alarm"]
+        delayed = {key: original[key] for key in ("kind", "at")}
+        self.controller._alert("auth", "登录失效", "请重新登录")
+        current = self.request("GET", "/api/state")[2]["alarm"]
+        notice = {key: current[key] for key in ("kind", "at")}
+        for stale in (delayed, dict(delayed, at=notice["at"]), dict(notice, at=notice["at"] - 1)):
+            self.assertEqual(self.request("POST", "/api/ack", stale)[0], 400)
+            self.assertTrue(self.controller.alarm["active"])
+            self.assertEqual(self.controller.alarm["kind"], "auth")
+        self.assertEqual(self.request("POST", "/api/ack", notice)[0], 200)
+        self.assertFalse(self.controller.alarm["active"])
+
     def test_full_queue_with_long_ids_reaches_reader(self):
         client = self.websocket()
         self.assertTrue(client.hello(self.controller.token)[1]["compatible"])
