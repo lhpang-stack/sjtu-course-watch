@@ -151,6 +151,24 @@ def test_cycle():
     wait(lambda: visible("!document.body.classList.contains('offline') && document.getElementById('readingSource').textContent==='监测读数'"))
     assert visible("document.getElementById('lastLabel').textContent==='最近监测读数' && document.getElementById('last').textContent!=='—' && document.getElementById('lastDate').hidden")
     assert controller.running and controller.monitor_run_id == run
+    # Simulate a renderer termination callback, then let Qt perform a real local reload.
+    def reload_after_interruption():
+        loaded = []
+        window.dashboard.loadFinished.connect(loaded.append)
+        try:
+            window.dashboard_interrupted()
+            window.dashboard_interrupted()
+            assert window.dashboard_retry.isActive()
+            wait(lambda: bool(loaded))
+            assert loaded == [True]
+        finally:
+            window.dashboard.loadFinished.disconnect(loaded.append)
+    script("globalThis.beforeReload=requestLog.length; true")
+    reload_after_interruption()
+    wait(lambda: visible("!document.getElementById('stop').disabled && document.querySelector('.queueRow')!==null"))
+    script("beforeReload===requestLog.length")
+    assert controller.running and controller.monitor_run_id == run
+    print('PASS local dashboard reload retains the active monitor and school document')
     print('PASS local status failure, offline navigation, historical details and same-run recovery')
     script("globalThis.count='29'; true")
     controller.next_sample=controller.monotonic()
@@ -164,6 +182,18 @@ def test_cycle():
     assert visible("document.querySelector('.seatClass')?.textContent.endsWith('TEST101-01')")
     assert visible("['新老师','周五','新教室'].every(t=>document.getElementById('refreshEvidence').textContent.includes(t))")
     assert controller.catalog.courses['CLASS']['schedule']=='周一'
+    pending_event = controller.alarm['eventId']
+    calls = len(controller.notifier.calls)
+    reload_after_interruption()
+    wait(lambda: visible("document.getElementById('refreshDialog').open && document.getElementById('refreshEvidence').textContent.includes('29 / 30')"))
+    assert controller.alarm['eventId']==pending_event and len(controller.notifier.calls)==calls
+    window.dashboard_interrupted()
+    assert not window.dashboard_retry.isActive() and not window.recovery_bar.isHidden()
+    window.retry_action.trigger()
+    wait(lambda: window.recovery_bar.isHidden() and visible("document.getElementById('refreshDialog').open"))
+    assert controller.alarm['eventId']==pending_event and len(controller.notifier.calls)==calls
+    settle()
+    print('PASS bounded dashboard recovery and manual retry preserve the same pending alert')
     assert window.grab().save(str(output / 'availability.png'))
     assert visible("!document.getElementById('openSelectionAfterAlert').hidden")
     window.dashboard.page().runJavaScript("document.getElementById('openSelectionAfterAlert').click()")

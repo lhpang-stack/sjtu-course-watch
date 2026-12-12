@@ -227,7 +227,20 @@ class DesktopWindow(QMainWindow):
         self.dashboard = QWebEngineView(self)
         self.dashboard.setPage(DashboardPage(self.ui_profile, self))
         self.tabs.addTab(self.dashboard, "SJTU选课助手")
-        self.dashboard.setUrl(QUrl(f"http://127.0.0.1:{port}/"))
+        self.dashboard_url = QUrl(f"http://127.0.0.1:{port}/")
+        self.dashboard_retries = []
+        self.dashboard_retry = QTimer(self)
+        self.dashboard_retry.setSingleShot(True)
+        self.dashboard_retry.timeout.connect(self.reload_dashboard)
+        self.recovery_bar = QToolBar(self)
+        self.recovery_bar.setMovable(False)
+        self.addToolBar(self.recovery_bar)
+        self.retry_action = self.recovery_bar.addAction("重新打开助手")
+        self.retry_action.triggered.connect(self.retry_dashboard)
+        self.recovery_bar.hide()
+        self.dashboard.page().renderProcessTerminated.connect(self.dashboard_interrupted)
+        self.dashboard.loadFinished.connect(self.dashboard_loaded)
+        self.dashboard.setUrl(self.dashboard_url)
         self.school_profile = QWebEngineProfile(self)
         # Session credentials stay in RAM, independent from all installed browsers.
         self.school_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
@@ -263,6 +276,39 @@ class DesktopWindow(QMainWindow):
         self.ui_timer.start()
         self.peer.connect()
         self.tabs.currentChanged.connect(self.open_empty_school)
+
+    def dashboard_interrupted(self, *_):
+        # The local dashboard is independent of the school profile and native scheduler.
+        if not self.ui_timer.isActive() or self.dashboard_retry.isActive():
+            return
+        now = time.monotonic()
+        self.dashboard_retries = [stamp for stamp in self.dashboard_retries if now - stamp < 60]
+        if len(self.dashboard_retries) < 2:
+            self.dashboard_retries.append(now)
+            self.dashboard_retry.start(400 * len(self.dashboard_retries))
+            return
+        self.retry_action.setText({
+            "zh-CN": "助手界面加载失败，点击重新打开",
+            "zh-TW": "助手介面載入失敗，點擊重新開啟",
+            "en": "Dashboard unavailable. Click to reopen",
+        }[self.locale])
+        self.recovery_bar.show()
+
+    def dashboard_loaded(self, ok):
+        if not ok:
+            self.dashboard_interrupted()
+            return
+        self.dashboard_retry.stop()
+        self.recovery_bar.hide()
+
+    def retry_dashboard(self):
+        self.dashboard_retries.clear()
+        self.tabs.setCurrentWidget(self.dashboard)
+        self.reload_dashboard()
+
+    def reload_dashboard(self):
+        if self.ui_timer.isActive():
+            self.dashboard.setUrl(self.dashboard_url)
 
     def open_empty_school(self, index):
         if self.tabs.widget(index) is self.school and self.school.url().isEmpty() and not self.active:
@@ -612,12 +658,15 @@ class DesktopWindow(QMainWindow):
             self.ready_timer.stop()
             self.heartbeat.stop()
             self.ui_timer.stop()
+            self.dashboard_retry.stop()
             self.controller.stop()
             self.controller.disconnect(self.peer)
             self.peer.close()
             event.accept()
 
     def dispose_pages(self):
+        self.ui_timer.stop()
+        self.dashboard_retry.stop()
         # Delete pages before their app-owned profile (Qt requires this ordering).
         for view in [self.dashboard, self.school, *self.extra_views]:
             old_page = view.page()
