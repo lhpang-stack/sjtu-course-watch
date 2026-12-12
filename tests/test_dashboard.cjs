@@ -682,6 +682,24 @@ test('failed draft removal retries without removing a new saved selection',async
  h.get('courses').children[1].children[0].onclick();await h.tick();
  assert.deepEqual(JSON.parse(store['sjtu-monitor-queue']).classIds,['b']);
 });
+test('desktop queue identifies cached targets until verification and dates only completed catalogs',async()=>{
+ const h=await harness(),shared={desktop:true,running:false,activity:'idle',targets:{categoryIds:[],classIds:['a'],resolvedCount:1},
+  catalog:{...catalog(),updatedAt:1700000000}};
+ for(const status of ['unknown','awaiting_login','outside_period','expired']){
+  await h.render({active:false},{...shared,session:{status}});
+  assert.equal(h.get('draftOrigin').hidden,false);
+  assert.match(h.get('queueHint').textContent,/本机缓存/);
+  assert.equal(h.get('start').disabled,true);
+  assert.match(h.get('catalogUpdatedTime').textContent,/2023/);
+ }
+ await h.render({active:false},{...shared,session:{status:'valid'}});
+ assert.equal(h.get('draftOrigin').hidden,true);
+ assert.equal(h.get('queueHint').hidden,true);
+ assert.equal(h.get('start').disabled,false);
+ await h.render({active:false},{...shared,catalog:{...shared.catalog,status:'partial'}});
+ assert.equal(h.get('catalogUpdated').hidden,true);
+ assert.equal(h.get('catalogUpdatedTime').textContent,'');
+});
 test('partial catalog never discards a cached queue or its order',async()=>{
  const store={},initial={...baseState(),running:false,activity:'idle'};
  const h=await harness(store,initial);

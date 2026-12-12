@@ -423,7 +423,10 @@ function renderMonitorTargets(){
  const rows=resolvedRows().map(row=>withTeachingChanges(row,latest.get(row.id))),canEdit=editable();
  const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule,unconfirmedIds.has(row.id)]),canEdit]);
  $('queueCount').textContent=rows.length+' 个教学班';
+ const draft=rows.length>0&&needsSchoolCheck(state)&&!state?.running;
+ $('draftOrigin').hidden=!draft;
  $('queueHint').textContent=state?.running?'监测期间队列已锁定，停止后可调整。':state?.alarm?.active?'确认提醒后保留队列，可继续调整。':'';
+ if(draft&&catalogReady()&&!state?.alarm?.active)$('queueHint').textContent='队列来自本机缓存。请连接学校核对账号、学期和轮次后再开始监测。';
  if(rows.length&&!catalogReady()&&!state?.alarm?.active){
   $('queueHint').textContent=state?.activity==='catalog'?'正在核对队列，完整更新后才会移除已下架的教学班。':'队列草稿已保留。请完整更新课程列表后再开始监测。';
  }
@@ -450,6 +453,9 @@ function renderCatalog(){
  const catalog=state?.catalog||{},categories=catalog.categories||[],courses=catalog.courses||[],complete=categories.filter(c=>c.complete).length;
  const labels={empty:'尚未读取',syncing:'正在读取',partial:'目录尚不完整',complete:'课程列表已就绪',error:'读取遇到问题'};
  $('catalogStatus').textContent=labels[catalog.status]||'尚未读取';$('catalogStatus').className='pill '+(catalogReady()?'good':['error','partial'].includes(catalog.status)?'bad':'');
+ const stamp=catalog.status==='complete'&&Number.isFinite(catalog.updatedAt)&&catalog.updatedAt>0?catalog.updatedAt:null;
+ $('catalogUpdated').hidden=!stamp;
+ $('catalogUpdatedTime').textContent=stamp?readingTime(stamp):'';
  if(needsSchoolCheck(state)&&catalogReady()){
   $('catalogStatus').textContent='本地缓存';$('catalogStatus').className='pill';
  }

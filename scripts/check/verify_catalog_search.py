@@ -82,13 +82,16 @@ with tempfile.TemporaryDirectory() as tmp:
         for lang in ('zh-CN','zh-TW','en'):
             js("SJTUI18n.change('"+lang+"')")
             search('DEMO')
-            for width in (1280, 915, 680):
+            js("document.querySelector('.queueRow').scrollIntoView({block:'center'})")
+            for width in (1280, 1024, 915, 680):
                 window.resize(width,800)
                 pump(.25)
                 assert js("document.documentElement.scrollWidth <= innerWidth"), (lang,width)
+                assert js("['.queueCard','.monitorQueue','.queueRow'].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})"), (lang,width)
+                assert js("['.queueDetails','.queueRemove'].every(s=>{const r=document.querySelector(s).getBoundingClientRect();return r.width>0&&r.right<=document.querySelector('.queueCard').getBoundingClientRect().right})"), (lang,width)
                 assert js("Array.from(document.querySelectorAll('#searchTools button,#topPages button')).every(e=>e.scrollWidth<=e.clientWidth+2)"), (lang,width)
         assert not controller.running and window.school.url().isEmpty()
-        print("PASS 120 synthetic classes, shortcut events, paging, combined search, selected-only, reset and 9 layouts")
+        print("PASS 120 synthetic classes, shortcut events, paging, combined search, selected-only, reset and 12 layouts")
     finally:
         window.close()
         window.dispose_pages()

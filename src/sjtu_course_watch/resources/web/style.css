@@ -115,3 +115,20 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface)
 .detailStamp{display:flex;flex-wrap:wrap;gap:6px 12px;margin:10px 0 16px;padding:10px 12px;background:var(--soft);border-radius:8px;color:var(--muted);font-size:13px;line-height:1.6}
 .detailStamp time{font-variant-numeric:tabular-nums}
 #detailHint{flex-basis:100%}
+
+/* Keep queue actions visible when the sidebar leaves too little space for columns. */
+.queueCard{container-type:inline-size}
+@container (max-width:865px){
+ .queueHeader{display:none}
+ .monitorQueue,.queueRow{min-width:0}
+ .queueRow{grid-template-columns:minmax(75px,.7fr) minmax(0,2fr) 120px 32px;gap:6px 12px}
+ .queueTeachers{grid-area:2/1}
+ .queueSchedule{grid-area:2/2}
+ .queueDetails{grid-area:1/3/3/4}
+ .queueRemove{grid-area:1/4/3/5}
+}
+@container (max-width:480px){
+ .queueRow{grid-template-columns:minmax(0,1fr) 32px}
+ .queueCode,.queueName,.queueTeachers,.queueSchedule,.queueDetails{grid-area:auto/1}
+ .queueRemove{grid-area:1/2/3/3}
+}

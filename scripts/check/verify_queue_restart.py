@@ -73,8 +73,14 @@ def run_stage(stage, runtime):
         order = "Array.from(document.querySelectorAll('.queueCode'), el=>el.textContent).join(',')"
         if stage in ("cleared", "return"):
             expect(order + " === ''")
+            expect("document.getElementById('draftOrigin').hidden")
         else:
             expect(order + " === 'TEST2,TEST1'")
+            expect("!document.getElementById('draftOrigin').hidden")
+            if stage == "select":
+                expect("document.getElementById('catalogUpdatedTime').textContent.includes('1970')")
+            else:
+                expect("document.getElementById('catalogUpdated').hidden")
         if stage == "select":
             # Simulate an interrupted refresh with no connection to the school.
             controller.catalog.begin_refresh()
