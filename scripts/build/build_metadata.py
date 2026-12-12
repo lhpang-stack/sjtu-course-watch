@@ -9,9 +9,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build_metadata(target, architecture, python=None):
+def build_metadata(target, architecture, python=None, *, runtime=None):
     version = runpy.run_path(str(ROOT / 'src/sjtu_course_watch/version.py'))
-    runtime = json.loads(subprocess.check_output([
+    runtime = runtime or json.loads(subprocess.check_output([
         str(python or sys.executable), '-c',
         "import importlib.metadata,json,platform; print(json.dumps({"
         "'python':platform.python_version(),"

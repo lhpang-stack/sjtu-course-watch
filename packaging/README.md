@@ -28,3 +28,5 @@ python3 scripts/build/prepare_windows.py
 ```
 
 预检按 `windows/runtime-lock.json` 核对嵌入式 Python 和各依赖包，编译 GUI 启动器，验证图标、入口和所需组件，再清理临时解压目录。预检不生成交付包。Windows 运行验收仍须在 Windows x64 上执行 `python scripts/check/smoke_windows_package.py <ZIP路径>`，检查解压、启动、离线翻译、退出与队列恢复。
+
+预检通过后，在干净的仓库根目录运行 `python3 scripts/build/build_windows_portable.py`，生成 `dist/windows-portable/SJTU选课助手-Windows-x64.zip`。仅从 Git 跟踪的应用文件及校验过的依赖组装。脚本解压到带中文和空格的路径，核对应用、模型、图标与入口，在旁边写入静态检查报告。Windows 实机检查仍使用上面的验收命令。
