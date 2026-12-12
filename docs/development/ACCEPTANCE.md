@@ -32,6 +32,8 @@ Windows 在 PowerShell 中进入解压后包含 EXE 的目录，运行：
 
 使用 `python scripts/check/verify_catalog_search.py` 验证本地合成目录的组合搜索、筛选、翻页、快捷键事件和四语布局。运行 `python scripts/benchmarks/benchmark_search.py` 测量 5000 个合成教学班的输入和排版耗时。匹配数按当前页卡片计，最多显示 40 个。以上均不连接学校。
 
+运行 `python scripts/check/verify_school_tabs.py`。隔离测试会拦截学校网络请求，核对侧栏两个入口的目标地址、浏览标签的会话隔离、查询保留、登录跳转保护与四语标签。测试不会提交认证，也不验证真实学校页面内容。
+
 ## 实际学校功能
 
 1. 在没有安装浏览器扩展的情况下启动，出现独立助手窗口。

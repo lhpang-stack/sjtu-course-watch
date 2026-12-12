@@ -1,0 +1,142 @@
+"""Offline verification of manual portal tabs while a sample is active."""
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+from PySide6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+from sjtu_course_watch.desktop import QApplication, DesktopController, DesktopWindow, QUrl, SELECTION_URL, PORTAL_URL
+from sjtu_course_watch.server import WatchServer
+from test_product import CONTEXT, directory, row
+from test_server import SilentNotifier
+
+
+class Offline(QWebEngineUrlRequestInterceptor):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def interceptRequest(self, request):
+        if request.requestUrl().scheme() in ("http", "https"):
+            self.urls.append(request.requestUrl().toString())
+            request.block(True)
+
+
+app = QApplication([])
+
+
+def settle(seconds=.6):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(.01)
+
+
+def check_tabs(window, controller):
+    settle(1.5)
+    assert window.school.url().isEmpty()
+    window.tabs.setCurrentWidget(window.school)
+    assert controller.activity == "session" and not controller.running
+    controller.stop()
+    window.assistant_action.trigger()
+    assert window.tabs.currentWidget() == window.dashboard
+    print("PASS initial school tab queues one check and returns to the assistant")
+    window.school.setHtml("<h1>合成选课页</h1>", QUrl(SELECTION_URL))
+    settle()
+    controller.catalog.context = CONTEXT.copy()
+    controller.catalog.merge(directory(), 1000)
+    controller.session.update(status="valid", contextKey=CONTEXT["key"])
+    controller.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
+    controller.start()
+    run = controller.monitor_run_id
+    window.tabs.setCurrentWidget(window.school)
+    window.update_toolbar()
+    assert not window.reload_action.isEnabled() and not window.check_action.isEnabled()
+    assert not window.close_tab_action.isVisible()
+    window.assistant_action.trigger()
+    assert window.tabs.currentWidget() == window.dashboard
+    for selector in ("#selectionLink", ".schoolShortcuts a:last-child"):
+        window.dashboard.page().runJavaScript("document.querySelector('" + selector + "').click()")
+        settle()
+        print("shortcut", selector, "active", controller.running, "tabs", window.tabs.count(), flush=True)
+        assert controller.running and controller.monitor_run_id == run
+        manual = window.tabs.currentWidget()
+        assert manual in window.extra_views and manual is not window.school
+        expected = SELECTION_URL if selector == "#selectionLink" else PORTAL_URL
+        assert expected in offline.urls, offline.urls
+        assert window.close_tab_action.isVisible()
+        assert window.reload_action.isEnabled() and not window.check_action.isEnabled()
+        assert manual.page().profile() == window.school_profile
+        assert manual.page().webChannel() is None and manual.page().scripts().count() == 0
+        assert window.school.url().toString() == SELECTION_URL
+        manual.setHtml("<p>合成页面</p>", QUrl("https://i.sjtu.edu.cn/xtgl/index_initMenu.html?private=never-display"))
+        settle()
+        assert window.origin_label.text() == "https://i.sjtu.edu.cn"
+        window.reload_action.trigger()
+        settle()
+        assert controller.running and controller.monitor_run_id == run
+        window.back_action.trigger()
+        settle()
+        assert controller.running and controller.monitor_run_id == run
+        window.close_tab_action.trigger()
+        settle()
+        assert window.tabs.count() == 2 and not window.extra_views
+        assert window.tabs.currentWidget() == window.dashboard
+    print("PASS both shortcuts, same private school profile, isolated reader, back/reload/close preserve monitoring")
+    window.dashboard.page().runJavaScript("document.getElementById('selectionLink').click()")
+    settle()
+    manual = window.tabs.currentWidget()
+    manual.setHtml("<p>模拟认证</p>", QUrl("https://jaccount.sjtu.edu.cn/login?private=never-display"))
+    settle()
+    assert not controller.running and not controller.pending and controller.targets["resolvedCount"] == 1
+    assert controller.session["status"] != "valid" and controller.alarm["kind"] == "disconnected"
+    assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
+    print("PASS login redirect invalidates the old identity and preserves the queue")
+    window.update_toolbar()
+    assert window.tabs.currentWidget() is manual and window.assistant_action.text() == "查看提醒"
+    window.assistant_action.trigger()
+    assert window.tabs.currentWidget() is window.dashboard and controller.alarm["active"]
+    controller.acknowledge()
+    window.tabs.setCurrentWidget(manual)
+    assert window.assistant_action.text() == "返回助手"
+    print("PASS visible alert shortcut preserves the school page and requires acknowledgement")
+    manual.setHtml("<p>模拟教学信息服务网</p>", QUrl(PORTAL_URL))
+    settle()
+    for lang, label in (("fr","Portail universitaire"), ("en","University portal"),
+                        ("zh-TW","學校頁面"), ("zh-CN","学校页面")):
+        window.dashboard.page().runJavaScript("SJTUI18n.change('" + lang + "')")
+        settle(.15)
+        window.sync_shell()
+        settle(.3)
+        assert window.tabs.tabText(window.tabs.currentIndex()) == label
+    assert window.check_action.isEnabled()
+    window.check_action.trigger()
+    assert controller.activity == "session" and not controller.running
+    controller.stop()
+    window.close_tab_action.trigger()
+    assert window.tabs.currentWidget() == window.dashboard
+    print("PASS manual check after sign-in and four language labels")
+
+
+with tempfile.TemporaryDirectory() as temp:
+    runtime = Path(temp)
+    controller = DesktopController(runtime=runtime, notifier=SilentNotifier())
+    server = WatchServer(controller, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    window = DesktopWindow(controller, server.server_address[1], runtime)
+    offline = Offline()
+    window.school_profile.setUrlRequestInterceptor(offline)
+    window.dashboard.page().setAudioMuted(True)
+    try:
+        window.show()
+        check_tabs(window, controller)
+    finally:
+        window.close()
+        window.dispose_pages()
+        app.processEvents()
+        controller.close()
+        server.shutdown()
+        server.server_close()

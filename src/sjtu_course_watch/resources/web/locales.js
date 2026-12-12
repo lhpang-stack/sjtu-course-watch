@@ -1,6 +1,8 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "学校页面要求登录。完成认证后请重新检查选课状态。": "The university portal requires sign-in. Check enrollment again after signing in.",
+    "查询页面已切换。请重新连接学校并核对监测队列。": "The query page changed. Reconnect to the university portal and check your queue.",
     "筛选只改变显示范围。勾选类别会将该类别的全部教学班加入队列。": "Filters only change what you see. Checking a category adds all its classes to the queue.",
     "课程号、教师、时间或地点，用空格组合": "Search by course, instructor, time or place. Separate terms with spaces.",
     "仅看已选": "Selected only",
@@ -494,6 +496,8 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "学校页面要求登录。完成认证后请重新检查选课状态。": "Le portail demande une connexion. Vérifiez les inscriptions après authentification.",
+    "查询页面已切换。请重新连接学校并核对监测队列。": "La page de consultation a changé. Reconnectez-vous au portail et vérifiez la file.",
     "筛选只改变显示范围。勾选类别会将该类别的全部教学班加入队列。": "Les filtres modifient uniquement l’affichage. Cocher une catégorie ajoute tous ses groupes à la file.",
     "课程号、教师、时间或地点，用空格组合": "Cours, enseignant, horaire ou lieu. Séparez les mots par des espaces.",
     "仅看已选": "Sélection uniquement",

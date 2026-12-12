@@ -70,33 +70,48 @@ def reader_script():
     return guard + "\n".join(parts) + "\n}"
 
 
+PORTAL_URL = "https://i.sjtu.edu.cn/xtgl/index_initMenu.html?jsdm=xs"
+PORTAL_LABELS = {
+    "zh-CN": ("学校页面", "关闭此页", "返回助手", "检查选课状态"),
+    "zh-TW": ("學校頁面", "關閉此頁", "返回助手", "檢查選課狀態"),
+    "en": ("University portal", "Close tab", "Assistant", "Check enrollment"),
+    "fr": ("Portail universitaire", "Fermer l’onglet", "Assistant", "Vérifier les inscriptions"),
+}
+
+
+ALERT_LABELS = {"zh-CN": "查看提醒", "zh-TW": "查看提醒", "en": "View alert", "fr": "Voir l’alerte"}
+
+
+def is_login_page(url):
+    return (url.scheme() == "https" and url.port(443) == 443 and not url.userInfo()
+            and (url.host() == "jaccount.sjtu.edu.cn" or
+                 (url.host() == "i.sjtu.edu.cn" and "login" in url.path().lower())))
+
+
 class SchoolPage(QWebEnginePage):
-    def __init__(self, profile, host):
+    def __init__(self, profile, host, manual=False):
         super().__init__(profile, host)
         self.host = host
+        self.manual = manual
 
     def createWindow(self, window_type):
-        # School login windows stay within the same app-owned session.
-        view = QWebEngineView(self.host)
-        page = SchoolPage(self.profile(), self.host)
-        view.setPage(page)
-        view.urlChanged.connect(self.host.show_school_origin)
-        self.host.tabs.addTab(view, "学校登录")
-        self.host.tabs.setCurrentWidget(view)
-        self.host.extra_views.append(view)
-        page.windowCloseRequested.connect(lambda: self.host.close_login_popup(view))
-        page.loadFinished.connect(lambda ok: self.host.login_popup_loaded(view, ok))
-        return page
+        # Only login popups from the reader participate in its return flow.
+        return self.host.extra_school_view(manual=self.manual).page()
 
 
 class DashboardPage(QWebEnginePage):
     def __init__(self, profile, host):
         super().__init__(profile, host)
         self.host = host
+        self.newWindowRequested.connect(self.open_school_shortcut)
 
-    def createWindow(self, window_type):
-        self.host.tabs.setCurrentWidget(self.host.school)
-        return self.host.school.page()
+    def open_school_shortcut(self, request):
+        # Qt cannot adopt a new window between profiles. Start a clean
+        # navigation in the ephemeral school profile instead. Never copy
+        # dashboard storage, POST bodies, arbitrary URLs or redirect tokens.
+        url = request.requestedUrl().toString()
+        if url in (SELECTION_URL, PORTAL_URL):
+            self.host.extra_school_view(manual=True).setUrl(QUrl(url))
 
 
 class DesktopController(DesktopSession):
@@ -148,6 +163,7 @@ class DesktopWindow(QMainWindow):
         self.portal_redirected = False
         self.wait_started = 0
         self.extra_views = []
+        self.locale = "zh-CN"
         self.setWindowTitle("SJTU选课助手")
         self.setWindowIcon(QIcon(str(resource_directory() / 'web/app-icon.png')))
         self.resize(1280, 880)
@@ -156,11 +172,17 @@ class DesktopWindow(QMainWindow):
         self.school_toolbar = QToolBar(self)
         self.school_toolbar.setMovable(False)
         self.addToolBar(self.school_toolbar)
+        self.assistant_action = self.school_toolbar.addAction("返回助手")
+        self.assistant_action.triggered.connect(lambda: self.tabs.setCurrentWidget(self.dashboard))
         self.back_action = self.school_toolbar.addAction("返回")
         self.reload_action = self.school_toolbar.addAction("刷新学校页面")
         self.origin_label = QLabel(self.school_toolbar)
         self.origin_label.setMargin(8)
         self.school_toolbar.addWidget(self.origin_label)
+        self.check_action = self.school_toolbar.addAction("检查选课状态")
+        self.check_action.triggered.connect(self.check_from_school)
+        self.close_tab_action = self.school_toolbar.addAction("关闭此页")
+        self.close_tab_action.triggered.connect(lambda: self.close_school_tab(self.tabs.currentWidget()))
         self.back_action.triggered.connect(self.school_back)
         self.reload_action.triggered.connect(self.school_reload)
         self.tabs.currentChanged.connect(self.show_school_origin)
@@ -206,8 +228,39 @@ class DesktopWindow(QMainWindow):
         self.ui_timer.timeout.connect(self.sync_shell)
         self.ui_timer.start()
         self.peer.connect()
+        self.tabs.currentChanged.connect(self.open_empty_school)
+
+    def open_empty_school(self, index):
+        if self.tabs.widget(index) is self.school and self.school.url().isEmpty() and not self.active:
+            self.check_from_school()
+
+    def check_from_school(self):
+        with self.controller.lock:
+            if (self.controller.activity == "idle" and not self.controller.pending
+                    and not self.controller.alarm["active"] and self.controller.compatible):
+                try:
+                    self.controller.check_session()
+                except ValueError:
+                    self.tabs.setCurrentWidget(self.dashboard)
+
+    def update_toolbar(self):
+        view = self.tabs.currentWidget()
+        if view is self.dashboard or not isinstance(view, QWebEngineView):
+            return
+        with self.controller.lock:
+            alarm_active = self.controller.alarm["active"]
+            checking_allowed = (self.controller.activity == "idle" and self.controller.compatible
+                                and not self.controller.alarm["active"] and not self.controller.pending)
+            reading = self.controller.activity in {"monitor", "catalog"}
+        self.assistant_action.setText(ALERT_LABELS[self.locale] if alarm_active else PORTAL_LABELS[self.locale][2])
+        can_navigate = view is not self.school or not reading
+        self.back_action.setEnabled(can_navigate and view.history().canGoBack())
+        self.reload_action.setEnabled(can_navigate)
+        self.check_action.setEnabled(checking_allowed and not view.page().isLoading())
+        self.close_tab_action.setVisible(view in self.extra_views)
 
     def sync_shell(self):
+        self.update_toolbar()
         def update(value):
             if isinstance(value, str):
                 try:
@@ -218,6 +271,12 @@ class DesktopWindow(QMainWindow):
                 return
             self.chrome_state = value
             locale, dark = value
+            self.locale = locale if locale in PORTAL_LABELS else "zh-CN"
+            locale = self.locale
+            portal, close, _, check = PORTAL_LABELS[locale]
+            self.update_toolbar()
+            self.close_tab_action.setText(close)
+            self.check_action.setText(check)
             from .startup_ui import save_locale
             save_locale(self.controller.runtime, locale)
             labels = {"zh-CN": ["SJTU选课助手", "学校教学信息服务网", "学校登录"],
@@ -226,7 +285,8 @@ class DesktopWindow(QMainWindow):
                       "fr": ["SJTU Course Watch", "Inscription aux cours", "Connexion à l’université"]}.get(locale, ["SJTU Course Watch", "School enrollment", "School sign-in"])
             self.setWindowTitle(labels[0])
             for index in range(self.tabs.count()):
-                self.tabs.setTabText(index, labels[min(index, 2)])
+                page = self.tabs.widget(index).page()
+                self.tabs.setTabText(index, portal if getattr(page, "manual", False) else labels[min(index, 2)])
             toolbar_labels = {"zh-CN": ["返回", "刷新学校页面"], "zh-TW": ["返回", "重新整理學校頁面"],
                 "en": ["Back", "Reload school page"], "fr": ["Retour", "Actualiser la page universitaire"]}[locale]
             self.back_action.setText(toolbar_labels[0])
@@ -239,22 +299,52 @@ class DesktopWindow(QMainWindow):
         view = self.tabs.currentWidget()
         self.school_toolbar.setVisible(view is not self.dashboard)
         if view is not self.dashboard and isinstance(view, QWebEngineView):
+            self.update_toolbar()
             url = view.url()
             # Authentication query strings are never displayed or logged.
             origin = url.scheme() + "://" + url.host() if url.host() else "—"
             self.origin_label.setText(origin)
-            self.back_action.setEnabled(view.history().canGoBack())
 
-    def close_login_popup(self, view):
+    def extra_school_view(self, manual):
+        view = QWebEngineView(self)
+        page = SchoolPage(self.school_profile, self, manual=manual)
+        view.setPage(page)
+        view.urlChanged.connect(self.show_school_origin)
+        self.extra_views.append(view)
+        label = PORTAL_LABELS[self.locale][0] if manual else {
+            "zh-CN": "学校登录", "zh-TW": "學校登入",
+            "en": "School sign-in", "fr": "Connexion à l’université"}[self.locale]
+        self.tabs.addTab(view, label)
+        self.tabs.setCurrentWidget(view)
+        page.windowCloseRequested.connect(lambda: self.close_school_tab(view))
+        if manual:
+            view.urlChanged.connect(self.manual_navigation)
+        else:
+            page.loadFinished.connect(lambda ok: self.login_popup_loaded(view, ok))
+        return view
+
+    def manual_navigation(self, url):
+        if not is_login_page(url):
+            return
+        # A manual login can change the shared account. Require verification
+        # before any previously authenticated directory is used again.
+        with self.controller.lock:
+            if (self.controller.activity in {"monitor", "catalog"}
+                    or self.controller.session["status"] == "valid"):
+                self.controller.school_interrupted("学校页面要求登录。完成认证后请重新检查选课状态。")
+
+    def close_school_tab(self, view):
         if view not in self.extra_views:
             return
+        if self.tabs.currentWidget() is view:
+            self.tabs.setCurrentWidget(self.dashboard if view.page().manual else self.school)
         self.extra_views.remove(view)
         self.tabs.removeTab(self.tabs.indexOf(view))
         view.page().deleteLater()
         view.deleteLater()
 
     def login_popup_loaded(self, view, ok):
-        if not ok or not self.follow_login or view not in self.extra_views:
+        if not ok or not self.follow_login or view not in self.extra_views or view.page().manual:
             return
         # Popups share the ephemeral school profile. Only the main school
         # view owns a reader, so never transfer a redirect URL or credentials.
@@ -267,24 +357,30 @@ class DesktopWindow(QMainWindow):
             self.waiting_navigation = True
             self.school.setUrl(QUrl(SELECTION_URL))
         self.tabs.setCurrentWidget(self.school)
-        self.close_login_popup(view)
+        self.close_school_tab(view)
 
     def school_back(self):
         view = self.tabs.currentWidget()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
-            self.follow_login = False
-            self.controller.stop()
+            if view is self.school:
+                if self.controller.activity in {"monitor", "catalog"}:
+                    return
+                self.follow_login = False
+                self.controller.stop()
             view.back()
 
     def school_reload(self):
         view = self.tabs.currentWidget()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
+            if view is self.school and self.controller.activity in {"monitor", "catalog"}:
+                return
             if view is self.school and is_selection_url(view.url().toString()):
                 with self.controller.lock:
                     if self.controller.activity == "idle" and not self.controller.alarm["active"]:
                         self.controller.check_session()
                         return
-            self.controller.stop()
+            if view is self.school:
+                self.controller.stop()
             view.reload()
 
     @Slot(dict)
@@ -336,7 +432,7 @@ class DesktopWindow(QMainWindow):
         # context. Never keep showing a verified identity from a previous page.
         with self.controller.lock:
             if self.controller.activity in {"monitor", "catalog"}:
-                self.controller.stop()
+                self.controller.school_interrupted("查询页面已切换。请重新连接学校并核对监测队列。")
             if (self.controller.activity == "idle"
                     and self.controller.session["status"] in {"valid", "outside_period"}):
                 self.controller.session.update(status="unknown", contextKey=None,
@@ -365,10 +461,7 @@ class DesktopWindow(QMainWindow):
                     self.tabs.setCurrentWidget(self.school)
                     # Only a known school login origin can suspend the check.
                     # A redirect by itself never authenticates the user.
-                    if (url.scheme() == "https" and url.port(443) == 443
-                            and (url.host() == "jaccount.sjtu.edu.cn" or
-                                 (url.host() == "i.sjtu.edu.cn" and "login" in url.path().lower()))
-                            and not url.userInfo() and not self.school.page().isLoading()
+                    if (is_login_page(url) and not self.school.page().isLoading()
                             and self.controller.await_login(self.active["id"])):
                         self.active = None
                         self.ready_timer.stop()
