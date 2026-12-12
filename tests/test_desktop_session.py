@@ -91,6 +91,23 @@ class DesktopRecoveryTests(unittest.TestCase):
         self.assert_interrupted()
         self.assertNotEqual(self.c.alarm.get("kind"), "availability")
 
+    def test_resume_focuses_existing_login_without_restarting_the_check(self):
+        self.c.check_session()
+        self.c.tick()
+        self.c.await_login(self.c.pending["id"])
+        run = self.c.session_run_id
+        self.c.check_session("resume")
+        self.assertEqual(self.peer.sent[-1], {"type": "focus_login", "run": run})
+        self.c.tick()
+        self.assertEqual(len(self.peer.samples()), 1)
+        self.assertIsNone(self.c.pending)
+        self.assertEqual(self.c.session["status"], "awaiting_login")
+        self.c.stop()
+        count = len(self.peer.sent)
+        self.c.check_session("resume")
+        self.assertEqual(len(self.peer.sent), count)
+        self.assertEqual(self.c.session["status"], "unknown")
+
     def test_idle_sleep_does_not_ring_or_interrupt_manual_login(self):
         self.c.check_session()
         self.c.tick()
