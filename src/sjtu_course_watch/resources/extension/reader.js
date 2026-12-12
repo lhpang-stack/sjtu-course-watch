@@ -312,7 +312,15 @@
     const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     return {key, term, round, accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
   }
-  async function readyContext(operation, requireTabs = false) {
+  function catalogSignature(choices) {
+    const entries = choices.map(({id,label}) => {
+      const tab = document.getElementById(id);
+      return [id,label,tab?.getAttribute('onclick') || ''];
+    });
+    return JSON.stringify(entries.sort((a,b)=>a[0].localeCompare(b[0])));
+  }
+  async function readyContext(operation, requireTabs = false, stabilize = false) {
+    let previous = null;
     const until=Math.min(operation.deadlineAt,Date.now()+8000);
     while(true){
       try{
@@ -322,8 +330,18 @@
         // Share one deadline and never issue a request while waiting for DOM.
         const choices = categories(true);
         if (!choices.length) throw fail('identity','学校页面尚未显示选课类别，请等待加载后检查连接。');
+        if (stabilize) {
+          const signature = catalogSignature(choices);
+          if (signature !== previous) {
+            previous = signature;
+            if (Date.now() >= until) throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
+            await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,300)));
+            continue;
+          }
+        }
         return {context, choices};
       }catch(error){
+        previous = null;
         if(error.kind!=='identity'||Date.now()>=until)throw error;
         await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,300)));
       }
@@ -710,17 +728,24 @@
   let lastReadAt = 0;
   async function scanResponses(operation, config) {
     operation.mode = config.mode;
-    operation.context = await readyContext(operation);
-    if (config.expectedContextKey && operation.context.key !== config.expectedContextKey) throw fail('context', '学校账号、学期或轮次已改变，请重新读取目录。');
-    const choices = categories(true);
-    if (!choices.length) throw fail('context', '未找到当前账号可见的课程类别。');
     const catalog = config.mode === 'catalog';
+    const {context,choices} = await readyContext(operation,true,catalog);
+    operation.context = context;
+    if (config.expectedContextKey && operation.context.key !== config.expectedContextKey) throw fail('context', '学校账号、学期或轮次已改变，请重新读取目录。');
+    // Compare locally only. Never send raw school onclick arguments to the host.
+    const signature = catalog ? catalogSignature(choices) : null;
+    const assertCatalog = () => {
+      if (catalog && catalogSignature(categories(true)) !== signature)
+        throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
+    };
     const tasks = buildTasks(config, choices);
     const selected = tasks.map(t=>({...t.category, taskKey:t.key, keyword:t.keyword}));
     const runId = catalog ? config.catalogRunId : config.monitorRunId;
     if (!runId) throw fail('context', '缺少本次读取任务标识。');
     const key = JSON.stringify([operation.context.key, config.mode, runId, selected, config.targets || null]);
-    if (!responseRun || responseRun.key !== key) responseRun = {key, state: SJTUQueryRunner.create(selected), cache: config.cachedContextKey===operation.context.key?{...config.cachedClasses}:{}};
+    if (catalog && responseRun?.runId === runId && responseRun.signature !== signature)
+      throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
+    if (!responseRun || responseRun.key !== key) responseRun = {key, runId, signature, state: SJTUQueryRunner.create(selected), cache: config.cachedContextKey===operation.context.key?{...config.cachedClasses}:{}};
     const state = responseRun.state;
     const seen = new Set(), categoryNames = new Set();
     const scope = () => ({categories:[...categoryNames], rowsSeen:seen.size, enrolledExcluded:0, partial:true});
@@ -733,11 +758,13 @@
       checkPage(operation); await assertContext(operation);
       const wait = Math.max(0, 250-(Date.now()-lastReadAt));
       if (wait) await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,wait)));
+      assertCatalog();
       let result;
       try { result = await SJTUQueryTransport.request(kind,params,{signal:controller.signal}); }
       catch(error) {checkOperation(operation);throw error;}
       finally {lastReadAt=Date.now();}
       checkPage(operation); await assertContext(operation);
+      assertCatalog();
       return result;
     };
     const plainText = raw => {
@@ -835,6 +862,10 @@
       if(error.kind!=='budget')throw error;
       completionReason='budget'; result={errors:[],complete:false};
     } finally {clearTimeout(deadline);wakeups.delete(wake);controller.abort();}
+    if(catalog && result.complete){
+      await assertContext(operation);
+      assertCatalog();
+    }
     if(result.complete && !catalog)responseRun=null; // Every monitoring sweep reads new lists and limits.
     return {observations:[],errors:result.errors,context:operation.context,
       scope:{...scope(),partial:!result.complete},completionReason,

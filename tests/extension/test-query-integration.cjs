@@ -1,14 +1,16 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-function harness({stall=false,missingTabReads=0}={}) {
+function harness({stall=false,missingTabReads=0,afterPublish=null,grow=false}={}) {
  const messages=[],requests=[];let listener;
  const values={xh_id:'synthetic-account',xkmcjzxskcs:'10',xxdm:'10248',rlkz:'1',xkkzrlsrlmxsfs:'0'};
  const element=id=>({value:values[id]||'',isConnected:true,getClientRects:()=>[{}],click(){throw Error('UI must not be clicked');}});
  const tab={...element('tab_kklx_11'),id:'tab_kklx_11',textContent:'公选',getAttribute:k=>k==='onclick'?"queryCourse(this,'11','round','2026','major','qualification')":null};
+ const extra={...tab,id:'tab_kklx_12',textContent:'其他课程',getAttribute:()=>"queryCourse(this,'12','round','2026','major','qualification')"};
+ let reads=0;
  const document={title:'自主选课',body:{innerText:'2026-2027 学年 1 学期 第三轮（选课时间：）'},
- getElementById:id=>id===tab.id?tab:element(id),
+ getElementById:id=>id===tab.id?tab:id===extra.id?extra:element(id),
  querySelector:selector=>selector.startsWith('[id=')?element(selector.slice(5,-2)):null,
- querySelectorAll:selector=>selector.startsWith('a[role=')&&missingTabReads--<=0?[tab]:[],
+ querySelectorAll:selector=>selector.startsWith('a[role=')&&missingTabReads--<=0?(grow&&++reads>1?[tab,extra]:[tab]):[],
  createElement:()=>{let raw='';return {set innerHTML(v){raw=v;},content:{querySelector:selector=>element(selector.slice(5,-2)),querySelectorAll:()=>[],get textContent(){return raw.replace(/<[^>]*>/g,'');}}};}};
  const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:'12',jxbxf:'2',cxbj:'0',fxbj:'0'};
  const detail={jxb_id:'CLASS',jsxx:'private/老师/教授',sksj:'周一',jxdd:'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
@@ -21,7 +23,7 @@ function harness({stall=false,missingTabReads=0}={}) {
  const context=vm.createContext({document,location:{hostname:'i.sjtu.edu.cn',pathname:'/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
  getComputedStyle:()=>({display:'block',visibility:'visible'}),TextEncoder,URLSearchParams,AbortController,fetch:fetcher,
  crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout,setInterval,clearInterval,
- chrome:{runtime:{id:'test',onMessage:{addListener(fn){listener=fn;}},sendMessage:async m=>{messages.push(m);return {ok:true};}}}});
+ chrome:{runtime:{id:'test',onMessage:{addListener(fn){listener=fn;}},sendMessage:async m=>{messages.push(m);if(m.catalog?.completedCategoryIds.length)afterPublish?.(tab,values);return {ok:true};}}}});
  for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension',name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
  const dispatch=message=>new Promise(resolve=>listener(message,{id:'test'},resolve));
  const scan=config=>dispatch({type:'watch_scan',role:'selection',opId:'op',deadlineAt:Date.now()+15000,config});
@@ -101,4 +103,37 @@ test('cancelling while categories are pending prevents late reads',async()=>{
  await h.dispatch({type:'watch_abort',opId:'op'});
  assert.equal((await result).kind,'busy');
  assert.equal(h.requests.length,0);
+});
+
+test('catalog finalization rejects a changed school document after the last batch',async()=>{
+ for(const afterPublish of [
+   tab=>{tab.textContent='另一类别';},
+   tab=>{tab.getClientRects=()=>[];},
+   tab=>{tab.getAttribute=()=>"queryCourse(this,'11','other','2026','major','qualification')";},
+   (_,values)=>{values.xh_id='another-account';}
+ ]){
+  const h=harness({afterPublish});
+  const result=await h.scan({mode:'catalog',catalogRunId:'unstable'});
+  assert.equal(result.ok,false);
+  assert.equal(result.kind,'context');
+  assert.ok(!h.messages.some(m=>m.catalog?.complete));
+  assert.equal(h.requests.length,3);
+ }
+});
+test('catalog waits for delayed tabs before launching the first read',async()=>{
+ const h=harness({missingTabReads:1});
+ const result=await h.scan({mode:'catalog',catalogRunId:'opening'});
+ assert.equal(result.ok,true,result.message);
+ assert.equal(result.value.catalog.complete,true);
+ assert.equal(h.requests.length,3);
+});
+
+test('a second category appearing during startup joins the same catalog sweep',async()=>{
+ const h=harness({grow:true});
+ const result=await h.scan({mode:'catalog',catalogRunId:'growing'});
+ assert.equal(result.ok,true,result.message);
+ assert.equal(result.value.catalog.complete,true);
+ assert.deepEqual([...result.value.catalog.completedCategoryIds].sort(),['tab_kklx_11','tab_kklx_12']);
+ assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
+ assert.ok(!JSON.stringify(h.messages).includes('qualification'));
 });
