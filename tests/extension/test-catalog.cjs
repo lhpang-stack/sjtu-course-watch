@@ -30,6 +30,11 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
 }
 (async () => {
   const operation = {id: 'fixture', deadlineAt: Date.now()+60000};
+  for(const placeholder of ['0','---','undefined','NULL','加载中…']){
+    account.value=placeholder;
+    await assert.rejects(readContext(operation),error=>error.kind==='identity');
+  }
+  account.value='synthetic-account-1234';
   const first = await readContext(operation);
   assert.match(first.key, /^[a-f0-9]{64}$/);
   assert.equal(first.term, '2026-2027-1');

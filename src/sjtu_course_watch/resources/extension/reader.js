@@ -300,12 +300,13 @@
   async function readContext(operation) {
     checkPage(operation);
     const value = id => String(document.getElementById(id)?.value || '').trim();
-    const account = value('xh_id') || value('xh');
+    const usable = raw => /^(?:null|undefined|0+|-+|加载中[.…]*)$/i.test(raw) ? '' : raw;
+    const account = usable(value('xh_id')) || usable(value('xh'));
     const body = (Array.from(document.querySelectorAll('h5')).map(e=>e.textContent).find(t=>/学年/.test(t)) || document.body?.innerText || '').replace(/\s+/g,' ');
     const termMatch = body.match(/(\d{4}-\d{4})\s*学年\s*([123])\s*学期/);
     const roundMatch = body.match(/学期\s*([^（）\n]{1,40}?)\s*[（(]选课时间[：:]/);
     const term = termMatch ? `${termMatch[1]}-${termMatch[2]}` : '';
-    const round = roundMatch?.[1]?.trim() || value('xkzgmc');
+    const round = usable(roundMatch?.[1]?.trim() || value('xkzgmc'));
     if (!account || !term || !round) throw fail('identity', '学校页面信息尚未就绪：缺少'+[!account?'账号标识':'',!term?'选课学期':'',!round?'选课阶段':''].filter(Boolean).join('、')+'。请点击连接学校，待页面加载后检查连接。');
     const input = new TextEncoder().encode(JSON.stringify([account, term, round]));
     const hash = await bounded(operation, () => crypto.subtle.digest('SHA-256', input));
@@ -331,7 +332,10 @@
         const choices = categories(true);
         if (!choices.length) throw fail('identity','学校页面尚未显示选课类别，请等待加载后检查连接。');
         if (stabilize) {
-          const signature = catalogSignature(choices);
+          // The portal can mount a visible tab before wiring its query arguments.
+          if (choices.some(({id})=>!document.getElementById(id)?.getAttribute('onclick')?.trim()))
+            throw fail('identity','学校页面尚未显示选课类别，请等待加载后检查连接。');
+          const signature = JSON.stringify([context.key, catalogSignature(choices)]);
           if (signature !== previous) {
             previous = signature;
             if (Date.now() >= until) throw fail('context','更新期间课程类别发生变化，已保留队列。请重新更新课程列表。');
@@ -348,8 +352,9 @@
     }
   }
   async function checkSession(operation) {
-    const {context, choices}=await readyContext(operation,true);
+    const {context, choices}=await readyContext(operation,true,true);
     operation.context=context;
+    const signature=catalogSignature(choices);
     const tab=document.getElementById(choices[0].id),base=SJTUQueryContext.snapshot(document),args=SJTUQueryContext.categoryArgs(tab);
     const controller=new AbortController(),wake=()=>{try{checkOperation(operation);}catch{controller.abort();}};
     wakeups.add(wake);
@@ -359,6 +364,8 @@
       const template=document.createElement('template');template.innerHTML=raw;
       SJTUQueryContext.combine(base,args,SJTUQueryContext.snapshot(template.content));
       await assertContext(operation);
+      if (catalogSignature(categories(true)) !== signature)
+        throw fail('context','检查期间选课类别发生变化，请等待页面稳定后重新检查。');
       return {context:operation.context,observations:[],errors:[],scope:{categories:[],rowsSeen:0,partial:false},completionReason:'complete'};
     }finally{clearTimeout(timer);wakeups.delete(wake);controller.abort();}
   }

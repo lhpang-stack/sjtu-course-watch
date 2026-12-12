@@ -27,7 +27,7 @@ function harness({stall=false,missingTabReads=0,afterPublish=null,grow=false}={}
  for(const name of ['query-data','query-context','query-transport','query-runner','reader'])vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension',name+'.js'),'utf8').replace('chrome.runtime.onMessage.addListener((message, sender, reply)', 'globalThis.testBuildTasks = buildTasks; chrome.runtime.onMessage.addListener((message, sender, reply)'),context);
  const dispatch=message=>new Promise(resolve=>listener(message,{id:'test'},resolve));
  const scan=config=>dispatch({type:'watch_scan',role:'selection',opId:'op',deadlineAt:Date.now()+15000,config});
- return {scan,dispatch,messages,requests,plan:(config,choices)=>context.testBuildTasks(config,choices)};
+ return {scan,dispatch,messages,requests,values,tab,document,plan:(config,choices)=>context.testBuildTasks(config,choices)};
 }
 test('production dispatch completes a response catalog with no UI mutation and no search filters',async()=>{
  const h=harness();const result=await h.scan({mode:'catalog',catalogRunId:'run'});
@@ -93,6 +93,34 @@ test('connection check validates a fresh category response without reading lists
  assert.ok(!h.messages.some(m=>m.catalog||m.observations?.length));
 });
 
+test('late identity, round and tab arguments settle before one category check',async()=>{
+ const h=harness(),args=h.tab.getAttribute;
+ h.values.xh_id='undefined';
+ h.document.body.innerText='2026-2027 学年 1 学期 null（选课时间：）';
+ h.tab.getAttribute=()=>null;
+ const pending=h.scan({mode:'session',sessionAction:'check'});
+ await new Promise(resolve=>setTimeout(resolve,380));
+ assert.equal(h.requests.length,0);
+ h.values.xh_id='final-account-123';
+ h.document.body.innerText='2026-2027 学年 1 学期 第三轮（选课时间：）';
+ await new Promise(resolve=>setTimeout(resolve,400));
+ assert.equal(h.requests.length,0);
+ h.tab.getAttribute=args;
+ const result=await pending;
+ assert.equal(result.ok,true,result.message);
+ assert.equal(result.value.context.accountLabel,'fin*****123');
+ assert.equal(result.value.context.round,'第三轮');
+ assert.equal(h.requests.length,1);
+ assert.ok(!JSON.stringify(result).includes('final-account'));
+});
+test('session rejects a category replaced during the request',async()=>{
+ const h=harness(),args=h.tab.getAttribute;
+ h.tab.getAttribute=key=>h.requests.length?args(key).replace('round','changed'):args(key);
+ const result=await h.scan({mode:'session',sessionAction:'check'});
+ assert.equal(result.ok,false);
+ assert.equal(result.kind,'context');
+ assert.equal(h.requests.length,1);
+});
 test('opening check waits for late category tabs without extra school requests',async()=>{
  const h=harness({missingTabReads:2});
  const result=await h.scan({mode:'session',sessionAction:'check'});

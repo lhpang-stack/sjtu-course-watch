@@ -109,6 +109,7 @@ globalThis.SJTU_MESSAGES={
     "学校要求的等待时间无法保存，退出前请等待倒计时结束。": "Could not save the university wait time. Wait for the countdown to finish before quitting.",
     "倒计时结束后自动重试，可随时停止。": "Queries will retry automatically when the countdown ends. You can stop at any time.",
     "倒计时结束后可手动查询，不会自动开始监测。": "You can query again when the countdown ends. Monitoring will stay off.",
+    "检查期间选课类别发生变化，请等待页面稳定后重新检查。": "Course categories changed during the check. Wait for the page to settle and check again.",
     "学校要求稍后再试": "Please wait before querying the university again",
     "学校要求稍后再试，请等待倒计时结束。": "Wait for the countdown to finish before querying the university again.",
     "秒后继续": "seconds until next query",
