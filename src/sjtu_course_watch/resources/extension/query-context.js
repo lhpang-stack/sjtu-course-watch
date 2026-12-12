@@ -46,8 +46,9 @@
     return {...Object.fromEntries(DETAIL.map(k=>[k,values[k]])),kch_id:course.requestId,cxbj:String(first.cxbj),fxbj:String(first.fxbj)};
   }
   function displayState(values, row, detail) {
-    const parse = x => typeof x === 'string' && /^\d{1,6}$/.test(x) ? Number(x) : null;
-    const n=parse(row.yxzrs), capacity=parse(String(detail.jxbrl));
+    // Use the same strict count parser as mergeDetails, without coercing arrays or null.
+    const {integer} = globalThis.SJTUQueryData || require('./query-data.js');
+    const n=integer(row.yxzrs), capacity=integer(detail.jxbrl);
     if (n === null || capacity === null || values.xxdm !== '10248') return 'unknown';
     if (capacity > 0 && n < capacity) return 'numeric';
     return values.xkkzrlsrlmxsfs !== undefined && values.xkkzrlsrlmxsfs !== '1' && ['rlkz','cdrlkz','rlzlkz'].some(k=>values[k]==='1') ? 'full' : 'unknown';

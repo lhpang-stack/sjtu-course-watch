@@ -35,3 +35,19 @@ test('list timestamps are retained unless details actually supply a new count',(
  merged=mergeDetails(c,[{...detail(row(1)),yxzrs:'15',xf:'3'}],{id:'c',label:'C'},x=>x,20,(r)=>r.yxzrs==='15'?'numeric':'unknown');
  assert.equal(merged[0].selection,15);assert.equal(merged[0].observedAt,20);assert.equal(merged[0].credits,3);assert.equal(merged[0].displayState,'numeric');
 });
+
+test('an explicit unusable detail count cannot fall back to an available list row',()=>{
+ const context=require('../../src/sjtu_course_watch/resources/extension/query-context.js');
+ const values={xxdm:'10248',xkkzrlsrlmxsfs:'0',rlkz:'1'};
+ const course=parseList(response([{...row(1),yxzrs:12}]),1).courses[0];
+ const merge=extra=>mergeDetails(course,[{...detail(row(1)),jxbrl:30,...extra}],{id:'c',label:'C'},x=>x,20,
+   (r,d)=>context.displayState(values,r,d))[0];
+ assert.equal(merge({}).displayState,'numeric');
+ assert.equal(merge({yxzrs:30}).displayState,'full');
+ assert.equal(merge({yxzrs:0}).selection,0);
+ for(const invalid of [null,false,'',-1,1.2,'?',[]]){
+  const result=merge({yxzrs:invalid});
+  assert.equal(result.selection,null);
+  assert.equal(result.displayState,'unknown');
+ }
+});

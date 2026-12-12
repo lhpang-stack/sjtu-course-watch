@@ -68,8 +68,9 @@ def test_cycle():
      globalThis.requestLog.push(url);
      if(globalThis.unavailable)return {status:503,ok:false,headers:{get:key=>key==='Retry-After'?'725':null}};
      if(globalThis.redirected)return {type:'opaqueredirect',status:0,ok:false};
-     const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
-     const detail={jxb_id:'CLASS',jsxx:globalThis.count==='29'?'private/新老师/教授':'private/老师/教授',sksj:globalThis.count==='29'?'周五':'周一',jxdd:globalThis.count==='29'?'新教室':'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
+     const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count==='29'?29:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
+     const detail={jxb_id:'CLASS',jsxx:globalThis.count==='29'?'private/新老师/教授':'private/老师/教授',sksj:globalThis.count==='29'?'周五':'周一',jxdd:globalThis.count==='29'?'新教室':'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:30};
+     if(globalThis.detailCount!==undefined)detail.yxzrs=globalThis.detailCount;
      const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):""" + json.dumps(inputs) + """;
      return {ok:true,status:200,text:async()=>data};
     }; true"""
@@ -231,6 +232,8 @@ def test_cycle():
     window.dashboard.page().runJavaScript("location.hash='#monitor'")
     settle()
     print('PASS historical seat reading retained after acknowledgement and dashboard refresh')
+    # Detail count supersedes a full list row even when the JSON types differ.
+    script("globalThis.count='30'; globalThis.detailCount=29; true")
     first_id = controller.alarm['eventId']
     previous_calls = len(controller.notifier.calls)
     window.dashboard.page().runJavaScript("document.getElementById('start').click()")
@@ -252,7 +255,8 @@ def test_cycle():
     # Interrupt the GUI after a completed sample, then recover through the
     # actual /api/session/check and /api/start handlers. The simulated
     # document remains in place so no school navigation is required.
-    script("globalThis.count='30'; true")
+    script("globalThis.count='30'; delete globalThis.detailCount; true")
+    print('PASS numeric JSON counts in list and detail each trigger verified availability')
     controller.start()
     controller.tick()
     wait(lambda: not controller.pending)

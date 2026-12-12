@@ -13,3 +13,15 @@ test('school full predicate requires capacity controls, while under-capacity is 
  assert.equal(c.displayState({...v,rlkz:'0'},{yxzrs:'30'},{jxbrl:'30'}),'unknown');
  assert.equal(c.displayState(v,{yxzrs:'?'},{jxbrl:'30'}),'unknown');
 });
+
+test('both JSON numbers and decimal strings support full and available readings',()=>{
+ const v={xxdm:'10248',xkkzrlsrlmxsfs:'0',rlkz:'1'};
+ for(const capacity of [30,'30']){
+  for(const n of [0,'0',29,'29'])assert.equal(c.displayState(v,{yxzrs:n},{jxbrl:capacity}),'numeric');
+  for(const n of [30,'30',31,'31'])assert.equal(c.displayState(v,{yxzrs:n},{jxbrl:capacity}),'full');
+ }
+ for(const invalid of [undefined,null,true,false,[],[30],{},'',-1,1.5,'29.0','29/30',NaN,Infinity,1000001]){
+  assert.equal(c.displayState(v,{yxzrs:invalid},{jxbrl:30}),'unknown');
+  assert.equal(c.displayState(v,{yxzrs:0},{jxbrl:invalid}),'unknown');
+ }
+});
