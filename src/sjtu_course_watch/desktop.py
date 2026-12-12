@@ -197,7 +197,8 @@ class DesktopWindow(QMainWindow):
         self.wait_started = 0
         self.extra_views = []
         self.exit_prompt = None
-        self.locale = "zh-CN"
+        from .startup_ui import read_locale
+        self.locale = read_locale(runtime)
         self.setWindowTitle("SJTU选课助手")
         self.setWindowIcon(QIcon(str(resource_directory() / 'web/app-icon.png')))
         self.resize(1280, 880)
@@ -228,6 +229,8 @@ class DesktopWindow(QMainWindow):
         self.dashboard.setPage(DashboardPage(self.ui_profile, self))
         self.tabs.addTab(self.dashboard, "SJTU选课助手")
         self.dashboard_url = QUrl(f"http://127.0.0.1:{port}/")
+        self.dashboard_generation = 0
+        self.dashboard_ready = False
         self.dashboard_retries = []
         self.dashboard_retry = QTimer(self)
         self.dashboard_retry.setSingleShot(True)
@@ -239,6 +242,7 @@ class DesktopWindow(QMainWindow):
         self.retry_action.triggered.connect(self.retry_dashboard)
         self.recovery_bar.hide()
         self.dashboard.page().renderProcessTerminated.connect(self.dashboard_interrupted)
+        self.dashboard.loadStarted.connect(self.dashboard_loading)
         self.dashboard.loadFinished.connect(self.dashboard_loaded)
         self.dashboard.setUrl(self.dashboard_url)
         self.school_profile = QWebEngineProfile(self)
@@ -277,7 +281,12 @@ class DesktopWindow(QMainWindow):
         self.peer.connect()
         self.tabs.currentChanged.connect(self.open_empty_school)
 
+    def dashboard_loading(self):
+        self.dashboard_generation += 1
+        self.dashboard_ready = False
+
     def dashboard_interrupted(self, *_):
+        self.dashboard_loading()
         # The local dashboard is independent of the school profile and native scheduler.
         if not self.ui_timer.isActive() or self.dashboard_retry.isActive():
             return
@@ -298,8 +307,23 @@ class DesktopWindow(QMainWindow):
         if not ok:
             self.dashboard_interrupted()
             return
-        self.dashboard_retry.stop()
-        self.recovery_bar.hide()
+        # A successful HTML load can still have missing scripts or styles.
+        generation = self.dashboard_generation
+
+        def checked(ready):
+            if generation != self.dashboard_generation or not self.ui_timer.isActive():
+                return
+            if ready is not True:
+                self.dashboard_interrupted()
+                return
+            self.dashboard_ready = True
+            self.dashboard_retry.stop()
+            self.recovery_bar.hide()
+            self.sync_shell()
+
+        self.dashboard.page().runJavaScript(
+            "!!(globalThis.sjtuDashboardReady && globalThis.SJTUI18n && globalThis.SJTU_MESSAGES?.en"
+            " && document.querySelector('link[rel=stylesheet]')?.sheet?.cssRules.length)", checked)
 
     def retry_dashboard(self):
         self.dashboard_retries.clear()
@@ -341,7 +365,13 @@ class DesktopWindow(QMainWindow):
 
     def sync_shell(self):
         self.update_toolbar()
+        if not self.dashboard_ready:
+            return
+        generation = self.dashboard_generation
+
         def update(value):
+            if generation != self.dashboard_generation:
+                return
             if isinstance(value, str):
                 try:
                     value = json.loads(value)
@@ -665,6 +695,7 @@ class DesktopWindow(QMainWindow):
             event.accept()
 
     def dispose_pages(self):
+        self.dashboard_loading()
         self.ui_timer.stop()
         self.dashboard_retry.stop()
         # Delete pages before their app-owned profile (Qt requires this ordering).

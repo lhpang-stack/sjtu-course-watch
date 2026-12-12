@@ -800,3 +800,4 @@ applyTheme();
 
 
 if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{updatePreferenceMenus();renderMonitorTimer();courseRenderKey=null;categoryRenderKey=null;monitorRenderKey=null;if(state)renderCatalog();});
+globalThis.sjtuDashboardReady=true;
