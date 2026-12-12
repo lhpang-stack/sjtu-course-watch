@@ -66,6 +66,7 @@ def test_cycle():
     document.querySelector('a[role=tab]').hidden=false;
     globalThis.fetch=async function(url) {
      globalThis.requestLog.push(url);
+     if(globalThis.unavailable)return {status:503,ok:false,headers:{get:key=>key==='Retry-After'?'725':null}};
      if(globalThis.redirected)return {type:'opaqueredirect',status:0,ok:false};
      const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
      const detail={jxb_id:'CLASS',jsxx:globalThis.count==='29'?'private/新老师/教授':'private/老师/教授',sksj:globalThis.count==='29'?'周五':'周一',jxdd:globalThis.count==='29'?'新教室':'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
@@ -243,7 +244,18 @@ def test_cycle():
     controller.tick()
     wait(lambda: not controller.pending)
     assert controller.observations['CLASS']['selection'] == 30
-    script("globalThis.redirected=true; requestLog.length=0; true")
+    script("globalThis.unavailable=true; requestLog.length=0; true")
+    controller.next_sample = controller.monotonic()
+    controller.tick()
+    wait(lambda: not controller.pending)
+    assert controller.running and controller.last_error['kind']=='network'
+    assert 715 < controller.state()['retryInSeconds'] <= 725
+    controller.tick()
+    wait(lambda: visible("document.getElementById('sampleState').textContent.includes('秒后继续')"))
+    script("requestLog.length===1")
+    print('PASS school Retry-After reaches the desktop countdown without another request')
+    # Advance the fixture to the next scheduled read.
+    script("globalThis.unavailable=false; globalThis.redirected=true; requestLog.length=0; true")
     controller.next_sample = controller.monotonic()
     controller.tick()
     wait(lambda: controller.session['status']=='expired')

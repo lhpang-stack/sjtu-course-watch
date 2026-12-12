@@ -47,7 +47,7 @@
           deadlineAt:Date.now()+(command.config.sampleTimeoutSeconds || 175)*1000-1000},
           {id:'native-desktop'}, answer => {
             const result = answer.ok ? answer.value : {observations:[],
-              errors:[{id:'*',kind:answer.kind || 'dom',message:answer.message}]};
+              errors:[{id:'*',kind:answer.kind || 'dom',message:answer.message,retryAfterSeconds:answer.retryAfterSeconds}]};
             send({...result,type:'sample_result',id:command.id,startedAt,
               finishedAt:Date.now()/1000}).catch(()=>{});
             if (current === command) current = null;

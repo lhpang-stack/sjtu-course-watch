@@ -565,6 +565,25 @@ class ProductTests(unittest.TestCase):
         self.assertFalse(self.controller.receive_progress(self.peer, message))
         self.assertEqual(self.controller.catalog.status, "partial")
 
+    def test_rate_limit_waits_for_longest_school_hint_and_preserves_interval(self):
+        self.start()
+        self.controller.config["intervalSeconds"] = 600
+        for kind, seconds, delay in (("network", 20, 600), ("rate_limit", 900, 900), ("network", "bad", 600)):
+            error = {"kind": kind, "message": "稍后重试", "retryAfterSeconds": seconds}
+            self.controller.receive_result(self.peer, self.message(errors=[error]))
+            self.assertEqual(self.controller.state()["retryInSeconds"], delay)
+            self.clock.advance(delay - 1)
+            self.controller.heartbeat(self.peer)
+            self.controller.tick()
+            self.assertIsNone(self.controller.pending)
+            self.clock.advance(1)
+            self.controller.tick()
+            self.assertIsNotNone(self.controller.pending)
+        self.clock.advance(181)
+        self.controller.heartbeat(self.peer)
+        self.controller.tick()
+        self.assertEqual(self.controller.state()["retryInSeconds"], 600)
+
     def test_timeout_retries_after_backoff_without_overlap(self):
         self.start()
         stale = self.message(observations=[self.observation()])

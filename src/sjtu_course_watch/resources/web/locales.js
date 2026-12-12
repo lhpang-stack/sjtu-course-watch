@@ -25,6 +25,8 @@ globalThis.SJTU_MESSAGES={
     "本轮监测已结束": "Monitoring ended",
     "查看提醒时的教学班": "Classes at the time of the alert",
     "仅供回查，当前余位请以学校页面为准。": "Historical readings. Check the school page for current availability.",
+    "学校提示查询过于频繁，已停止本轮请求。": "The university has rate-limited queries. This round has stopped.",
+    "网站提示查询过于频繁。请在监测页查看提示，程序会降低频率。": "The university has rate-limited queries. Check the monitor for details. Queries will slow down.",
     "学校系统暂不可用，请稍后重新检查。": "The university system is temporarily unavailable. Check again later.",
     "管理学校连接": "Manage connection",
     "停止监测": "Stop monitoring",

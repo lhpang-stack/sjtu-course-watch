@@ -349,7 +349,7 @@ async function readBatch(tabId, config, sample) {
   sample.operation = {tabId, opId, deadlineAt: sample.readerDeadlineAt};
   try {
     const result = await duringSample(() => chrome.tabs.sendMessage(tabId, {type: 'watch_scan', role, config, opId, deadlineAt: sample.readerDeadlineAt}), sample);
-    if (!result?.ok) throw failure(result?.kind || 'dom', result?.message || '未获得完整课程读数。');
+    if (!result?.ok) throw Object.assign(failure(result?.kind || 'dom', result?.message || '未获得完整课程读数。'), {retryAfterSeconds: result?.retryAfterSeconds});
     return result.value;
   } catch (error) {
     chrome.tabs.sendMessage(tabId, {type: 'watch_abort', opId}).catch(() => {});
@@ -423,7 +423,7 @@ async function runSample(message, sourceSocket) {
     if (sample.config?.mode === 'availability') identitySweepFinished = true;
     if(error.kind==='auth')response.workPage={state:'login'};
     if (!sample.cancelled) lastError = error.message;
-    response.errors.push({id: '*', kind: error.kind || 'dom', message: String(error.message).slice(0, 250)});
+    response.errors.push({id: '*', kind: error.kind || 'dom', message: String(error.message).slice(0, 250), retryAfterSeconds: error.retryAfterSeconds});
   } finally {
     response.finishedAt = Date.now() / 1000;
     if (!response.context && sample.context) response.context = sample.context;

@@ -43,3 +43,13 @@ test('manual redirects pause for sign-in checks without following or reading the
   assert.equal(calls,1);
  }
 });
+
+test('school retries accept delta seconds and HTTP dates without returning header text',async()=>{
+ for(const status of [429,503]){
+  for(const [value,expected] of [[' 600 ',600],['-1',undefined],['private',undefined],[new Date(Date.now()+120000).toUTCString(),120]]){
+   const fetcher=async()=>({status,headers:{get:key=>key==='Retry-After'?value:null}});
+   await assert.rejects(request('list',{}, {fetcher}),e=>e.kind===(status===429?'rate_limit':'network')&&
+    (expected===120?[119,120].includes(e.retryAfterSeconds):e.retryAfterSeconds===expected)&&!e.message.includes('private'));
+  }
+ }
+});

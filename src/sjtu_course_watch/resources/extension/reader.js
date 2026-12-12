@@ -897,7 +897,7 @@
     const operation = {id: message.opId, cancelled: false, managed: true, deadlineAt: Number.isFinite(message.deadlineAt) ? message.deadlineAt : Date.now()};
     activeOperation = operation;
     (message.config.mode==='session'?checkSession(operation):scanResponses(operation, message.config))
-      .then(value => reply({ok: true, value}), error => reply({ok: false, kind: error.kind || 'dom', message: String(error.message).slice(0, 250)}))
+      .then(value => reply({ok: true, value}), error => reply({ok: false, kind: error.kind || 'dom', message: String(error.message).slice(0, 250), retryAfterSeconds: error.retryAfterSeconds}))
       .finally(() => { operation.finished = true; if (activeOperation === operation) activeOperation = null; for (const wake of wakeups) wake(); })
       .catch(() => {}); // A page or extension reload may close the reply port.
     return true;

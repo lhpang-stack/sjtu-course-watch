@@ -515,6 +515,19 @@ class ProductController(Controller):
         self._alert("availability", "目标教学班出现未满名额", message, details=event)
         self.alarm["courses"] = copy.deepcopy(courses)
 
+    def _retry_delay(self, errors=(), *, timeout=False):
+        interval = 1 if self.activity == "catalog" else self.config["intervalSeconds"]
+        if not self.failures:
+            return interval
+        backoff = (15 * 2 ** min(self.failures, 4) if timeout else
+                   max(15, interval) * 2 ** min(self.failures - 1, 4))
+        delay = max(interval, min(300, backoff))
+        for error in errors:
+            seconds = error.get("retryAfterSeconds")
+            if error.get("kind") in ("network", "rate_limit") and type(seconds) is int and 0 < seconds <= 2**53 - 1:
+                delay = max(delay, seconds)
+        return delay
+
     def _receive(self, peer, message, final=False):
         with self.lock:
             if not self._matching_cycle(peer, message) or self.activity not in {"catalog", "monitor", "session"}:
@@ -530,7 +543,7 @@ class ProductController(Controller):
                 else:
                     self._cancel_pending("timeout", "failed")
                 self._failure("network", "收到超过本轮时限的旧数据，已丢弃；将重新读取。")
-                self.next_sample = self.monotonic() + min(300, 15 * 2 ** min(self.failures, 4))
+                self.next_sample = self.monotonic() + self._retry_delay(timeout=True)
                 return False
             errors = self._errors(message)
             if (final and any(e.get("kind") == "outside_period" for e in errors)
@@ -609,10 +622,7 @@ class ProductController(Controller):
                 self.activity = "idle"
                 self._event({"kind": "catalog_complete", "title": "个人课程目录已就绪",
                              "message": f"已读取 {len(self.catalog.categories)} 个类别、{len(self.catalog.courses)} 个教学班。"})
-            delay = 1 if self.activity == "catalog" else self.config["intervalSeconds"]
-            if self.failures:
-                delay = min(300, max(15, delay) * 2 ** min(self.failures - 1, 4))
-            self.next_sample = self.monotonic() + delay
+            self.next_sample = self.monotonic() + self._retry_delay(all_errors)
             return True
 
     def receive_progress(self, peer, message):
@@ -707,7 +717,7 @@ class ProductController(Controller):
                     else:
                         self._cancel_pending("timeout", "failed")
                     self._failure("network", self.catalog.error if was_catalog else "本轮页面读取超时，将降低频率重试；未读取的数据不会视为未满。")
-                    self.next_sample = now + min(300, 15 * 2 ** min(self.failures, 4))
+                    self.next_sample = now + self._retry_delay(timeout=True)
                 return
             if now < self.next_sample:
                 return

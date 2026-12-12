@@ -21,7 +21,16 @@
       if (response.type === 'opaqueredirect' || [301, 302, 303, 307, 308].includes(response.status))
         throw failure('auth', '学校查询发生跳转，请检查学校登录状态后再继续。');
       if (response.status === 401 || response.status === 403) throw failure('auth', '学校拒绝了查询，请检查登录状态与访问权限。');
-      if (response.status === 429) throw failure('rate_limit', '学校提示查询过于频繁，已停止本轮请求。');
+      if (response.status === 429 || response.status === 503) {
+        const error = response.status === 429
+          ? failure('rate_limit', '学校提示查询过于频繁，已停止本轮请求。')
+          : failure('network', '学校系统暂不可用，请稍后重新检查。');
+        const header = response.headers?.get?.('Retry-After')?.trim() || '';
+        const seconds = /^\d+$/.test(header) ? Number(header) :
+          /GMT$/i.test(header) ? Math.ceil((Date.parse(header) - Date.now()) / 1000) : 0;
+        if (Number.isSafeInteger(seconds) && seconds > 0) error.retryAfterSeconds = seconds;
+        throw error;
+      }
       if (!response.ok) throw failure('network', `学校查询返回 HTTP ${response.status}，本轮未读取的数据不会记为空。`);
       const raw = await response.text();
       if (controller.signal.aborted) throw failure(signal?.aborted ? 'busy' : 'network', '查询已取消或超时。');
