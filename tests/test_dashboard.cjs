@@ -484,6 +484,41 @@ test('queue preserves addition order and same-account browser reload restores dr
  const restored=await harness(store,initial);assert.equal(restored.run("resolvedRows().map(r=>r.id).join(',')"),'c,a');assert.equal(restored.requests.some(r=>r.method==='POST'),false);
  const other={...initial,catalog:{...catalog(),context:{key:'other-account'}}};const changed=await harness(store,other);assert.equal(changed.run('resolvedRows().length'),0);
 });
+test('partial catalog never discards a cached queue or its order',async()=>{
+ const store={},initial={...baseState(),running:false,activity:'idle'};
+ const h=await harness(store,initial);
+ h.get('courses').children[2].children[0].onclick();h.get('courses').children[0].children[0].onclick();
+ const saved=store['sjtu-monitor-queue'];
+ const subset={...catalog(),status:'partial',courses:catalog().courses.slice(0,1)};
+ await h.render({active:false},{catalog:subset});
+ assert.equal(store['sjtu-monitor-queue'],saved);
+ const restored=await harness(store,{...initial,catalog:subset});
+ assert.equal(restored.get('start').disabled,true);
+ assert.equal(store['sjtu-monitor-queue'],saved);
+ await restored.render({active:false},{catalog:catalog()});
+ assert.equal(restored.run("resolvedRows().map(r=>r.id).join(',')"),'c,a');
+});
+test('failed local storage is visible and recovers after a successful save',async()=>{
+ const h=await harness({},{...baseState(),running:false,activity:'idle'});
+ h.run("const saveDraftItem=localStorage.setItem;localStorage.setItem=()=>{throw Error('quota')}");
+ h.get('courses').children[0].children[0].onclick();
+ assert.equal(h.get('draftError').hidden,false);
+ assert.match(h.get('draftError').textContent,/无法保存/);
+ h.run('localStorage.setItem=saveDraftItem');await h.tick();
+ assert.equal(h.get('draftError').hidden,true);
+ assert.equal(h.run("JSON.parse(localStorage.getItem('sjtu-monitor-queue')).classIds[0]"),'a');
+});
+test('server confirmation preserves selection order and does not overwrite newer draft edits on refresh',async()=>{
+ const store={},initial={...baseState(),running:false,activity:'idle'};
+ const h=await harness(store,initial);
+ h.get('courses').children[2].children[0].onclick();h.get('courses').children[0].children[0].onclick();
+ await h.render({active:false},{targets:{classIds:['c','a'],categoryIds:[],resolvedCount:2}});
+ assert.equal(h.run("resolvedRows().map(r=>r.id).join(',')"),'c,a');
+ h.get('courses').children[1].children[0].onclick();
+ await h.render({active:false},{activity:'catalog',catalog:{...catalog(),status:'syncing'}});
+ await h.render({active:false},{activity:'idle',catalog:{...catalog(),courses:catalog().courses.slice(0,2)},targets:{classIds:['a'],categoryIds:[],resolvedCount:1}});
+ assert.equal(h.run("resolvedRows().map(r=>r.id).join(',')"),'a,b');
+});
 test('empty categories stay hidden and category cards do not contain class counts',async()=>{
  const h=await harness(),c=catalog();c.categories.push({id:'empty',label:'空类别',complete:true});await h.render({active:false},{catalog:c,running:false,activity:'idle'});assert.equal(h.get('categories').children.length,3);assert.equal(h.get('categories').children[0].children[1].children.length,0);
 });
@@ -526,6 +561,8 @@ test('identity strip and reuse process show live backend state',async()=>{
  assert.equal(h.get('accountBadge').textContent,'123*****789');
  assert.equal(h.get('termBadge').textContent,'2026-2027-1');assert.equal(h.get('roundBadge').textContent,'第三轮');
  assert.match(h.get('processDetail').textContent,/正在更新课程仓库/);assert.match(h.get('catalogNotice').textContent,/正在更新课程列表/);
+ assert.match(h.get('catalogNotice').textContent,/128 个教学班/);
+ assert.match(h.get('processDetail').textContent,/128 个教学班/);
 });
 test('page navigation preserves selected classes, alarm and performs no mutations',async()=>{
  const h=await harness();await h.render(alert(),{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});

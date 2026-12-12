@@ -31,6 +31,18 @@ class RefreshTests(unittest.TestCase):
         self.assertIn(row(2)['id'],self.c.courses)
         self.assertFalse(self.c.categories['tab-b']['complete'])
 
+    def test_class_can_move_between_categories_without_losing_reusable_details(self):
+        self.c.begin_refresh()
+        self.c.merge({"categories": CATEGORIES, "completedCategoryIds": ["tab-a"]}, 1001)
+        self.assertIn(row()["id"], self.c.courses)
+        moved = self.reuse(row(categories=["tab-b"]))
+        self.c.merge({"categories": CATEGORIES, "courses": [moved],
+                      "completedCategoryIds": ["tab-a","tab-b"], "complete": True}, 1002)
+        item = self.c.courses[row()["id"]]
+        self.assertEqual(item["categoryIds"], ["tab-b"])
+        self.assertEqual(item["teachers"], "张老师")
+        self.assertEqual(set(item["queryRefs"]), {"tab-b"})
+
     def test_bad_reuse_identity_is_atomic(self):
         self.c.begin_refresh();before=self.c.snapshot()
         bad=self.reuse(row());bad['className']='changed'

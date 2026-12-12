@@ -91,9 +91,26 @@ function catalogReady(){return state?.catalog?.status==='complete'&&(state.catal
 function editable(){return catalogReady()&&!busy();}
 function targetPayload(){return {categoryIds:[...chosenCategories],classIds:[...chosenClasses]};}
 function selected(row){return chosenClasses.has(row.id)||(row.categoryIds||[]).some(id=>chosenCategories.has(id));}
-function resolvedRows(){const rows=(state?.catalog?.courses||[]).filter(selected),byId=new Map(rows.map(row=>[row.id,row]));queueOrder=queueOrder.filter(id=>byId.has(id));const known=new Set(queueOrder);for(const row of rows)if(!known.has(row.id)){queueOrder.push(row.id);known.add(row.id);}return queueOrder.map(id=>byId.get(id));}
-function persistQueue(){const context=state?.catalog?.context?.key;if(!context)return;try{const saved=JSON.stringify({context,...targetPayload(),order:queueOrder});if(saved!==lastStoredQueue){localStorage.setItem('sjtu-monitor-queue',saved);lastStoredQueue=saved;}}catch{}}
-function queueChanged(){renderCatalog();persistQueue();}
+function resolvedRows(){
+ const rows=(state?.catalog?.courses||[]).filter(selected),byId=new Map(rows.map(row=>[row.id,row]));
+ if(state?.catalog?.status==='complete')queueOrder=queueOrder.filter(id=>byId.has(id));
+ const known=new Set(queueOrder);
+ for(const row of rows)if(!known.has(row.id)){queueOrder.push(row.id);known.add(row.id);}
+ return queueOrder.map(id=>byId.get(id)).filter(Boolean);
+}
+function persistQueue(){
+ const context=state?.catalog?.context?.key;
+ if(!context||state.catalog.status!=='complete')return;
+ try{
+  const saved=JSON.stringify({context,...targetPayload(),order:queueOrder});
+  if(saved!==lastStoredQueue){localStorage.setItem('sjtu-monitor-queue',saved);lastStoredQueue=saved;}
+  $('draftError').hidden=true;
+ }catch{
+  $('draftError').textContent='队列草稿无法保存，退出应用后可能丢失。';
+  $('draftError').hidden=false;
+ }
+}
+function queueChanged(){draftEdited=true;renderCatalog();persistQueue();}
 function removeQueuedRow(row){
  for(const categoryId of row.categoryIds||[]){if(!chosenCategories.has(categoryId))continue;chosenCategories.delete(categoryId);for(const other of state.catalog.courses)if(other.id!==row.id&&(other.categoryIds||[]).includes(categoryId))chosenClasses.add(other.id);}
  chosenClasses.delete(row.id);
@@ -101,15 +118,39 @@ function removeQueuedRow(row){
 function selectCategory(id,checked){if(!editable())return;const rows=(state.catalog.courses||[]).filter(row=>(row.categoryIds||[]).includes(id));if(checked)chosenCategories.add(id);else for(const row of rows)removeQueuedRow(row);queueChanged();}
 
 function clearDraft(){chosenCategories.clear();chosenClasses.clear();queueOrder=[];categoryRenderKey=null;courseRenderKey=null;monitorRenderKey=null;}
+let draftEdited=false;
+function queueKey(targets){
+ return JSON.stringify([...(targets.categoryIds||[])].sort())+'|'+JSON.stringify([...(targets.classIds||[])].sort());
+}
 function syncDraft(s){
- const targets=s.targets||{},key=JSON.stringify([...(targets.categoryIds||[])].sort())+'|'+JSON.stringify([...(targets.classIds||[])].sort()),context=s.catalog?.context?.key||null;
- if(key!==lastTargetsKey||context!==lastContextKey){
-  const first=lastContextKey===null;clearDraft();let restored=targets;
-  if(first&&context&&!s.running&&s.activity==='idle'&&!s.alarm?.active){try{const cached=JSON.parse(localStorage.getItem('sjtu-monitor-queue')||'null');if(cached?.context===context&&Array.isArray(cached.categoryIds)&&Array.isArray(cached.classIds)){restored=cached;queueOrder=Array.isArray(cached.order)?[...new Set(cached.order)]:[];}}catch{}}
-  for(const id of restored.categoryIds||[])chosenCategories.add(id);for(const id of restored.classIds||[])chosenClasses.add(id);lastTargetsKey=key;lastContextKey=context;
+ const targets=s.targets||{},key=queueKey(targets),context=s.catalog?.context?.key||null;
+ const changed=context!==lastContextKey,initial=lastTargetsKey===null;
+ const confirmed=key===queueKey(targetPayload());
+ if(changed||initial){
+  clearDraft();draftEdited=false;lastStoredQueue=null;$('draftError').hidden=true;
+  let restored=targets;
+  if(initial&&context&&!s.running&&s.activity==='idle'&&!s.alarm?.active){
+   try{
+    const cached=JSON.parse(localStorage.getItem('sjtu-monitor-queue')||'null');
+    if(cached?.context===context&&Array.isArray(cached.categoryIds)&&Array.isArray(cached.classIds)){
+     restored=cached;queueOrder=Array.isArray(cached.order)?[...new Set(cached.order)]:[];
+     draftEdited=queueKey(cached)!==key;
+    }
+   }catch{}
+  }
+  for(const id of restored.categoryIds||[])chosenCategories.add(id);
+  for(const id of restored.classIds||[])chosenClasses.add(id);
+ }else if(confirmed){
+  draftEdited=false;
+ }else if((key!==lastTargetsKey&&!draftEdited)||s.running||s.activity==='alert'){
+  // An active run always displays the actual monitored targets.
+  chosenCategories.clear();chosenClasses.clear();draftEdited=false;
+  for(const id of targets.categoryIds||[])chosenCategories.add(id);
+  for(const id of targets.classIds||[])chosenClasses.add(id);
  }
- // A refreshed directory may remove classes while retaining the same account.
- const cats=new Set((s.catalog?.categories||[]).map(c=>c.id)),classes=new Set((s.catalog?.courses||[]).map(c=>c.id));
+ lastTargetsKey=key;lastContextKey=context;
+ if(s.catalog?.status!=='complete')return;
+ const cats=new Set((s.catalog.categories||[]).map(c=>c.id)),classes=new Set((s.catalog.courses||[]).map(c=>c.id));
  for(const id of chosenCategories)if(!cats.has(id))chosenCategories.delete(id);
  for(const id of chosenClasses)if(!classes.has(id))chosenClasses.delete(id);
  resolvedRows();persistQueue();
@@ -228,6 +269,9 @@ function renderMonitorTargets(){
  const key=JSON.stringify([needsSchoolCheck(state),rows.map(row=>[row.id,row.code,row.name,row.teachers,row.schedule]),canEdit]);
  $('queueCount').textContent=rows.length+' 个教学班';
  $('queueHint').textContent=state?.running?'监测期间队列已锁定，停止后可调整。':state?.alarm?.active?'确认提醒后保留队列，可继续调整。':'';
+ if(rows.length&&!catalogReady()&&!state?.alarm?.active){
+  $('queueHint').textContent=state?.activity==='catalog'?'正在核对队列，完整更新后才会移除已下架的教学班。':'队列草稿已保留。请完整更新课程列表后再开始监测。';
+ }
  $('queueHint').hidden=!$('queueHint').textContent;
  if(key===monitorRenderKey)return;monitorRenderKey=key;const scroller=$('monitorTargets'),scroll=scroller.scrollTop||0;scroller.replaceChildren();
  if(!rows.length)text(scroller,'p',needsSchoolCheck(state)?'确认选课开放并更新课程后，即可添加教学班。':'当前监测队列为空，请从下方选择课程类别或教学班。','emptyState');
@@ -377,10 +421,12 @@ function render(s){
  setProcessState(processState(s,ready),$('status').textContent);
  const scan=s.pending?.scanStatus;
  const reading=s.activity==='catalog',catalogError=typeof s.catalog?.error==='string'?s.catalog.error:s.catalog?.error?.message;
+ const progress=s.catalogProgress;
+ const processed=progress?(progress.reused||0)+(progress.fetched||0):(s.pending?.accepted_rows||0);
  $('catalogNotice').hidden=!reading&&!catalogError;
- $('catalogNotice').textContent=catalogError||('正在更新课程列表 · 已读取 '+(s.catalog?.courses?.length||0)+' 个教学班 · '+(scanSteps[scan?.step]||'正在整理'));
+ $('catalogNotice').textContent=catalogError||('正在更新课程列表 · 已读取 '+processed+' 个教学班 · '+(scanSteps[scan?.step]||'正在整理'));
  $('actionStatus').hidden=reading||!!catalogError;
- $('processDetail').textContent=s.activity==='catalog'?'正在更新课程仓库 · 已整理 '+(s.catalog?.courses?.length||0)+' 个教学班':s.running&&!s.lastError?'持续监测 '+(s.targets?.resolvedCount||0)+' 个目标，发现名额后提醒。':$('statusDetail').textContent;
+ $('processDetail').textContent=s.activity==='catalog'?'正在更新课程仓库 · 已整理 '+processed+' 个教学班':s.running&&!s.lastError?'持续监测 '+(s.targets?.resolvedCount||0)+' 个目标，发现名额后提醒。':$('statusDetail').textContent;
  $('storageError').hidden=!s.storageError;$('storageError').textContent=s.storageError||'';
  $('last').textContent=time(s.lastSuccess);$('cadence').textContent=s.lastCycle?'最近一轮耗时 '+Math.round(s.lastCycle.durationSeconds||0)+' 秒':'等待首轮完成';
  $('token').value=s.token||'';$('extensionPath').value=s.extensionPath||'';$('selectionLink').href=s.config?.selectionUrl||'https://i.sjtu.edu.cn/';if(!intervalDirty&&document.activeElement!==$('interval'))$('interval').value=s.config?.intervalSeconds??5;

@@ -191,18 +191,6 @@ class Catalog:
             if key not in categories:
                 raise ValueError("完成标记引用了未知分类")
             categories[key]["complete"] = True
-            if refresh_seen is not None:
-                seen = refresh_seen.get(key, set())
-                for cid, old in list(courses.items()):
-                    if key in old["categoryIds"] and cid not in seen:
-                        updated = copy.deepcopy(old)
-                        updated["categoryIds"] = [k for k in old["categoryIds"] if k != key]
-                        updated["categoryLabels"] = [categories[k]["label"] for k in updated["categoryIds"]]
-                        updated.get("queryRefs", {}).pop(key, None)
-                        if updated["categoryIds"]:
-                            courses[cid] = updated
-                        else:
-                            del courses[cid]
         if len(categories) > MAX_CATEGORIES or len(courses) > MAX_COURSES:
             raise ValueError("目录超过本轮软件支持的安全上限")
         complete = batch.get("complete") is True
@@ -211,7 +199,10 @@ class Catalog:
             categories = {k: v for k, v in categories.items() if k in current_ids}
             retained = {}
             for cid, old in courses.items():
-                members = [k for k in old["categoryIds"] if k in current_ids]
+                # A class can disappear from A and reappear in B later in
+                # the same refresh. Prune memberships only after the full sweep.
+                members = [k for k in old["categoryIds"]
+                           if k in current_ids and cid in refresh_seen.get(k, ())]
                 if members:
                     updated = copy.deepcopy(old)
                     updated.update(categoryIds=members, categoryLabels=[categories[k]["label"] for k in members])
@@ -237,6 +228,10 @@ class Catalog:
     def resolve(self, value):
         if self.status != "complete":
             raise ValueError("请先完整读取个人课程目录，再选择监测对象")
+        return self.resolve_draft(value)
+
+    def resolve_draft(self, value):
+        """Recover saved selections only. A partial catalog cannot arm a monitor."""
         if not isinstance(value, dict) or set(value) != {"categoryIds", "classIds"}:
             raise ValueError("监测对象只接受类别和教学班勾选列表")
         categories, classes = ids(value["categoryIds"], MAX_CATEGORIES), ids(value["classIds"])

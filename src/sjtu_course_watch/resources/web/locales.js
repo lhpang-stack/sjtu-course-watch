@@ -1,6 +1,10 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "正在核对队列，完整更新后才会移除已下架的教学班。": "Checking your queue. Classes no longer offered will be removed after the full update.",
+    "队列草稿已保留。请完整更新课程列表后再开始监测。": "Your draft is saved. Finish updating the course list before monitoring.",
+    "队列草稿无法保存，退出应用后可能丢失。": "Queue draft could not be saved. Changes may be lost when you quit.",
+    "未确认所有课程批次，已保留队列，请重新更新课程列表。": "Some catalog batches are unconfirmed. Your queue is saved. Refresh the catalog again.",
     "人数为提醒触发时的记录。请在学校页面确认余位并自行选课。": "Counts were recorded when the alert fired. Check availability and enroll on the university portal.",
     "目录快照": "Catalog snapshot",
     "监测读数": "Monitoring",
@@ -470,6 +474,10 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "正在核对队列，完整更新后才会移除已下架的教学班。": "Vérification de la file. Les groupes retirés seront supprimés après la mise à jour complète.",
+    "队列草稿已保留。请完整更新课程列表后再开始监测。": "La file est conservée. Terminez la mise à jour avant de lancer la surveillance.",
+    "队列草稿无法保存，退出应用后可能丢失。": "La file n’a pas pu être enregistrée. Les modifications risquent d’être perdues à la fermeture.",
+    "未确认所有课程批次，已保留队列，请重新更新课程列表。": "Catalogue incomplet. La file est conservée. Relancez la mise à jour.",
     "人数为提醒触发时的记录。请在学校页面确认余位并自行选课。": "Effectifs au moment de l’alerte. Vérifiez les places et inscrivez-vous sur le portail universitaire.",
     "目录快照": "Catalogue enregistré",
     "监测读数": "Suivi",

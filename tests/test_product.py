@@ -527,6 +527,60 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(self.controller.targets["classIds"], [row()["id"]])
         self.assertEqual(self.controller.targets["resolvedCount"], 1)
 
+    def test_interrupted_catalog_preserves_draft_across_restart_without_trusting_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            c = ProductController(runtime=temp, notifier=SilentNotifier())
+            c.connect(self.peer, "a"*32, BRIDGE_PROTOCOL)
+            c.catalog.context = CONTEXT
+            c.catalog.merge(directory(), 1000)
+            c.set_targets({"categoryIds": ["tab-b"], "classIds": [row()["id"]]})
+            c.sync_catalog()
+            c.tick()
+            c.receive_progress(self.peer, {"id": c.pending["id"], "context": CONTEXT,
+                "catalog": {**directory([], False), "completedCategoryIds": ["tab-a"]}})
+            c.cancel_catalog()
+            c.close()
+            c = ProductController(runtime=temp, notifier=SilentNotifier())
+            try:
+                self.assertEqual(c.catalog.status, "partial")
+                self.assertEqual(c.targets["classIds"], [row()["id"]])
+                self.assertEqual(c.targets["resolvedCount"], 2)
+                self.assertEqual(c.selected_ids, set())
+                self.assertEqual(c.session["status"], "unknown")
+                peer = Peer()
+                c.connect(peer, "a"*32, BRIDGE_PROTOCOL)
+                c.session["status"] = "valid"
+                with self.assertRaises(ValueError):
+                    c.start()
+                c.sync_catalog()
+                c.tick()
+                c.receive_result(peer, {"id": c.pending["id"], "context": CONTEXT,
+                    "catalog": directory([row(2, ["tab-b"])]), "completionReason": "complete"})
+                self.assertEqual(c.targets["classIds"], [])
+                self.assertEqual(c.selected_ids, {row(2)["id"]})
+                self.assertFalse(c.running)
+            finally:
+                c.close()
+
+    def test_unconfirmed_completion_cannot_prune_or_become_ready(self):
+        for override in ({"errors": [{"kind": "network", "message": "断开"}]},
+                         {"scope": {"partial": True}}, {"completionReason": "budget"}, None):
+            with self.subTest(override=override):
+                self.controller.stop()
+                self.sync()
+                self.controller.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
+                self.controller.sync_catalog()
+                self.controller.tick()
+                message = self.message(catalog=directory([]), **(override or {}))
+                if override is None:
+                    self.controller.receive_progress(self.peer, message)
+                else:
+                    self.controller.receive_result(self.peer, message)
+                self.assertNotEqual(self.controller.catalog.status, "complete")
+                self.assertIn(row()["id"], self.controller.catalog.courses)
+                self.assertEqual(self.controller.targets["resolvedCount"], 1)
+                self.controller.stop()
+
     def test_saved_queue_restores_without_starting_or_trusting_login(self):
         with tempfile.TemporaryDirectory() as temp:
             c = ProductController(runtime=temp, notifier=SilentNotifier())

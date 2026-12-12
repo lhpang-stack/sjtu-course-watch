@@ -44,11 +44,13 @@ class ProductController(Controller):
                 self.catalog = Catalog()
                 self.catalog.error = "上次目录未能完整恢复，请重新读取。"
 
-        if self.runtime and self.catalog.status == "complete":
+        if self.runtime and self.catalog.context and self.catalog.status in {"complete", "partial"}:
             try:
                 saved = json.loads((self.runtime / "targets.json").read_text(encoding="utf-8"))
                 if saved.get("contextKey") == (self.catalog.context or {}).get("key"):
-                    self.targets, self.selected_ids = self.catalog.resolve(saved["targets"])
+                    self.targets, recovered = self.catalog.resolve_draft(saved["targets"])
+                    if self.catalog.status == "complete":
+                        self.selected_ids = recovered
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 pass
 
@@ -492,6 +494,13 @@ class ProductController(Controller):
                     raise ValueError("页面数据缺少账号上下文，本批数据未采用")
                 if "context" in message and not self._accept_context(message["context"]):
                     return True
+                batch = message.get("catalog")
+                if isinstance(batch, dict) and batch.get("complete") is True:
+                    scope = message.get("scope", {})
+                    if (not final or errors or self.pending["errors"] or message.get("observations")
+                            or message.get("completionReason", "complete") != "complete"
+                            or not isinstance(scope, dict) or scope.get("partial")):
+                        raise ValueError("未确认所有课程批次，已保留队列，请重新更新课程列表。")
                 count = self._accept_catalog(message)
                 courses = [] if errors else self._accept_observations(message.get("observations", []))
                 if count or message.get("observations"):
