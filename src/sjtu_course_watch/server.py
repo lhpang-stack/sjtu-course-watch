@@ -31,6 +31,8 @@ from .platform_paths import resource_directory
 
 ROOT = resource_directory()
 MAX_BODY = 1_048_576
+# A full queue can contain 10,000 opaque 128-character IDs plus categories.
+MAX_TARGET_BODY = 2 * MAX_BODY
 MAX_FRAME = 1_048_576
 MAX_OBSERVATIONS = 10_000
 BRIDGE_PROTOCOL = PROTOCOL
@@ -1199,7 +1201,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get("Transfer-Encoding") or length < 0 or length > MAX_BODY:
+            limit = MAX_TARGET_BODY if self.path == "/api/targets" else MAX_BODY
+            if self.headers.get("Transfer-Encoding") or length < 0 or length > limit:
                 raise ValueError("invalid body size")
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 raise ValueError("application/json required")

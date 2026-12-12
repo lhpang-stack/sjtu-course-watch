@@ -893,6 +893,30 @@ class ProductHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/targets", {"categoryIds": ["unknown"], "classIds": []})[0], 400)
         self.assertEqual(self.request("POST", "/api/catalog/sync")[0], 400)
 
+    def test_full_queue_with_long_ids_reaches_reader(self):
+        client = self.websocket()
+        self.assertTrue(client.hello(self.controller.token)[1]["compatible"])
+        catalog = self.controller.catalog
+        catalog.context = CONTEXT
+        ids = [f"C{i:0127d}" for i in range(10000)]
+        catalog.merge(directory([dict(row(i), id=key) for i, key in enumerate(ids)]), time.time())
+        self.controller.session["status"] = "valid"
+        payload = {"categoryIds": [], "classIds": ids}
+        self.assertGreater(len(json.dumps(payload)), test_server.MAX_BODY)
+        self.assertEqual(self.request("POST", "/api/targets", payload)[0], 200)
+        for path, limit in (("/api/targets", test_server.MAX_BODY * 2), ("/api/config", test_server.MAX_BODY)):
+            self.assertEqual(self.request("POST", path, headers={"Content-Length": str(limit + 1)})[0], 400)
+        self.assertEqual(self.request("POST", "/api/start")[0], 200)
+        # Drain the multi-megabyte command concurrently, as a real peer does.
+        sender = threading.Thread(target=self.controller.tick, daemon=True)
+        sender.start()
+        config = json.loads(client.receive()[1])["config"]
+        sender.join(timeout=3)
+        self.assertFalse(sender.is_alive())
+        self.assertEqual(config["targets"], payload)
+        self.assertEqual([item["id"] for item in config["targetCourses"]], ids)
+        self.assertEqual(set(config["targetCourses"][0]), {"id", "code", "categoryIds"})
+
     def test_wire_catalog_selection_observation_acknowledgement(self):
         client = self.websocket()
         self.assertTrue(client.hello(self.controller.token)[1]["compatible"])

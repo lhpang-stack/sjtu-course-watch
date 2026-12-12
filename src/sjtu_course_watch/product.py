@@ -729,9 +729,10 @@ class ProductController(Controller):
             config["monitorRunId"] = self.monitor_run_id
             config["sweepEpoch"] = self.sweep_epoch
             config["targets"] = {key: self.targets[key] for key in ("categoryIds", "classIds")}
-            config["targetCourses"] = [{key: self.catalog.courses[cid][key] for key in ("id", "code", "categoryIds", "queryRefs")}
+            selected_categories = set(self.targets["categoryIds"])
+            config["targetCourses"] = [{key: self.catalog.courses[cid][key] for key in ("id", "code", "categoryIds")}
                                        for cid in self.targets["classIds"]
-                                       if not set(self.catalog.courses[cid]["categoryIds"]) & set(self.targets["categoryIds"])]
+                                       if selected_categories.isdisjoint(self.catalog.courses[cid]["categoryIds"])]
         return copy.deepcopy(config)
 
     def _peer_unavailable(self, peer, now):
