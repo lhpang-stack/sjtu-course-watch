@@ -153,12 +153,25 @@ class Catalog:
         # Copy the index, not every nested course. Incoming records are normalized
         # into new objects; retained records are never mutated before commit.
         courses = self.courses.copy()
+        declared = {}
         for item in incoming:
             if not isinstance(item, dict):
                 raise ValueError("课程分类格式无效")
             key, label = text(item.get("id"), 500, True), text(item.get("label"), 150, True)
+            if key in declared:
+                raise ValueError("课程类别重复，请重新更新课程列表。")
+            declared[key] = label
             categories[key] = {"id": key, "label": label, "complete": categories.get(key, {}).get("complete", False)}
         refresh_seen = copy.deepcopy(self.refresh_seen)
+        if refresh_seen is not None:
+            # Every reader batch advertises the entire sweep, including empty
+            # categories. A fresh sweep may remove a category, a late batch cannot.
+            if refresh_seen:
+                expected = {key: self.categories[key]["label"] for key in refresh_seen}
+                if declared != expected:
+                    raise ValueError("更新期间课程类别发生变化，已保留队列。请重新更新课程列表。")
+            else:
+                refresh_seen = {key: set() for key in declared}
         for value in incoming_courses:
             if not isinstance(value, dict):
                 raise ValueError("教学班格式无效")
@@ -173,7 +186,9 @@ class Catalog:
             item = course(value)
             if refresh_seen is not None:
                 for category_id in item["categoryIds"]:
-                    refresh_seen.setdefault(category_id, set()).add(item["id"])
+                    if category_id not in refresh_seen:
+                        raise ValueError("教学班不属于本轮课程类别，请重新更新课程列表。")
+                    refresh_seen[category_id].add(item["id"])
             if not set(item["categoryIds"]) <= categories.keys():
                 raise ValueError("教学班引用了未发现的分类")
             previous = courses.get(item["id"])
@@ -188,14 +203,14 @@ class Catalog:
             item["categoryLabels"] = [categories[k]["label"] for k in item["categoryIds"]]
             courses[item["id"]] = item
         for key in ids(batch.get("completedCategoryIds", []), MAX_CATEGORIES):
-            if key not in categories:
+            if key not in categories or (refresh_seen is not None and key not in refresh_seen):
                 raise ValueError("完成标记引用了未知分类")
             categories[key]["complete"] = True
         if len(categories) > MAX_CATEGORIES or len(courses) > MAX_COURSES:
             raise ValueError("目录超过本轮软件支持的安全上限")
         complete = batch.get("complete") is True
         if complete and refresh_seen is not None:
-            current_ids = {c["id"] for c in incoming}
+            current_ids = set(declared)
             categories = {k: v for k, v in categories.items() if k in current_ids}
             retained = {}
             for cid, old in courses.items():

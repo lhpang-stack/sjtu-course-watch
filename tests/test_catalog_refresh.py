@@ -50,6 +50,34 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(before,self.c.snapshot())
         self.assertEqual(self.c.refresh_seen,{})
 
+    def test_changed_refresh_scope_is_rejected_before_pruning(self):
+        self.c.begin_refresh()
+        self.c.merge(directory([], False), 1001)
+        before = self.c.snapshot()
+        for categories in ([CATEGORIES[0]], CATEGORIES + [CATEGORIES[0]],
+                           [CATEGORIES[0], {"id":"tab-b", "label":"其他类别"}]):
+            with self.subTest(categories=categories):
+                with self.assertRaises(ValueError):
+                    self.c.merge({"categories": categories, "courses": [row()],
+                                  "completedCategoryIds": [c["id"] for c in categories],
+                                  "complete": True}, 1002)
+                self.assertEqual(self.c.snapshot(), before)
+
+    def test_course_must_belong_to_this_sweep_not_just_cached_category(self):
+        self.c.begin_refresh()
+        before = self.c.snapshot()
+        with self.assertRaises(ValueError):
+            self.c.merge({"categories": CATEGORIES[:1], "courses": [row(2, ["tab-b"])],
+                          "completedCategoryIds": ["tab-a"], "complete": True}, 1001)
+        self.assertEqual(self.c.snapshot(), before)
+
+    def test_category_order_can_change_and_explicit_empty_remains_valid(self):
+        self.c.begin_refresh()
+        self.c.merge(directory([], False), 1001)
+        self.c.merge({**directory([]), "categories": list(reversed(CATEGORIES))}, 1002)
+        self.assertEqual(self.c.status, "complete")
+        self.assertFalse(self.c.courses)
+
     def test_removed_category_is_pruned_only_on_complete_refresh(self):
         self.c.begin_refresh()
         self.c.merge({'categories':[CATEGORIES[0]],'courses':[self.reuse(row())],'completedCategoryIds':['tab-a'],'complete':True},1001)
@@ -81,6 +109,30 @@ class ControllerCacheTests(unittest.TestCase):
         self.assertEqual(len(self.controller.catalog.courses),0)
         self.assertEqual(self.controller._sample_config()['expectedContextKey'],'2'*64)
         self.assertFalse(self.controller._accept_context(CONTEXT),'Cannot switch again within the same task')
+
+    def test_truncated_last_batch_preserves_queue_and_allows_clean_retry(self):
+        c = self.controller
+        c.set_targets({"categoryIds": [], "classIds": [row(2)["id"]]})
+        c.sync_catalog()
+        c.tick()
+        command = {"id": c.pending["id"], "context": CONTEXT}
+        c.receive_progress(self.peer, {**command, "catalog": directory([row()], False)})
+        shortened = {"categories": CATEGORIES[:1], "courses": [row()],
+                     "completedCategoryIds": ["tab-a"], "complete": True}
+        c.receive_result(self.peer, {**command, "catalog": shortened, "completionReason":"complete"})
+        self.assertEqual(c.catalog.status, "error")
+        self.assertEqual(c.targets["resolvedCount"], 1)
+        self.assertIn(row(2)["id"], c.catalog.courses)
+        self.assertIsNone(c.pending)
+        self.assertFalse(c.running)
+        self.assertFalse(c.receive_result(self.peer, {**command, "catalog": directory()}))
+        c.acknowledge()
+        c.sync_catalog()
+        c.tick()
+        c.receive_result(self.peer, {"id": c.pending["id"], "context": CONTEXT,
+                                     "catalog": shortened, "completionReason": "complete"})
+        self.assertEqual(c.catalog.status, "complete")
+        self.assertEqual(c.targets["resolvedCount"], 0)
 
     def test_explicit_detail_refresh_disables_prior_hints(self):
         self.controller.sync_catalog(refresh_details=True)

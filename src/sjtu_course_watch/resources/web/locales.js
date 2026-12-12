@@ -1,6 +1,9 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "更新期间课程类别发生变化，已保留队列。请重新更新课程列表。": "Categories changed during the update. Your queue was kept. Update the course list again.",
+    "课程类别重复，请重新更新课程列表。": "Duplicate course category. Update the course list again.",
+    "教学班不属于本轮课程类别，请重新更新课程列表。": "A class is outside the current categories. Update the course list again.",
     "无法确认铃声播放状态，请检查音频设备。": "Could not confirm alarm playback. Check your audio device.",
     "铃声设备未能正常关闭，请检查音频设备。": "The alarm player could not close normally. Check your audio device.",
     "铃声文件为空或不完整。": "The alarm file is empty or incomplete.",
