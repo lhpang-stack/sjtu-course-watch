@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from sjtu_course_watch.installation_check import check_installation, show_result
+from sjtu_course_watch.installation_check import _REQUIRED, _diagnosis, check_installation, show_result
 
 
 class InstallationCheckTests(unittest.TestCase):
     def test_isolated_child_and_strict_success(self):
         valid = dict(product="sjtu-course-watch", passed=True, schoolRequestsMade=False,
-                     checks=[{"passed": True}])
-        for change in ({}, {"checks": []}, {"checks": [{"passed": False}]},
+                     checks=[{"name": name, "passed": True} for group in _REQUIRED.values() for name in group])
+        for change in ({}, {"checks": valid["checks"][:-1]}, {"checks": []}, {"checks": [{"passed": False}]},
                        {"schoolRequestsMade": True}, {"passed": False}):
             def runner(command, **options):
                 self.assertEqual(command[:2], ["fixture.exe", "--desktop-check"])
@@ -23,6 +23,17 @@ class InstallationCheckTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0)
             with patch("subprocess.run", side_effect=runner):
                 self.assertEqual(check_installation("fixture.exe"), not change)
+
+    def test_failure_reports_map_to_safe_categories_even_on_child_error(self):
+        for group, checks in _REQUIRED.items():
+            for name in checks:
+                report = dict(product="sjtu-course-watch", schoolRequestsMade=False,
+                              checks=[dict(name=name, passed=False)], passed=False)
+                self.assertEqual(_diagnosis(report, 1), group)
+        report["checks"] = [dict(name="offline translation engine private-data", passed=False)]
+        self.assertEqual(_diagnosis(report, 1), "translation")
+        report["checks"] = [dict(name="desktop check completed within deadline", passed=False)]
+        self.assertEqual(_diagnosis(report, 1), "timeout")
 
     def test_timeout_missing_and_invalid_reports(self):
         with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("fixture", 90)):
@@ -35,7 +46,7 @@ class InstallationCheckTests(unittest.TestCase):
             for locale, phrase in (("en", "Offline check"), ("zh-CN", "本机自检"), ("zh-TW", "本機自檢")):
                 (Path(tmp) / "ui-locale.txt").write_text(locale, encoding="utf-8")
                 for passed in (True, False):
-                    with patch("sjtu_course_watch.installation_check.check_installation", return_value=passed), \
+                    with patch("sjtu_course_watch.installation_check.diagnose_installation", return_value=None if passed else "translation"), \
                          patch("sjtu_course_watch.platform_services.show_windows_message") as dialog:
                         self.assertEqual(show_result(tmp), int(not passed))
                         self.assertIn(phrase, dialog.call_args.args[1])

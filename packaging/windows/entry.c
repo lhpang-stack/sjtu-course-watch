@@ -40,7 +40,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR cmd, int show)
     LocalFree(args);
     return result;
 fail:
-    MessageBoxW(NULL, L"Please extract the entire ZIP before opening the app.\n"
-                L"请将安装包完整解压后再启动。", L"SJTU Course Watch", MB_ICONERROR);
+    MessageBoxW(NULL,
+        L"Unable to start. Reinstall the app or extract the entire portable ZIP.\n"
+        L"无法启动。请重新安装应用，或完整解压免安装包。\n"
+        L"無法啟動。請重新安裝應用程式，或完整解壓縮免安裝套件。",
+        L"SJTU Course Watch", MB_ICONERROR);
     return 1;
 }
