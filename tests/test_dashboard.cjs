@@ -608,6 +608,30 @@ test('open details follow fresh readings, then age without changing the selected
  await h.render({active:false},{catalog:{...c,context:{key:'different'}}});
  assert.equal(h.get('courseDialog').open,false);
 });
+test('card, open details and latest reading agree at clock skew and freshness boundaries',async()=>{
+ const h=await harness(),alarm={active:false};
+ const live={id:'a',displayState:'numeric',selection:33,capacity:35,selectionAt:1000};
+ await h.render(alarm,{running:true,activity:'monitor',observations:[live]});
+ h.get('courses').children[0].children[1].onclick();
+ function check(current){
+  const content=h.get('courses').children[0].children[0].children.find(el=>el.className==='courseContent');
+  const badge=content.children[0].children[1];
+  const label=current?'监测读数':'历史读数';
+  assert.equal(content.children.find(el=>el.className==='readingOrigin').textContent,label);
+  assert.equal(badge.className,current?'courseState available':'courseState snapshot');
+  assert.equal(h.get('readingSource').textContent,label);
+  assert.equal(h.get('lastLabel').textContent,current?'最近监测读数':'历史读数');
+  assert.equal(h.get('lastDate').hidden,current);
+ }
+ for(const [ms,current] of [[1030000,true],[1030001,false],[995000,true],[994999,false]]){
+  h.setTime(ms);await h.tick();check(current);
+ }
+ h.setTime(1000000);
+ await h.render(alarm,{lastError:'network'});check(false);
+ await h.render(alarm,{lastError:null,unconfirmedIds:['a']});check(false);
+ await h.render(alarm,{unconfirmedIds:[],observations:[{...live,selectionAt:1001}]});check(true);
+ assert.equal(h.get('closeCourseDialog').focusCalls,1);
+});
 test('desktop evidence includes the exact class, count and observation time',async()=>{
  const h=await harness();
  const courses=[{id:'x',code:'ART1001',name:'测试',className:'ART1001-02',selection:29,capacity:30,selectionAt:999}];

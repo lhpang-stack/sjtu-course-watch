@@ -91,6 +91,19 @@ class DesktopRecoveryTests(unittest.TestCase):
         self.assert_interrupted()
         self.assertNotEqual(self.c.alarm.get("kind"), "availability")
 
+    def test_clock_rollback_rejects_reply_even_within_reading_tolerance(self):
+        command = self.sample()
+        delayed = self.result(command)
+        self.mono.advance(1)
+        self.wall.advance(-2)
+        self.assertFalse(self.c.receive_result(self.peer, delayed))
+        self.assert_interrupted()
+        self.assertNotEqual(self.c.alarm.get("kind"), "availability")
+        self.c.heartbeat(self.peer)
+        self.assertFalse(self.c.receive_progress(self.peer, delayed))
+        self.assertFalse(self.c.observations)
+        self.recheck()
+
     def test_resume_focuses_existing_login_without_restarting_the_check(self):
         self.c.check_session()
         self.c.tick()
