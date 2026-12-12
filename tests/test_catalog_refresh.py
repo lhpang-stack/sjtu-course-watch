@@ -25,6 +25,31 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(item['displayState'],'unknown')
         self.assertEqual(item['queryRefs']['tab-a']['courseId'],'COURSE')
 
+    def test_detail_time_survives_reuse_restart_and_explicit_refresh(self):
+        self.c.merge(directory([{**row(), "detailsAt": 1000}]), 1000)
+        self.c.begin_refresh()
+        cached = {**self.reuse(row()), "observedAt": 1200, "detailsAt": 1200}
+        self.c.merge(directory([cached]), 1200)
+        restored = Catalog()
+        restored.load(self.c.snapshot())
+        item = restored.courses[row()["id"]]
+        self.assertEqual(item["observedAt"], 1200)
+        self.assertEqual(item["detailsAt"], 1000)
+        self.assertTrue(item["detailsReused"])
+        restored.begin_refresh()
+        restored.merge(directory([{**row(), "teachers":"新教师", "detailsAt":1300}]),1300)
+        updated = restored.courses[row()["id"]]
+        self.assertFalse(updated["detailsReused"])
+        self.assertEqual(updated["teachers"], "新教师")
+        self.assertEqual(updated["detailsAt"], 1300)
+
+    def test_legacy_details_do_not_borrow_the_new_count_time(self):
+        self.c.begin_refresh()
+        self.c.merge(directory([self.reuse(row())]),1001)
+        item = self.c.courses[row()["id"]]
+        self.assertIsNone(item["detailsAt"])
+        self.assertTrue(item["detailsReused"])
+
     def test_cancelled_or_partial_refresh_does_not_delete_unvisited_category(self):
         self.c.begin_refresh()
         self.c.merge({'categories':CATEGORIES,'courses':[self.reuse(row())]},1001)

@@ -1,6 +1,9 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "课程详情 · 本机缓存": "Class details · Cached",
+    "课程详情 · 上次读取": "Class details · Last read",
+    "如需核对教师、时间和教室，请勾选“同时刷新已有课程详细信息”后更新课程列表。": "To check the instructor, time and room, select “Also refresh existing course details” and update the course list.",
     "学校页面尚未显示选课类别，请等待加载后检查连接。": "The portal has not shown course categories yet. Wait for the page to load and check again.",
     "更新期间课程类别发生变化，已保留队列。请重新更新课程列表。": "Categories changed during the update. Your queue was kept. Update the course list again.",
     "课程类别重复，请重新更新课程列表。": "Duplicate course category. Update the course list again.",

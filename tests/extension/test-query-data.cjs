@@ -31,7 +31,7 @@ test('missing, duplicate or foreign details cannot count as complete',()=>{
 test('list timestamps are retained unless details actually supply a new count',()=>{
  const c=parseList(response([row(1)]),1).courses[0];c.observedAt=10;
  let merged=mergeDetails(c,[detail(row(1))],{id:'c',label:'C'},x=>x,20);
- assert.equal(merged[0].observedAt,10);
+ assert.equal(merged[0].observedAt,10);assert.equal(merged[0].detailsAt,20);
  merged=mergeDetails(c,[{...detail(row(1)),yxzrs:'15',xf:'3'}],{id:'c',label:'C'},x=>x,20,(r)=>r.yxzrs==='15'?'numeric':'unknown');
  assert.equal(merged[0].selection,15);assert.equal(merged[0].observedAt,20);assert.equal(merged[0].credits,3);assert.equal(merged[0].displayState,'numeric');
 });

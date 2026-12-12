@@ -277,6 +277,13 @@ function showCourseDetails(row,reading,fromMonitor){
  $('readingSource').textContent=source;
  const stamp=fromMonitor?reading.selectionAt:row.observedAt;
  $('readingTime').textContent=readingTime(stamp);
+ const reused=!!row.detailsReused;
+ $('detailStamp').hidden=!row.detailsComplete;
+ $('detailOrigin').textContent=reused?'课程详情 · 本机缓存':'课程详情 · 上次读取';
+ $('detailTime').textContent=row.detailsAt?readingTime(row.detailsAt):'—';
+ $('detailHint').hidden=!reused;
+ $('detailHint').textContent=reused?'如需核对教师、时间和教室，请勾选“同时刷新已有课程详细信息”后更新课程列表。':'';
+
  $('courseDialogTitle').setAttribute('data-school-text','');$('courseDialogTitle').textContent=[row.code,row.name].filter(Boolean).join(' · ');
  const dl=$('courseDialogFields');dl.replaceChildren();
  const excluded=new Set(['已选/容量','选课备注','教学模式','待释放容量','实际释放时间','目录读取时间','详情来源','教学地点','上课教师']);

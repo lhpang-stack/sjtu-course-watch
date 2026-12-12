@@ -85,9 +85,15 @@ def course(value):
     forbidden = re.compile(r"token|cookie|password|do_jxb|csrf|session|xh_id|学号", re.I)
     result["detailFields"] = {text(k, 100, True): text(v, 6000) for k, v in detail_fields.items()
                               if not forbidden.search(str(k))}
-    at = value.get("observedAt")
-    if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at < 0):
-        raise ValueError("课程详情时间无效")
+    # A list count and its class details can come from different requests.
+    # Older cached rows do not prove when the teacher or timetable was read.
+    result["detailsReused"] = value.get("detailsReused") is True or "详情来源" in result["detailFields"]
+    for field in ("observedAt", "detailsAt"):
+        stamp = value.get(field)
+        if stamp is not None and (isinstance(stamp, bool) or not isinstance(stamp, (int, float))
+                                  or not math.isfinite(stamp) or stamp < 0):
+            raise ValueError("课程详情时间无效")
+        result[field] = stamp
     refs = value.get("queryRefs", {})
     if not isinstance(refs, dict) or len(refs) > MAX_CATEGORIES:
         raise ValueError("课程查询索引无效")
@@ -97,7 +103,6 @@ def course(value):
             raise ValueError("课程查询索引分类无效")
         result["queryRefs"][category_id] = {"courseId": text(ref.get("courseId"), 128, True),
             "cxbj": text(ref.get("cxbj"), 20), "fxbj": text(ref.get("fxbj"), 20)}
-    result["observedAt"] = at
     return result
 
 
@@ -179,7 +184,8 @@ class Catalog:
                 previous = courses.get(class_id(value.get("id")))
                 if not previous or not previous["detailsComplete"] or any(previous[k] != value.get(k) for k in ("code", "className")):
                     raise ValueError("复用教学班身份不匹配，需要补读详情")
-                value = {**previous, **value, "displayState": "unknown", "detailsComplete": True}
+                value = {**previous, **value, "displayState": "unknown", "detailsComplete": True,
+                         "detailsAt": previous.get("detailsAt"), "detailsReused": True}
                 value["detailFields"] = dict(previous["detailFields"])
                 value["detailFields"]["已选人数"] = str(value["selection"]) if value.get("selection") is not None else "未能确认"
                 value["detailFields"]["详情来源"] = "复用本机目录；实时余量由监测重新查询"

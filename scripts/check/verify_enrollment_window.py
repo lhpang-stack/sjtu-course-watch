@@ -89,6 +89,16 @@ def test_cycle():
     wait(lambda:not controller.pending)
     print('catalog',controller.catalog.status,controller.last_error)
     assert controller.catalog.status=='complete'
+    original = controller.catalog.courses['CLASS']['detailsAt']
+    assert original and not controller.catalog.courses['CLASS']['detailsReused']
+    settle()
+    dashboard_click('syncCatalog', '更新课程列表')
+    wait(lambda: controller.activity == 'catalog')
+    controller.tick()
+    wait(lambda: not controller.pending)
+    cached = controller.catalog.courses['CLASS']
+    assert cached['detailsReused'] and cached['detailsAt'] == original < cached['observedAt']
+    script("requestLog.filter(url=>url.includes('WithKch')).length===1")
     controller.set_targets({'categoryIds':[],'classIds':['CLASS']})
     controller.start()
     controller.tick()
@@ -107,7 +117,10 @@ def test_cycle():
     window.dashboard.page().runJavaScript("document.querySelector('.courseDetailsButton').click()")
     wait(lambda: visible("document.getElementById('courseDialog').open && document.getElementById('readingSource').textContent==='监测读数'"))
     settle()
+    assert visible("!document.getElementById('detailHint').hidden && document.getElementById('detailOrigin').textContent.includes('本机缓存')")
+    assert visible("document.getElementById('detailTime').textContent!==document.getElementById('readingTime').textContent")
     assert window.grab().save(str(output / 'full.png'))
+    print('PASS reused course details keep the original time while seat counts advance')
     # Break only the synthetic dashboard's local status request. Leave the
     # school fixture and controller alive to verify independent recovery.
     run = controller.monitor_run_id

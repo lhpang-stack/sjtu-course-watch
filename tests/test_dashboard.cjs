@@ -558,6 +558,23 @@ test('school metadata is rendered as literal text without HTML insertion',async(
  await h.render({active:false},{running:false,activity:'idle',catalog:unsafe});const title=h.get('courses').children[0].children[0].children[0].children[0].children[0];assert.equal(title.textContent,unsafe.courses[0].code+' · '+unsafe.courses[0].name);assert.equal(title.children.length,0);
 });
 
+test('cached timetable time stays separate from newer enrollment readings',async()=>{
+ const h=await harness(),c=catalog();
+ Object.assign(c.courses[0],{detailsAt:100,observedAt:800,detailsReused:true});
+ await h.render({active:false},{catalog:c});
+ h.get('courses').children[0].children[1].onclick();
+ assert.equal(h.get('detailHint').hidden,false);
+ assert.equal(h.get('detailOrigin').textContent,'课程详情 · 本机缓存');
+ const original=h.get('detailTime').textContent;
+ assert.notEqual(original,h.get('readingTime').textContent);
+ await h.render({active:false},{observations:[{id:'a',selectionAt:1000,selection:34,capacity:35}]});
+ assert.equal(h.get('detailTime').textContent,original);
+ assert.equal(h.get('readingSource').textContent,'监测读数');
+ Object.assign(c.courses[0],{detailsAt:1001,detailsReused:false});
+ await h.render({active:false},{catalog:c});
+ assert.equal(h.get('detailHint').hidden,true);
+ assert.notEqual(h.get('detailTime').textContent,original);
+});
 test('open details follow fresh readings, then age without changing the selected class',async()=>{
  const h=await harness(),c=catalog();
  c.courses[0].detailFields={'已选/容量':'旧数据','已选人数':'35'};

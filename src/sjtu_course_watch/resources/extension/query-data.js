@@ -56,7 +56,7 @@
       const result = {id: row.jxb_id, code: row.kch, name: plainText(row.kcmc), className: plainText(row.jxbmc),
         queryRefs: {[category.id]: {courseId: course.requestId, cxbj: String(row.cxbj), fxbj: String(row.fxbj)}},
         categoryIds: [category.id], categoryLabels: [category.label], teachers: teacherText, selection, capacity,
-        credits, displayState, observedAt: detail.yxzrs === undefined ? (course.observedAt ?? at) : at, detailsComplete: true, detailFields: {'上课教师': teacherText}};
+        credits, displayState, detailsAt: at, observedAt: detail.yxzrs === undefined ? (course.observedAt ?? at) : at, detailsComplete: true, detailFields: {'上课教师': teacherText}};
       for (const [key, [source, label]] of Object.entries(fields)) {
         result[key] = plainText(String(detail[source] ?? ''));
         result.detailFields[label] = result[key];
