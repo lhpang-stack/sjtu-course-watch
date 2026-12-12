@@ -23,7 +23,7 @@ def run_stage(stage, runtime):
         (runtime / "alarm-settings.json").write_bytes(b'{"volumePercent":120}')
     controller = DesktopController(runtime=runtime, notifier=SilentNotifier())
     port_file = runtime / "test-port"
-    if stage == "select":
+    if stage in ("select", "return"):
         controller.catalog.context = CONTEXT.copy()
         controller.catalog.merge(directory(), 1000)
         controller._persist_catalog()
@@ -71,7 +71,7 @@ def run_stage(stage, runtime):
             evaluate("document.querySelectorAll('#courses .courseMain')[1].click()")
             evaluate("document.querySelectorAll('#courses .courseMain')[0].click()")
         order = "Array.from(document.querySelectorAll('.queueCode'), el=>el.textContent).join(',')"
-        if stage == "cleared":
+        if stage in ("cleared", "return"):
             expect(order + " === ''")
         else:
             expect(order + " === 'TEST2,TEST1'")
@@ -90,6 +90,15 @@ def run_stage(stage, runtime):
             expect(order + " === 'TEST2,TEST1'")
             evaluate("document.getElementById('clearSelection').click()")
             expect(order + " === ''")
+        if stage == "cleared":
+            evaluate("document.querySelectorAll('#courses .courseMain')[0].click()")
+            expect(order + " === 'TEST1'")
+            controller.catalog.context = {**CONTEXT, "key": "2" * 64}
+            controller.catalog.begin_refresh()
+            controller.catalog.status = "partial"
+            controller._persist_catalog()
+            evaluate("refresh(true)")
+            expect("localStorage.getItem('sjtu-monitor-queue') === null")
         assert not controller.running and controller.session["status"] == "unknown"
         assert not controller.selected_ids and window.school.url().isEmpty()
         expect("document.getElementById('start').disabled")
@@ -108,7 +117,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         with tempfile.TemporaryDirectory(prefix="sjtu-restart-") as tmp:
             env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu")
-            for stage in ("select", "resume", "cleared"):
+            for stage in ("select", "resume", "cleared", "return"):
                 subprocess.run([sys.executable, __file__, stage, tmp], check=True, env=env, timeout=60)
     else:
         run_stage(sys.argv[1], Path(sys.argv[2]))

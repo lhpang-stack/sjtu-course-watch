@@ -50,7 +50,7 @@ async function harness(savedStorage={},initialState=null) {
   const context=vm.createContext({
     document:{getElementById:get,createElement:element,body:element(),activeElement:null,title:''},
     location:{hash:"#catalog"},window:{addEventListener(){},matchMedia:()=>systemThemeMock},
-    localStorage:{getItem:key=>savedStorage[key]||null,setItem:(key,value)=>savedStorage[key]=value},Audio:AudioMock,Date:Clock,AbortController,navigator:{clipboard:{writeText:async()=>{}}},
+    localStorage:{getItem:key=>savedStorage[key]||null,setItem:(key,value)=>savedStorage[key]=value,removeItem:key=>delete savedStorage[key]},Audio:AudioMock,Date:Clock,AbortController,navigator:{clipboard:{writeText:async()=>{}}},
     setInterval(fn,ms){intervals.push({fn,ms});return intervals.length;},
     setTimeout(fn,ms){const id=++timerId;timeouts.set(id,{fn,ms});return id;},clearTimeout(id){timeouts.delete(id);},
     fetch:async(url,options={})=>{
@@ -555,6 +555,38 @@ test('queue preserves addition order and same-account browser reload restores dr
  const store={},initial={...baseState(),running:false,activity:'idle'},h=await harness(store,initial);h.get('courses').children[2].children[0].onclick();h.get('courses').children[0].children[0].onclick();assert.equal(h.run("resolvedRows().map(r=>r.id).join(',')"),'c,a');
  const restored=await harness(store,initial);assert.equal(restored.run("resolvedRows().map(r=>r.id).join(',')"),'c,a');assert.equal(restored.requests.some(r=>r.method==='POST'),false);
  const other={...initial,catalog:{...catalog(),context:{key:'other-account'}}};const changed=await harness(store,other);assert.equal(changed.run('resolvedRows().length'),0);
+});
+test('a new context retires the old draft even before its catalog completes',async()=>{
+ for(const status of ['empty','partial','syncing']){
+  const store={},initial={...baseState(),running:false,activity:'idle'},h=await harness(store,initial);
+  h.get('courses').children[0].children[0].onclick();
+  const other={...catalog(),status,context:{key:'other-account'},courses:[]};
+  await h.render({active:false},{catalog:other});
+  assert.ok(!store['sjtu-monitor-queue']||!store['sjtu-monitor-queue'].includes('account-a'));
+  const restored=await harness(store,initial);
+  assert.equal(restored.run('resolvedRows().length'),0);
+ }
+});
+test('on launch a mismatched draft is discarded before resuming a partial catalog',async()=>{
+ const initial={...baseState(),running:false,activity:'idle'},store={},h=await harness(store,initial);
+ h.get('courses').children[0].children[0].onclick();
+ await harness(store,{...initial,catalog:{...catalog(),status:'partial',context:{key:'new'}}});
+ const restored=await harness(store,initial);
+ assert.equal(restored.run('resolvedRows().length'),0);
+});
+test('failed draft removal retries without removing a new saved selection',async()=>{
+ const initial={...baseState(),running:false,activity:'idle'},store={},h=await harness(store,initial);
+ h.get('courses').children[0].children[0].onclick();
+ h.run("const removeSaved=localStorage.removeItem;localStorage.removeItem=()=>{throw Error('busy')}");
+ const other={...catalog(),context:{key:'other'}};
+ await h.render({active:false},{catalog:{...other,status:'partial'}});
+ assert.equal(h.get('draftError').hidden,false);
+ h.run('localStorage.removeItem=removeSaved');await h.tick();
+ assert.equal(h.get('draftError').hidden,true);
+ assert.equal(store['sjtu-monitor-queue'],undefined);
+ await h.render({active:false},{catalog:other});
+ h.get('courses').children[1].children[0].onclick();await h.tick();
+ assert.deepEqual(JSON.parse(store['sjtu-monitor-queue']).classIds,['b']);
 });
 test('partial catalog never discards a cached queue or its order',async()=>{
  const store={},initial={...baseState(),running:false,activity:'idle'};

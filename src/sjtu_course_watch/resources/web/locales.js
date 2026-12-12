@@ -1,6 +1,7 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "旧队列草稿无法清除，请检查本机存储后重试。": "Could not remove the old queue draft. Check local storage and retry.",
     "本轮监测已结束": "Monitoring ended",
     "查看提醒时的教学班": "Classes at the time of the alert",
     "仅供回查，当前余位请以学校页面为准。": "Historical readings. Check the school page for current availability.",

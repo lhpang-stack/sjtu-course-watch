@@ -154,7 +154,7 @@ function persistQueue(){
  if(!context||state.catalog.status!=='complete')return;
  try{
   const saved=JSON.stringify({context,...targetPayload(),order:queueOrder});
-  if(saved!==lastStoredQueue){localStorage.setItem('sjtu-monitor-queue',saved);lastStoredQueue=saved;}
+  if(saved!==lastStoredQueue){localStorage.setItem('sjtu-monitor-queue',saved);lastStoredQueue=saved;retireDraft=false;}
   $('draftError').hidden=true;
  }catch{
   $('draftError').textContent='队列草稿无法保存，退出应用后可能丢失。';
@@ -169,7 +169,17 @@ function removeQueuedRow(row){
 function selectCategory(id,checked){if(!editable())return;const rows=(state.catalog.courses||[]).filter(row=>(row.categoryIds||[]).includes(id));if(checked)chosenCategories.add(id);else for(const row of rows)removeQueuedRow(row);queueChanged();}
 
 function clearDraft(){chosenCategories.clear();chosenClasses.clear();queueOrder=[];categoryRenderKey=null;courseRenderKey=null;monitorRenderKey=null;}
-let draftEdited=false;
+let draftEdited=false,retireDraft=false;
+function discardPreviousDraft(){
+ try{
+  localStorage.removeItem('sjtu-monitor-queue');
+  retireDraft=false;
+  $('draftError').hidden=true;
+ }catch{
+  $('draftError').textContent='旧队列草稿无法清除，请检查本机存储后重试。';
+  $('draftError').hidden=false;
+ }
+}
 function queueKey(targets){
  return JSON.stringify([...(targets.categoryIds||[])].sort())+'|'+JSON.stringify([...(targets.classIds||[])].sort());
 }
@@ -181,10 +191,15 @@ function syncDraft(s){
   if(changed&&!initial)resetSearch();
   clearDraft();draftEdited=false;lastStoredQueue=null;$('draftError').hidden=true;
   let restored=targets;
-  if(initial&&context&&!s.running&&s.activity==='idle'&&!s.alarm?.active){
+  // A different verified identity invalidates the previous draft even if
+  // the replacement catalog is empty or its first refresh gets interrupted.
+  if(!initial&&lastContextKey&&(context||s.session?.status==='context_changed'))retireDraft=true;
+  if(initial&&context){
    try{
     const cached=JSON.parse(localStorage.getItem('sjtu-monitor-queue')||'null');
-    if(cached?.context===context&&Array.isArray(cached.categoryIds)&&Array.isArray(cached.classIds)){
+    if(cached?.context&&cached.context!==context)retireDraft=true;
+    if(!s.running&&s.activity==='idle'&&!s.alarm?.active&&cached?.context===context&&
+       Array.isArray(cached.categoryIds)&&Array.isArray(cached.classIds)){
      restored=cached;queueOrder=Array.isArray(cached.order)?[...new Set(cached.order)]:[];
      draftEdited=queueKey(cached)!==key;
     }
@@ -200,6 +215,7 @@ function syncDraft(s){
   for(const id of targets.categoryIds||[])chosenCategories.add(id);
   for(const id of targets.classIds||[])chosenClasses.add(id);
  }
+ if(retireDraft)discardPreviousDraft();
  lastTargetsKey=key;lastContextKey=context;
  if(s.catalog?.status!=='complete')return;
  const cats=new Set((s.catalog.categories||[]).map(c=>c.id)),classes=new Set((s.catalog.courses||[]).map(c=>c.id));
