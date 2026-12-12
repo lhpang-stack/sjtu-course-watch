@@ -86,8 +86,12 @@ Section
   SetOutPath "$INSTDIR"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP}.exe"
   IfErrors rollback
+  CreateShortCut "$SMPROGRAMS\${APP} - 本机自检.lnk" "$INSTDIR\${APP}.exe" "--self-check"
+  IfErrors shortcut_failed
   StrCpy $Staging ""
   Goto done
+  shortcut_failed:
+  Delete "$SMPROGRAMS\${APP}.lnk"
   rollback:
     DeleteRegKey HKCU "${KEY}"
   failed:
@@ -115,6 +119,7 @@ Section "Uninstall"
   finished:
   !include "directories.nsh"
   Delete "$SMPROGRAMS\${APP}.lnk"
+  Delete "$SMPROGRAMS\${APP} - 本机自检.lnk"
   DeleteRegKey HKCU "${KEY}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

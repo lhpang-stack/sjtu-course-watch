@@ -144,12 +144,18 @@ def main(argv=None):
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--headless", action="store_true", help="启动本机服务，不打开浏览器")
     parser.add_argument("--desktop", action="store_true", help="启动独立客户端（默认）")
+    parser.add_argument("--self-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--desktop-check", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--runtime", type=Path, default=runtime_path(), help="个人运行数据目录")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="本机端口；浏览器连接默认使用 17321")
     parser.add_argument("--no-audio", action="store_true", help="测试时禁用本机声音")
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args(argv)
+    if args.self_check:
+        if sys.platform != "win32" or not getattr(sys, "frozen", False):
+            parser.error("--self-check requires the installed Windows app")
+        from .installation_check import show_result
+        return show_result(args.runtime)
     if args.desktop_check:
         from .desktop_check import run_check
         return run_check(args.desktop_check)

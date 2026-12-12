@@ -166,7 +166,11 @@ try {
 
 
 def show_launch_error(message, title="SJTU选课助手未启动"):
+    show_windows_message(message, title, error=True)
+
+
+def show_windows_message(message, title, *, error):
     if sys.platform == "win32":
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
-        user32.MessageBoxW(None, message, title, 0x10)
+        user32.MessageBoxW(None, message, title, 0x10 if error else 0x40)
