@@ -642,6 +642,11 @@ class ProductController(Controller):
                 self.unconfirmed_ids = self.selected_ids - self.sweep_ids
                 pending["sweepCount"] = len(self.sweep_ids)
                 self.sweep_ids.clear()
+            if self.activity == "catalog" and any(e.get("kind") == "catalog_exhausted" for e in errors):
+                message_text = "部分课程详情连续三次读取失败，已停止更新并保留队列。请稍后重新更新课程列表。"
+                self._invalidate_catalog_run(message_text)
+                self._failure("dom", message_text)
+                return True
             if all_errors:
                 first = all_errors[0]
                 self._finish_cycle("failed", "error")

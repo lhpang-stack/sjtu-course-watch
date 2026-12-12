@@ -245,3 +245,18 @@ test('monitor retries fresh lists after repeated detail failure and never reuses
  assert.equal(readings[0].displayState,'full');
  assert.equal(readings[0].selection,30);
 });
+
+test('three invalid detail responses retire a catalog and manual refresh gets a fresh list',async()=>{
+ const h=harness({badDetails:3});
+ for(let i=1;i<=3;i++){
+  const result=await h.scan({mode:'catalog',catalogRunId:'broken'});
+  assert.equal(result.ok,true,result.message);
+  assert.equal(result.value.catalog.complete,false);
+  assert.equal(result.value.errors[0].kind,i===3?'catalog_exhausted':'dom');
+  await new Promise(resolve=>setTimeout(resolve,0));
+ }
+ assert.equal(h.requests.filter(r=>r.url.includes('WithKch')).length,3);
+ const fresh=await h.scan({mode:'catalog',catalogRunId:'fresh'});
+ assert.equal(fresh.value.catalog.complete,true);
+ assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
+});

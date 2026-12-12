@@ -10,6 +10,7 @@
   }
   async function run(state, hooks) {
     const errors = [];
+    let exhaustedDetails = false;
     for (let visited=0; visited<state.categories.length; visited++) {
       const category=state.categories[state.cursor], taskKey=category.taskKey||category.id, c=state.states.get(taskKey), tried=new Set();
       if(!state.completed.has(taskKey)) {
@@ -56,6 +57,8 @@
           }
           await flush();
           if(c.failures.size) {
+            if(hooks.batchPublish && [...c.failures.values()].some(problem=>problem.attempts>=3))
+              exhaustedDetails = true;
             for(const problem of c.failures.values())errors.push({id:category.id,kind:'dom',message:`${category.label}：${problem.message}（${problem.attempts}/3）`});
           } else {
             hooks.check();await hooks.complete(category);hooks.check();state.completed.add(taskKey);
@@ -67,7 +70,9 @@
       }
       state.cursor=(state.cursor+1)%state.categories.length;
     }
-    return {errors,complete:state.completed.size===state.categories.length};
+    // A spent retry queue cannot make progress on the next scheduler tick.
+    if(exhaustedDetails)return {errors:[{id:'*',kind:'catalog_exhausted',message:'部分课程详情连续三次读取失败，已停止更新并保留队列。请稍后重新更新课程列表。'}],complete:false};
+    return {errors:errors.slice(0,100),complete:state.completed.size===state.categories.length};
   }
   const api=Object.freeze({create,run});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.SJTUQueryRunner=api;

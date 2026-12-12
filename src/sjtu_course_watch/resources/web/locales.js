@@ -115,6 +115,7 @@ globalThis.SJTU_MESSAGES={
     "学校要求稍后再试，请等待倒计时结束。": "Wait for the countdown to finish before querying the university again.",
     "秒后继续": "seconds until next query",
     "查询完成": "Query complete",
+    "部分课程详情连续三次读取失败，已停止更新并保留队列。请稍后重新更新课程列表。": "Some course details failed three times. The update stopped and your queue was kept. Refresh the course list again later.",
     "部分教学班未确认": "Some classes could not be verified",
     "部分教学班尚未取得有效读数，已在队列中标出。监测将继续。": "Classes without verified readings are marked below. Monitoring will continue.",
     "未确认余量": "Seats unverified",

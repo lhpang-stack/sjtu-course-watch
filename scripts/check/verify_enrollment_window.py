@@ -66,6 +66,7 @@ def test_cycle():
     document.querySelector('a[role=tab]').hidden=false;
     globalThis.fetch=async function(url) {
      globalThis.requestLog.push(url);
+     if(globalThis.brokenDetails&&url.includes('WithKch'))return {status:200,ok:true,text:async()=>'[]'};
      if(globalThis.unavailable)return {status:503,ok:false,headers:{get:key=>key==='Retry-After'?'725':null}};
      if(globalThis.redirected)return {type:'opaqueredirect',status:0,ok:false};
      const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count==='29'?29:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
@@ -86,6 +87,21 @@ def test_cycle():
     print('PASS dashboard recheck waits for fresh document and late tabs, one category read only')
     print('login',controller.session['status'])
     assert controller.session['status']=='valid',controller.session
+    script("globalThis.brokenDetails=true; true")
+    dashboard_click('syncCatalog', '更新课程列表')
+    wait(lambda: controller.activity=='catalog')
+    for attempt in range(3):
+        controller.next_sample=controller.monotonic()
+        controller.tick()
+        wait(lambda:not controller.pending)
+        assert controller.activity==('idle' if attempt==2 else 'catalog')
+    if controller.alarm['active']:
+        controller.acknowledge()
+    assert controller.catalog.status=='error' and '连续三次' in controller.catalog.error
+    controller.tick()
+    script("requestLog.filter(url=>url.includes('WithKch')).length===3")
+    script("globalThis.brokenDetails=false; requestLog.length=0; true")
+    print('PASS exhausted detail retry stops the catalog before a manual refresh')
     dashboard_click('syncCatalog', '更新课程列表')
     wait(lambda: controller.activity == 'catalog')
     controller.tick()

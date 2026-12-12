@@ -508,6 +508,32 @@ class ProductTests(unittest.TestCase):
         self.assertEqual([v["id"] for v in config["targetCourses"]], [row(2)["id"]])
         self.assertEqual(config["expectedContextKey"], CONTEXT["key"])
 
+    def test_exhausted_detail_retry_retires_catalog_without_pruning_targets(self):
+        self.sync()
+        self.controller.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
+        before = copy.deepcopy(self.controller.targets)
+        self.controller.sync_catalog(refresh_details=True)
+        self.controller.tick()
+        old_run = self.controller.catalog_run_id
+        late = self.message(catalog=directory([]))
+        self.controller.receive_result(self.peer, self.message(catalog=directory([], False),
+            errors=[{"kind": "catalog_exhausted", "message": "private fixture"}]))
+        self.assertEqual(self.controller.activity, "idle")
+        self.assertIsNone(self.controller.catalog_run_id)
+        self.assertEqual(self.controller.catalog.status, "error")
+        self.assertIn("连续三次", self.controller.catalog.error)
+        self.assertNotIn("private fixture", self.controller.catalog.error)
+        self.assertEqual(self.controller.targets, before)
+        self.assertFalse(self.controller.receive_result(self.peer, late))
+        self.clock.advance(300)
+        self.controller.heartbeat(self.peer)
+        self.controller.tick()
+        self.assertIsNone(self.controller.pending)
+        self.sync()
+        self.assertNotEqual(self.controller.catalog_run_id, old_run)
+        self.assertEqual(self.controller.catalog.status, "complete")
+        self.assertEqual(self.controller.targets, before)
+
     def test_partial_catalog_continues_without_calling_it_complete(self):
         self.controller.sync_catalog()
         self.controller.tick()
