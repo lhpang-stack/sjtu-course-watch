@@ -44,6 +44,7 @@ globalThis.SJTU_MESSAGES={
     "当前队列为空": "Your queue is empty",
     "已在本机保留异常文件": "Original files were kept on this device",
     "知道了": "Dismiss",
+    "未能恢复学校要求的等待时间。如上次查询受限，请等学校指定的时间结束后再连接。": "Could not restore the university wait time. If your last query was rate-limited, wait until the specified time has passed before reconnecting.",
     "轮询设置已恢复默认值，请核对查询间隔。": "Polling settings were reset. Check the interval.",
     "提示音音量已恢复为 85%，请在监测前确认。": "Alert volume was reset to 85%. Check it before monitoring.",
     "已重新生成本机连接凭据，无需修改 jAccount 密码。": "Local connection credentials were renewed. Your jAccount password is unaffected.",

@@ -22,6 +22,20 @@ class RuntimeRecoveryTests(unittest.TestCase):
         self.addCleanup(controller.close)
         return controller
 
+    def test_corrupt_school_wait_is_quarantined_and_reported_without_starting(self):
+        path = self.root / "school-wait.json"
+        damaged = b'{"receivedAt":123,"seconds":"private-invalid-value"}'
+        path.write_bytes(damaged)
+        controller = self.launch()
+        state = controller.state()
+        self.assertEqual(state["recoveredFiles"], ["school-wait"])
+        self.assertNotIn("private-invalid-value", json.dumps(state))
+        self.assertEqual(state["activity"], "idle")
+        self.assertFalse(state["running"])
+        self.assertIsNone(state["pending"])
+        original, = self.root.glob("school-wait.json.*.invalid")
+        self.assertEqual(original.read_bytes(), damaged)
+
     def test_isolated_settings_repair_and_private_originals(self):
         invalid = {"config.json": b'{"intervalSeconds":', "alarm-settings.json": b'{"volumePercent": -2}',
                    "pairing.json": b'["not-an-object"]'}

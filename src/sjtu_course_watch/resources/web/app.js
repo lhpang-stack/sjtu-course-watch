@@ -572,6 +572,7 @@ function renderMonitorTimer(){
 }
 setInterval(renderMonitorTimer,250);
 const recoveryMessages={
+ 'school-wait':'未能恢复学校要求的等待时间。如上次查询受限，请等学校指定的时间结束后再连接。',
  'config':'轮询设置已恢复默认值，请核对查询间隔。',
  'alarm-settings':'提示音音量已恢复为 85%，请在监测前确认。',
  'pairing':'已重新生成本机连接凭据，无需修改 jAccount 密码。',

@@ -746,9 +746,10 @@ test('new course alarm opens even with no running monitor and disconnected brows
 });
 test('only known recovery types are shown, dismissal survives refresh',async()=>{
  const h=await harness();
- await h.render({active:false},{recoveredFiles:['alarm-settings','private/unknown']});
+ await h.render({active:false},{recoveredFiles:['alarm-settings','school-wait','private/unknown']});
  assert.equal(h.get('recoveryNotice').hidden,false);
- assert.equal(h.get('recoveryItems').children.length,1);
+ assert.equal(h.get('recoveryItems').children.length,2);
+ assert.match(h.get('recoveryItems').children[1].textContent,/等待时间/);
  assert.match(h.get('recoveryItems').children[0].textContent,/85%/);
  h.get('dismissRecovery').onclick();await h.tick();
  assert.equal(h.get('recoveryNotice').hidden,true);
