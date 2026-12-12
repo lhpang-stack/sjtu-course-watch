@@ -8,6 +8,7 @@
  const textSources=new WeakMap(),attributeSources=new WeakMap();
  const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
  let pattern=null,entries={};
+ let revision=0;
  let translationConfig=null,translationTimer=null,translationBusy=false;
  const translated=new Map(),queued=new Map();
  const han=/[\u3400-\u9fff]/u;
@@ -38,7 +39,7 @@
    for(let i=0;i<keys.length;i++)translated.set(keys[i],result.translations[i]);
   }catch{
    for(let i=0;i<keys.length;i++)translated.set(keys[i],batch[i].language==='fr'?'Traduction indisponible':'Translation unavailable');
-  }finally{translationBusy=false;apply();if(queued.size&&!translationTimer)translationTimer=setTimeout(flushTranslations,30);}
+  }finally{revision++;translationBusy=false;apply();if(queued.size&&!translationTimer)translationTimer=setTimeout(flushTranslations,30);}
  }
  function configureTranslation(value){const changed=!!value?.available!==!!translationConfig?.available;translationConfig=value;if(changed)apply();}
  function rebuild(){entries={...(dictionaries[locale]||{})};const keys=Object.keys(entries).sort((a,b)=>b.length-a.length);pattern=keys.length?new RegExp(keys.map(escape).join('|'),'gu'):null;}
@@ -60,6 +61,13 @@
   const select=document.getElementById('languageSetting');select.value=locale;select.onchange=()=>change(select.value);
   rebuild();apply();
  });
- const lookup=(value,kind='text')=>translated.get(keyFor(locale,kind,String(value??'')))??translate(value);
- globalThis.SJTUI18n={translate,lookup,locale:()=>locale,change,traditional,configureTranslation};rebuild();
+ // Match exactly the strings shown for school data, without queuing translations
+ // for thousands of off-screen records just because a search was typed.
+ function lookup(value,kind='text'){
+  const original=String(value??'');
+  if(locale==='zh-CN'||locale==='zh-TW')return translate(original);
+  const cached=translated.size?translated.get(keyFor(locale,kind,original)):undefined;
+  return cached??entries[original]??original;
+ }
+ globalThis.SJTUI18n={translate,lookup,revision:()=>revision,locale:()=>locale,change,traditional,configureTranslation};rebuild();
 })();

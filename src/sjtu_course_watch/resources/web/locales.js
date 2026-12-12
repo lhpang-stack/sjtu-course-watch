@@ -1,6 +1,11 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "筛选只改变显示范围。勾选类别会将该类别的全部教学班加入队列。": "Filters only change what you see. Checking a category adds all its classes to the queue.",
+    "课程号、教师、时间或地点，用空格组合": "Search by course, instructor, time or place. Separate terms with spaces.",
+    "仅看已选": "Selected only",
+    "重置筛选": "Reset filters",
+    "当前队列为空": "Your queue is empty",
     "已在本机保留异常文件": "Original files were kept on this device",
     "知道了": "Dismiss",
     "轮询设置已恢复默认值，请核对查询间隔。": "Polling settings were reset. Check the interval.",
@@ -489,6 +494,11 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "筛选只改变显示范围。勾选类别会将该类别的全部教学班加入队列。": "Les filtres modifient uniquement l’affichage. Cocher une catégorie ajoute tous ses groupes à la file.",
+    "课程号、教师、时间或地点，用空格组合": "Cours, enseignant, horaire ou lieu. Séparez les mots par des espaces.",
+    "仅看已选": "Sélection uniquement",
+    "重置筛选": "Effacer les filtres",
+    "当前队列为空": "La file est vide",
     "已在本机保留异常文件": "Fichiers d’origine conservés sur cet appareil",
     "知道了": "Compris",
     "轮询设置已恢复默认值，请核对查询间隔。": "Réglages par défaut rétablis. Vérifiez l’intervalle.",

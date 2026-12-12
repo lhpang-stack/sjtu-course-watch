@@ -132,6 +132,7 @@ function syncDraft(s){
  const changed=context!==lastContextKey,initial=lastTargetsKey===null;
  const confirmed=key===queueKey(targetPayload());
  if(changed||initial){
+  if(changed&&!initial)resetSearch();
   clearDraft();draftEdited=false;lastStoredQueue=null;$('draftError').hidden=true;
   let restored=targets;
   if(initial&&context&&!s.running&&s.activity==='idle'&&!s.alarm?.active){
@@ -224,21 +225,62 @@ function refreshOpenDetails(s){
  const live=s.observations?.find(item=>item.id===row.id);
  showCourseDetails(row,live||row,!!live);
 }
+// Full catalog responses replace their row objects. Compact /state responses
+// retain those objects, so a weak cache expires with the old catalog.
+const searchIndex=new WeakMap();
+function normalizeSearch(value){
+ return value.normalize('NFKC').toLowerCase().replace(/星期|礼拜|禮拜|週/g,'周')
+  .replace(/周天/g,'周日').replace(/[–—−]/g,'-').trim();
+}
+function matchesCourse(row,terms,language,revision){
+ let entry=searchIndex.get(row);
+ if(!entry){
+  const raw=[row.code,row.name,row.className,display(row.teachers),display(row.schedule),
+   row.campus,display(row.location),row.department,row.courseType,row.teachingLanguage,...(row.categoryLabels||[])].join(' ');
+  entry={text:normalizeSearch(raw)};
+  searchIndex.set(row,entry);
+ }
+ return terms.every(term=>{
+  if(entry.text.includes(term))return true;
+  if(language==='zh-CN'||(language==='zh-TW'&&!/[\u3400-\u9fff]/.test(term)))return false;
+  if(entry.language!==language||entry.revision!==revision){
+   const extra=language==='zh-TW'?localized(entry.text):[
+    translatedSearch(row.name||''),translatedSearch([row.code,row.name].filter(Boolean).join(' · ')),
+    translatedSearch(teacherNames(row.teachers),'name'),translatedSearch(display(row.schedule),'schedule'),
+    ...(row.categoryLabels||[]).map(label=>translatedSearch(label))].join(' ');
+   entry.extra=normalizeSearch(extra);
+   entry.language=language;entry.revision=revision;
+  }
+  return entry.extra.includes(term);
+ });
+}
+function resetSearch(){
+ $('filter').value='';$('browseCategory').value='';$('onlyQueued').checked=false;catalogPage=0;
+}
 function renderCourses(){
- const rows=state?.catalog?.courses||[],query=$('filter').value.trim().toLowerCase(),category=$('browseCategory').value,canEdit=editable();
- const filtered=rows.filter(row=>(!category||(row.categoryIds||[]).includes(category))&&[row.name,row.code,row.className,display(row.teachers),display(row.schedule),...(row.categoryLabels||[]),translatedSearch(row.name||''),translatedSearch([row.code,row.name].filter(Boolean).join(' · ')),translatedSearch(teacherNames(row.teachers),'name'),translatedSearch(display(row.schedule),'schedule'),localized((row.categoryLabels||[]).join(' '))].join(' ').toLowerCase().includes(query));
+ const rows=state?.catalog?.courses||[],query=normalizeSearch($('filter').value),category=$('browseCategory').value,canEdit=editable();
+ const queued=!!$('onlyQueued').checked,terms=query?query.split(/\s+/):[];
+ const language=globalThis.SJTUI18n?.locale()||'zh-CN',revision=globalThis.SJTUI18n?.revision?.()||0;
+ const filtered=!category&&!queued&&!query?rows:rows.filter(row=>
+  (!category||(row.categoryIds||[]).includes(category))&&(!queued||selected(row))&&
+  (!query||matchesCourse(row,terms,language,revision)));
+ $('resetSearch').hidden=!query&&!category&&!queued;
+ $('searchScope').hidden=!query&&!queued;
  const pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));catalogPage=Math.min(catalogPage,pages-1);
  const pageRows=filtered.slice(catalogPage*PAGE_SIZE,(catalogPage+1)*PAGE_SIZE);
  const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
- const key=JSON.stringify([pageRows,pageRows.map(row=>[latest.get(row.id),readingSource(latest.get(row.id),latest.has(row.id))]),targetPayload(),canEdit,query,category,catalogPage]);
+ const key=JSON.stringify([pageRows,pageRows.map(row=>[latest.get(row.id),readingSource(latest.get(row.id),latest.has(row.id))]),targetPayload(),canEdit,query,category,queued,catalogPage]);
  if(key!==courseRenderKey){
   courseRenderKey=key;$('courses').replaceChildren();
+  for(const key of choiceControls.keys())if(key.startsWith('class:'))choiceControls.delete(key);
   for(const row of pageRows){
    const included=(row.categoryIds||[]).some(id=>chosenCategories.has(id)),checked=selected(row),article=text($('courses'),'article','','courseCard'+(checked?' selected':''));
    const label=text(article,'div','','courseMain');label.setAttribute('role','button');label.tabIndex=canEdit?0:-1;label.setAttribute('aria-pressed',String(checked));label.setAttribute('aria-disabled',String(!canEdit||row.detailsComplete!==true));choiceControls.set('class:'+row.id,label);
    const toggle=()=>{if(!editable()||row.detailsComplete!==true)return;
     if(selected(row))removeQueuedRow(row);else chosenClasses.add(row.id);
-    queueChanged();choiceControls.get('class:'+row.id)?.focus();
+    queueChanged();
+    const next=choiceControls.get('class:'+row.id);
+    if(next)next.focus();else $('filter').focus();
    };
    article.onclick=toggle;label.onclick=event=>{event?.stopPropagation?.();toggle();};label.onkeydown=event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();toggle();}};
    const reading=latest.get(row.id)||row,source=readingSource(reading,latest.has(row.id));
@@ -246,13 +288,18 @@ function renderCourses(){
    badge.hidden=!badge.textContent;
    badge.title=localized(source)+' · '+time(reading.selectionAt||row.observedAt);
    const identity=text(content,'div','','teacherTime');text(identity,'span',teacherNames(row.teachers)||'任课老师待确认').setAttribute('data-translation-kind','name');text(identity,'span',display(row.schedule)||'上课时间待确认').setAttribute('data-translation-kind','schedule');
+   const venue=[row.campus,display(row.location)].filter(Boolean).join(' · ');
+   if(venue)text(identity,'span',venue);
    if(!badge.hidden)text(content,'span',source,'readingOrigin');
    const details=text(article,'button','查看教学班详情','courseDetailsButton');details.type='button';details.onclick=event=>{event?.stopPropagation?.();showCourseDetails(row,reading,latest.has(row.id));};
    if(!row.detailsComplete)text(content,'div','详情尚未完整读取','includedNote');
   }
-  if(!filtered.length)text($('courses'),'div',query||category?'没有匹配的教学班':state?.catalog?.status==='syncing'?'正在读取课程':'尚无课程','emptyState');
+  if(!filtered.length)text($('courses'),'div',queued&&!query&&!category?'当前队列为空':query||category||queued?'没有匹配的教学班':state?.catalog?.status==='syncing'?'正在读取课程':'尚无课程','emptyState');
  }
  $('shown').textContent=filtered.length+' 个教学班';$('pageLabel').textContent=(catalogPage+1)+' / '+pages+' 页';$('previousPage').disabled=catalogPage===0;$('nextPage').disabled=catalogPage>=pages-1;
+ $('topPages').hidden=pages<=1;
+ $('topPageLabel').textContent=(catalogPage+1)+' / '+pages;
+ $('topPrevious').disabled=catalogPage===0;$('topNext').disabled=catalogPage>=pages-1;
 }
 const pages={monitor:['监测中心','','stepMonitor'],records:['运行记录','','stepRecords'],connection:['学校连接','','stepConnect']};
 function navigatePage(){
@@ -266,7 +313,7 @@ function navigatePage(){
  }
  $('pageTitle').textContent=pages[activePage][0];$('pageSubtitle').textContent=pages[activePage][1];
  if(typeof window.scrollTo==='function')window.scrollTo({top:0,left:0,behavior:'instant'});
- if(state){renderCatalog();renderMonitorTargets();}
+ if(state)renderCatalog();
 }
 function renderMonitorTargets(){
  if(activePage!=='monitor')return;
@@ -443,7 +490,7 @@ function render(s){
  }
  stateGeneration++;state=s;timerReceivedAt=Date.now();renderMonitorTimer();failures=0;document.body.classList.remove('offline');const ready=s.connected&&s.compatible;
  $('bridge').textContent=s.desktop?(ready?'内置查询器已就绪':'内置查询器未连接'):(ready?'浏览器已连接':s.connected?'请重新加载连接组件':'浏览器未连接');$('bridge').className='pill '+(ready?'good':'bad');
- syncDraft(s);renderScanStatus(s,ready);renderSession(s);renderCatalog();renderMonitorTargets();
+ syncDraft(s);renderScanStatus(s,ready);renderSession(s);renderCatalog();
  setProcessState(processState(s,ready),$('status').textContent);
  const scan=s.pending?.scanStatus;
  const reading=s.activity==='catalog',catalogError=typeof s.catalog?.error==='string'?s.catalog.error:s.catalog?.error?.message;
@@ -529,7 +576,22 @@ $('volume').onchange=async()=>{
   $('volume').value=applied;$('volumeLabel').textContent=applied+'%';browserAlarm.volume=applied/100;
  }
 };
-$('filter').oninput=()=>{catalogPage=0;renderCourses();};$('browseCategory').onchange=()=>{catalogPage=0;renderCourses();};$('previousPage').onclick=()=>{catalogPage=Math.max(0,catalogPage-1);renderCourses();};$('nextPage').onclick=()=>{catalogPage++;renderCourses();};
+$('filter').oninput=()=>{catalogPage=0;renderCourses();};
+$('onlyQueued').onchange=$('filter').oninput;
+$('browseCategory').onchange=()=>{catalogPage=0;renderCatalog();};
+$('resetSearch').onclick=()=>{resetSearch();renderCatalog();$('filter').focus();};
+function turnPage(step){
+ catalogPage=Math.max(0,catalogPage+step);renderCourses();
+ $('searchTools').scrollIntoView?.({block:'start'});
+}
+$('previousPage').onclick=$('topPrevious').onclick=()=>turnPage(-1);
+$('nextPage').onclick=$('topNext').onclick=()=>turnPage(1);
+document.addEventListener?.('keydown',event=>{
+ if(activePage!=='monitor'||$('courseDialog').open||$('refreshDialog').open||event.isComposing)return;
+ if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='f'){
+  event.preventDefault();$('filter').focus();$('filter').select?.();
+ }
+});
 let intervalDirty=false,intervalSaving=false,intervalTimer=null;
 async function saveInterval(){
  clearTimeout(intervalTimer);
@@ -587,4 +649,4 @@ applyTheme();
 
 
 
-if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{updatePreferenceMenus();renderMonitorTimer();courseRenderKey=null;categoryRenderKey=null;monitorRenderKey=null;if(state){renderCatalog();renderMonitorTargets();}});
+if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{updatePreferenceMenus();renderMonitorTimer();courseRenderKey=null;categoryRenderKey=null;monitorRenderKey=null;if(state)renderCatalog();});

@@ -94,3 +94,13 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface)
 .recoveryNotice ul{margin:4px 0 0;padding-left:20px;font-weight:400}
 .recoveryNotice button{flex:none}
 @media(max-width:720px){.recoveryNotice{flex-direction:column}}
+
+#searchTools{scroll-margin-top:20px;align-items:center;flex-wrap:wrap}
+#searchTools .searchField{flex:1 1 280px}
+.queueFilter,.matchSummary,#topPages{display:flex;align-items:center;gap:8px}
+.queueFilter{cursor:pointer;font-weight:500;white-space:nowrap;flex:none}
+.queueFilter input{margin:0;flex:none;accent-color:var(--accent);width:16px;height:16px}
+.listHeading,.matchSummary{flex-wrap:wrap}
+#topPages{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+#topPages button{font-size:20px;line-height:1;min-height:32px;padding:4px 11px}
+.searchScope{margin:-7px 0 18px;line-height:1.6}

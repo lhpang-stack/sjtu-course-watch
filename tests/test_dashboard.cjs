@@ -404,6 +404,53 @@ test('expired school session cannot start even with complete catalogue and chose
  const h=await harness();await h.render({active:false},{running:false,activity:'idle',session:{status:'expired'},targets:{categoryIds:['general'],classIds:[],resolvedCount:3}});
  assert.equal(h.get('start').disabled,true);await h.get('start').onclick();assert.equal(h.requests.some(r=>r.url==='/api/start'),false);assert.match(h.get('connectionTitle').textContent,/需要学校登录/);
 });
+test('full-width course codes and independent terms search teachers, campus and day',async()=>{
+ const h=await harness(),c=catalog();
+ c.courses[0].campus='闵行';c.courses[0].location='东中院';
+ await h.render({active:false},{catalog:c});
+ for(const query of ['ＡＲＴ１００１　老师甲','星期二 闵行 art1001','东中院 1–2 艺术']){
+  h.get('filter').value=query;h.get('filter').oninput();
+  assert.equal(h.get('shown').textContent,'1 个教学班',query);
+ }
+ h.get('filter').value='闵行 老师乙';h.get('filter').oninput();
+ assert.equal(h.get('shown').textContent,'0 个教学班');
+ c.courses[1].campus='闵行';await h.render({active:false},{catalog:c});
+ assert.equal(h.get('shown').textContent,'1 个教学班');
+});
+test('selected-only and reset never add or remove targets or send requests',async()=>{
+ const h=await harness();await h.render({active:false},{running:false,activity:'idle'});
+ h.get('courses').children[0].children[0].onclick();
+ const initial=h.requests.length;
+ h.get('onlyQueued').checked=true;h.get('onlyQueued').onchange();
+ assert.equal(h.get('shown').textContent,'1 个教学班');
+ h.get('filter').value='老师乙';h.get('filter').oninput();
+ assert.equal(h.get('shown').textContent,'0 个教学班');
+ h.get('resetSearch').onclick();
+ assert.equal(h.get('shown').textContent,'3 个教学班');
+ assert.equal(h.run('resolvedRows().length'),1);
+ assert.equal(h.requests.length,initial);
+});
+test('top pager releases previous card references and a new account resets search',async()=>{
+ const h=await harness(),c=catalog();
+ c.courses=Array.from({length:105},(_,i)=>({...c.courses[0],id:'row'+i}));
+ await h.render({active:false},{catalog:c});
+ h.get('topNext').onclick();h.get('topNext').onclick();
+ assert.equal(h.get('topPageLabel').textContent,'3 / 3');
+ assert.equal(h.get('topNext').disabled,true);
+ assert.equal(h.run("Array.from(choiceControls.keys()).filter(k=>k.startsWith('class:')).length"),25);
+ h.get('filter').value='老师甲';h.get('filter').oninput();
+ await h.render({active:false},{catalog:{...c,context:{key:'different'}}});
+ assert.equal(h.get('filter').value,'');
+ assert.equal(h.get('topPageLabel').textContent,'1 / 3');
+});
+test('cached translated terms refresh when offline translation arrives',async()=>{
+ const h=await harness();
+ h.run("globalThis.SJTUI18n={locale:()=> 'en',revision:()=>0,lookup:v=>v,translate:v=>v}");
+ h.get('filter').value='university';h.get('filter').oninput();
+ assert.equal(h.get('shown').textContent,'0 个教学班');
+ h.run("SJTUI18n.revision=()=>1;SJTUI18n.lookup=v=>v==='数学导论'?'University Mathematics':v;renderCourses()");
+ assert.equal(h.get('shown').textContent,'1 个教学班');
+});
 test('browse filter changes visible cards without changing selected scope',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle'});h.run("chosenClasses.add('b');renderCatalog()");
  h.get('browseCategory').value='major';h.get('browseCategory').onchange();assert.equal(h.get('courses').children.length,1);assert.equal(h.run('resolvedRows().length'),1);assert.equal(h.run("chosenClasses.has('b')"),true);

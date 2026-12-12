@@ -30,6 +30,8 @@ Windows 在 PowerShell 中进入解压后包含 EXE 的目录，运行：
 
 在项目根目录运行 `python scripts/check/verify_desktop_launch.py`。用临时数据目录启动桌面程序，再分别从相同端口和不同端口重复启动，确认原进程应答、配置未重写、退出后可以重开。重启前向临时目录写入截断的配置文件，验证应用保留原件并恢复默认间隔。另用无关监听器验证启动冲突不写个人配置。离屏检查只能验证唤回请求已处理，实际前台焦点需在桌面上核对。
 
+使用 `python scripts/check/verify_catalog_search.py` 验证本地合成目录的组合搜索、筛选、翻页、快捷键事件和四语布局。运行 `python scripts/benchmarks/benchmark_search.py` 测量 5000 个合成教学班的输入和排版耗时。匹配数按当前页卡片计，最多显示 40 个。以上均不连接学校。
+
 ## 实际学校功能
 
 1. 在没有安装浏览器扩展的情况下启动，出现独立助手窗口。
