@@ -33,20 +33,24 @@
   }
   function checkPage(operation) {
     checkOperation(operation);
-    if (document.querySelector('input[type="password"]') && visible(document.querySelector('input[type="password"]'))) {
+    if (Array.from(document.querySelectorAll('input[type="password"]')).some(visible) ||
+        visible(document.querySelector('input[type="password"]'))) {
       throw fail('auth', '监测页面需要重新登录。请完成登录后在控制台继续。');
     }
-    const notices = Array.from(document.querySelectorAll('[role="dialog"],.modal,.bootbox,.ui-dialog,.alert,.layui-layer')).filter(visible).map(text).join(' ');
+    const notices = Array.from(document.querySelectorAll('[role="dialog"],.modal,.bootbox,.ui-dialog,.alert,.layui-layer')).filter(visible).map(e => e.innerText ?? text(e)).join(' ');
     const pageText = document.querySelector('tr.body_tr') ? '' : document.body?.innerText || '';
-    const loginText = notices + ' ' + document.title + (pageText.length < 1600 ? ' ' + pageText : '');
+    const loginText = clean([notices, document.title, pageText.length < 1600 ? pageText : ''].join(' '));
     if (/(?:登录|会话|session).{0,12}(?:过期|失效|超时)|请.{0,6}重新登录|未登录|登录已超时/i.test(loginText)) {
       throw fail('auth', '网站提示登录或会话已失效。请重新登录后继续。');
     }
-    if (/请勿频繁|操作过于频繁|访问过于频繁|请求过于频繁|稍后再试|too many requests/i.test(notices)) {
-      throw fail('rate_limit', '网站提示查询过于频繁。请在监测页查看提示，程序会降低频率。');
-    }
     const captcha = Array.from(document.querySelectorAll('input')).find(input => visible(input) && /验证码/.test((input.placeholder || '') + (input.getAttribute('aria-label') || '')));
     if (captcha) throw fail('auth', '网站要求验证码，请手动完成验证后继续监测。');
+    if (/请勿频繁|操作过于频繁|访问过于频繁|请求过于频繁|toomanyrequests/i.test(loginText)) {
+      throw fail('rate_limit', '网站提示查询过于频繁。请在监测页查看提示，程序会降低频率。');
+    }
+    if (/系统正在维护|系统维护中|系统暂不可用|服务暂不可用/.test(loginText) || /稍后再试/.test(notices)) {
+      throw fail('network', '学校系统暂不可用，请稍后重新检查。');
+    }
     // A closed window is a normal response, even when identity fields are absent.
     if (pageRole() === 'selection' && /当前不属于选课阶段/.test((notices + pageText).replace(/\s/g, ''))) {
       throw fail('outside_period', '当前不在选课阶段');

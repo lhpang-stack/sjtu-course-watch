@@ -1,6 +1,7 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "学校系统暂不可用，请稍后重新检查。": "The university system is temporarily unavailable. Check again later.",
     "管理学校连接": "Manage connection",
     "停止监测": "Stop monitoring",
     "连接学校": "Connect to school",

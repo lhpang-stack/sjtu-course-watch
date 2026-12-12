@@ -43,6 +43,18 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
   account.value = '';
   body.innerText = '缴费 查询 重置条件 对不起，当前不属于选课阶段，如有需要，请与管理员联系！';
   await assert.rejects(readContext(operation), error => error.kind === 'outside_period');
+  const closed = body.innerText;
+  for (const [notice,kind] of [['请 重 新 登 录','auth'],['系统正在维护','network'],['请求过于频繁','rate_limit']]) {
+    body.innerText = closed + notice;
+    await assert.rejects(readContext(operation), error => error.kind === kind);
+  }
+  const queryAll = document.querySelectorAll;
+  document.querySelectorAll = selector => selector.includes('.modal') ? [cell('系统维护中，请稍后再试')] : [];
+  body.innerText = closed;
+  await assert.rejects(readContext(operation), error => error.kind === 'network');
+  document.querySelectorAll = selector => selector.includes('password') ? [cell('',false),cell('')] : [];
+  await assert.rejects(readContext(operation), error => error.kind === 'auth');
+  document.querySelectorAll = queryAll;
   body.innerText += ' 请重新登录';
   await assert.rejects(readContext(operation), error => error.kind === 'auth');
   body.innerText = '';

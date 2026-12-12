@@ -37,6 +37,16 @@ class SessionTests(unittest.TestCase):
   self.assertFalse(self.c.running);self.assertFalse(self.c.alarm['active'])
   self.assertEqual(self.c.targets['resolvedCount'],1)
   self.assertFalse(self.c.observations)
+ def test_conflicting_session_notices_never_confirm_a_closed_window(self):
+  for kind in ('auth', 'network', 'rate_limit'):
+   for reverse in (True, False):
+    self.check()
+    errors=[{'kind':'outside_period','message':'closed'}, {'kind':kind,'message':'priority'}]
+    self.c.receive_result(self.p,self.result(errors=errors[::-1] if reverse else errors))
+    self.assertEqual(self.c.session['status'],'expired' if kind=='auth' else 'connection_error')
+    self.assertEqual(self.c.session['message'],'priority')
+    self.assertEqual(self.c.targets['resolvedCount'],1)
+    self.assertIsNone(self.c.pending)
  def test_closed_during_refresh_keeps_targets_and_stops(self):
   self.c.sync_catalog();self.c.tick()
   self.c.receive_result(self.p,self.result(errors=[{'kind':'outside_period'}]))

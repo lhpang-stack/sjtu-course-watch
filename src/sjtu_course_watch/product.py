@@ -131,6 +131,11 @@ class ProductController(Controller):
 
     def _session_result(self, message):
         errors = self._errors(message)
+        # Authentication and connectivity failures take precedence over a
+        # generic page notice, regardless of the order reported by the reader.
+        priority = ("auth", "rate_limit", "network")
+        errors = sorted(errors, key=lambda e: priority.index(e.get("kind"))
+                        if e.get("kind") in priority else len(priority))
         page = message.get("workPage")
         if isinstance(page, dict) and page.get("state") in {"selection", "login", "other"}:
             self.work_page = {"state": page["state"]}
@@ -492,7 +497,9 @@ class ProductController(Controller):
                 return False
             errors = self._errors(message)
             if (final and any(e.get("kind") == "outside_period" for e in errors)
-                    and not any(e.get("kind") == "auth" for e in errors)):
+                    and not any(e.get("kind") == "auth" for e in errors)
+                    and not (self.activity == "session" and any(
+                        e.get("kind") in ("network", "rate_limit") for e in errors))):
                 return self._outside_period()
             if self.activity == "session":
                 return self._session_result(message) if final else True

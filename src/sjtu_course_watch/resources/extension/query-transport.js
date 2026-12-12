@@ -22,10 +22,25 @@
       const raw = await response.text();
       if (controller.signal.aborted) throw failure(signal?.aborted ? 'busy' : 'network', '查询已取消或超时。');
       if (raw.length > 10000000) throw failure('dom', '学校查询响应超出允许大小。');
-      if (/(?:登录|会话|session).{0,12}(?:过期|失效|超时)|请.{0,6}重新登录|<input[^>]+type=["']password/i.test(raw)) throw failure('auth', '学校会话已失效，请重新登录。');
-      if (/当前不属于选课阶段/.test(raw)) throw failure('outside_period', '当前不在选课阶段');
+      // Only inspect top-level notices. Course names and notes are data.
+      let data, notice;
+      try {
+        data = JSON.parse(raw);
+        notice = typeof data === 'string' ? data :
+          [data?.message, data?.msg, data?.error, data?.errorMessage].filter(v => typeof v === 'string').join(' ');
+      } catch {
+        const markup = raw.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+        if (/<input\b[^>]*\btype\s*=\s*["']?password\b/i.test(markup)) throw failure('auth', '学校会话已失效，请重新登录。');
+        notice = markup.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ');
+      }
+      const compact = notice.replace(/\s/g, '');
+      if (/(?:登录|会话|session).{0,12}(?:过期|失效|超时)|请.{0,6}重新登录|未登录/i.test(compact)) throw failure('auth', '学校会话已失效，请重新登录。');
+      if (/操作过于频繁|访问过于频繁|请求过于频繁|toomanyrequests/i.test(compact)) throw failure('rate_limit', '学校提示查询过于频繁，已停止本轮请求。');
+      if (/系统正在维护|系统维护中|系统暂不可用|服务暂不可用/.test(compact)) throw failure('network', '学校系统暂不可用，请稍后重新检查。');
+      if (compact.includes('当前不属于选课阶段')) throw failure('outside_period', '当前不在选课阶段');
       if (kind === 'category') return raw;
-      try { return JSON.parse(raw); } catch { throw failure('dom', '学校返回了非预期内容，未将其视为空结果。'); }
+      if (data !== undefined) return data;
+      throw failure('dom', '学校返回了非预期内容，未将其视为空结果。');
     } catch (e) {
       if (e.kind) throw e;
       throw failure(signal?.aborted ? 'busy' : 'network', signal?.aborted ? '查询已取消。' : '学校查询连接失败或超时，请检查网络与登录状态。');

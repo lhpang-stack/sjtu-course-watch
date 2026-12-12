@@ -19,3 +19,14 @@ test('abort interrupts response body read and transport errors remain sanitized'
  await assert.rejects(pending,e=>e.kind==='busy'&&!e.message.includes('private-response'));
  await assert.rejects(request('list',{}, {fetcher,timeoutMs:5}),e=>e.kind==='network');
 });
+
+test('course data cannot be mistaken for session notices',async()=>{
+ const rows=[{kcmc:'课程',note:'当前不属于选课阶段 请重新登录 系统维护中'}];
+ for(const data of [rows,{tmpList:rows}])assert.deepEqual(await request('list',{}, {fetcher:reply(200,JSON.stringify(data))}),data);
+ const html='<script>const message="当前不属于选课阶段"</script><p>课程</p>';
+ assert.equal(await request('category',{}, {fetcher:reply(200,html)}),html);
+ for(const [body,kind] of [['当前不属于<b>选课</b>&nbsp;阶段','outside_period'],['系统维护中 当前不属于选课阶段','network'],
+   ['<input type=password>当前不属于选课阶段','auth'],['{"msg":"请重新登录"}','auth'],['{"message":"请求过于频繁"}','rate_limit']]){
+  await assert.rejects(request('list',{}, {fetcher:reply(200,body)}),e=>e.kind===kind);
+ }
+});
