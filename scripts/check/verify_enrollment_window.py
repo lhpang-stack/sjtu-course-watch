@@ -1,6 +1,8 @@
 """Offline integration test for the native reader using a synthetic page."""
 from pathlib import Path
 import sys
+import json
+import re
 import threading
 import tempfile
 import time
@@ -9,7 +11,10 @@ output = Path("build/enrollment-check")
 output.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(Path.cwd()/'src'))
 from sjtu_course_watch.desktop import QApplication, DesktopController, DesktopWindow, QUrl, SELECTION_URL
-from sjtu_course_watch.server import NativeAlarm, WatchServer
+from sjtu_course_watch.server import WatchServer
+from sjtu_course_watch.desktop import WORLD
+sys.path.insert(0, str(Path.cwd()/'tests'))
+from test_server import SilentNotifier
 from PySide6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
 
 class Offline(QWebEngineUrlRequestInterceptor):
@@ -31,11 +36,83 @@ def settle():
     end = time.monotonic()+1.3
     wait(lambda: time.monotonic()>end)
 
+def test_cycle():
+    source=Path('src/sjtu_course_watch/resources/extension/query-context.js').read_text()
+    fields=set(' '.join(re.findall(r"const (?:LIST|DETAIL|EXTRA|requiredCategory) = '([^']+)'",source)).split())
+    fields.remove('jg_id')
+    values=dict.fromkeys(fields,'0')
+    values.update(jg_id_1='0',xh_id='synthetic-account',xkmcjzxskcs='10',xxdm='10248',rlkz='1')
+    inputs=''.join(f'<input type="hidden" id="{key}" value="{v}">' for key,v in values.items())
+    html="""<h5>2026-2027 学年 1 学期 第三轮（选课时间：模拟）</h5>
+        <a role="tab" id="tab_kklx_11" onclick="queryCourse(this,'11','round','2026','major','qualification')">公共选修课</a>"""+inputs
+    window.school.setHtml(html,QUrl(SELECTION_URL))
+    settle()
+    mock="""globalThis.count='30';
+    globalThis.fetch=async function(url) {
+     const row={kch_id:'COURSE',jxb_id:'CLASS',kcrow:'1',kch:'TEST101',kcmc:'测试课',jxbmc:'(2026-2027-1)-TEST101-01',yxzrs:globalThis.count,jxbxf:'2',cxbj:'0',fxbj:'0'};
+     const detail={jxb_id:'CLASS',jsxx:'private/老师/教授',sksj:'周一',jxdd:'教室',kkxymc:'学院',xqumc:'校区',kcxzmc:'选修',skfsmc:'中文',jxbrl:'30'};
+     const data=url.includes('PartDisplay')?JSON.stringify({flag:'1',tmpList:[row]}):url.includes('WithKch')?JSON.stringify([detail]):""" + json.dumps(inputs) + """;
+     return {ok:true,status:200,text:async()=>data};
+    }; true"""
+    def script(js):
+        result=[]
+        window.school.page().runJavaScript(js,WORLD,result.append)
+        wait(lambda:bool(result))
+        assert result[0] is True
+    script(mock)
+    controller.check_session()
+    controller.session_action='inspect'
+    controller.tick()
+    wait(lambda:controller.activity=='idle')
+    print('login',controller.session['status'])
+    assert controller.session['status']=='valid',controller.session
+    controller.sync_catalog()
+    controller.tick()
+    wait(lambda:not controller.pending)
+    print('catalog',controller.catalog.status,controller.last_error)
+    assert controller.catalog.status=='complete'
+    controller.set_targets({'categoryIds':[],'classIds':['CLASS']})
+    controller.start()
+    controller.tick()
+    wait(lambda:not controller.pending)
+    assert controller.running and not controller.alarm['active'] and controller.observations['CLASS']['selection']==30
+    # Check the dashboard over the actual local HTTP service and keep the
+    # details open as the next sample arrives.
+    def visible(expression):
+        values = []
+        window.dashboard.page().runJavaScript(expression, values.append)
+        wait(lambda: bool(values), 2)
+        return values[0] is True
+
+    window.dashboard.page().runJavaScript("location.hash='#monitor';refresh(true)")
+    wait(lambda: visible("document.querySelector('.courseState')?.textContent==='已满'"))
+    window.dashboard.page().runJavaScript("document.querySelector('.courseDetailsButton').click()")
+    wait(lambda: visible("document.getElementById('courseDialog').open && document.getElementById('readingSource').textContent==='监测读数'"))
+    settle()
+    assert window.grab().save(str(output / 'full.png'))
+    script("globalThis.count='29'; true")
+    controller.next_sample=controller.monotonic()
+    controller.tick()
+    wait(lambda:not controller.pending)
+    assert controller.alarm['kind']=='availability' and controller.alarm['active'] and not controller.running
+    assert controller.alarm['courses'][0]['detailFields']['已选人数'] == '29'
+    assert controller.catalog.courses['CLASS']['selection'] == 30
+    wait(lambda: visible("document.getElementById('refreshDialog').open && !document.getElementById('courseDialog').open && document.getElementById('refreshEvidence').textContent.includes('29 / 30')"))
+    settle()
+    assert visible("document.querySelector('.seatClass')?.textContent.endsWith('TEST101-01')")
+    assert window.grab().save(str(output / 'availability.png'))
+    window.dashboard.page().runJavaScript("document.getElementById('confirmRefresh').click()")
+    wait(lambda: controller.activity=='idle' and not controller.alarm['active'])
+    wait(lambda: visible("!document.getElementById('refreshDialog').open && document.querySelector('.readingOrigin')?.textContent==='历史读数'"))
+    assert controller.targets['resolvedCount']==1 and not controller.alarm['active']
+    print('Synthetic course: 30/30 full -> 29/30 alert -> confirmed, queue retained')
+
 with tempfile.TemporaryDirectory() as tmp:
-    controller = DesktopController(runtime=Path(tmp), notifier=NativeAlarm(no_audio=True))
+    controller = DesktopController(runtime=Path(tmp), notifier=SilentNotifier())
     server = WatchServer(controller,port=0)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     window = DesktopWindow(controller,server.server_address[1],Path(tmp))
+    window.dashboard.page().setAudioMuted(True)
     offline = Offline()
     window.school_profile.setUrlRequestInterceptor(offline)
     window.show()
@@ -90,6 +167,7 @@ with tempfile.TemporaryDirectory() as tmp:
             wait(lambda: bool(result))
             assert result[0] == '[false,true,true,"重新检查","已暂停学校查询，开放后请重新检查。"]', result
             assert window.grab().save(str(output/(page+'.png')))
+        test_cycle()
         print('PASS')
     finally:
         window.close()

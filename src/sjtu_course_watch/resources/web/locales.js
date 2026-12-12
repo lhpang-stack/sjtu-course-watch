@@ -1,6 +1,11 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "人数为提醒触发时的记录。请在学校页面确认余位并自行选课。": "Counts were recorded when the alert fired. Check availability and enroll on the university portal.",
+    "目录快照": "Catalog snapshot",
+    "监测读数": "Monitoring",
+    "历史读数": "Past reading",
+    "同一教学班的同时读数不一致，本批数据未采用。": "Conflicting readings at the same time. This batch was discarded.",
     "等待完成登录": "Waiting for sign-in",
     "请在学校窗口完成登录，返回自主选课页后将自动检查。": "Complete sign-in in the school window. The app will check the enrollment page on return.",
     "重新连接": "Reconnect",
@@ -465,6 +470,11 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "人数为提醒触发时的记录。请在学校页面确认余位并自行选课。": "Effectifs au moment de l’alerte. Vérifiez les places et inscrivez-vous sur le portail universitaire.",
+    "目录快照": "Catalogue enregistré",
+    "监测读数": "Suivi",
+    "历史读数": "Relevé antérieur",
+    "同一教学班的同时读数不一致，本批数据未采用。": "Relevés contradictoires au même instant. Ce lot a été ignoré.",
     "等待完成登录": "Connexion en attente",
     "请在学校窗口完成登录，返回自主选课页后将自动检查。": "Terminez la connexion dans la fenêtre universitaire. La vérification se fera à votre retour.",
     "重新连接": "Se reconnecter",

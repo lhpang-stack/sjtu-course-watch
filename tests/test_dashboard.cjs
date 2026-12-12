@@ -422,6 +422,34 @@ test('school metadata is rendered as literal text without HTML insertion',async(
  await h.render({active:false},{running:false,activity:'idle',catalog:unsafe});const title=h.get('courses').children[0].children[0].children[0].children[0].children[0];assert.equal(title.textContent,unsafe.courses[0].code+' · '+unsafe.courses[0].name);assert.equal(title.children.length,0);
 });
 
+test('open details follow fresh readings, then age without changing the selected class',async()=>{
+ const h=await harness(),c=catalog();
+ c.courses[0].detailFields={'已选/容量':'旧数据','已选人数':'35'};
+ await h.render({active:false},{catalog:c});
+ h.get('courses').children[0].children[1].onclick();
+ assert.equal(h.get('readingSource').textContent,'目录快照');
+ const live={id:'a',displayState:'numeric',selection:33,capacity:35,selectionAt:1000};
+ await h.render({active:false},{observations:[live]});
+ assert.equal(h.get('readingSource').textContent,'监测读数');
+ const values=h.get('courseDialogFields').children.map(x=>x.textContent);
+ assert.equal(values[values.indexOf('已选人数')+1],'33');
+ assert.ok(!values.includes('旧数据'));
+ assert.equal(h.get('closeCourseDialog').focusCalls,1);
+ h.setTime(1031000);await h.render({active:false});
+ assert.equal(h.get('readingSource').textContent,'历史读数');
+ await h.render({active:false},{catalog:{...c,context:{key:'different'}}});
+ assert.equal(h.get('courseDialog').open,false);
+});
+test('desktop evidence includes the exact class, count and observation time',async()=>{
+ const h=await harness();
+ const courses=[{id:'x',code:'ART1001',name:'测试',className:'ART1001-02',selection:29,capacity:30,selectionAt:999}];
+ await h.render(alert({courses}),{desktop:true,running:false,activity:'alert'});
+ const values=h.get('refreshEvidence').children[0].children.map(x=>x.textContent);
+ assert.ok(values.includes('ART1001-02'));
+ assert.ok(values.includes('29 / 30'));
+ assert.ok(values.includes(h.run('readingTime(999)')));
+ assert.match(h.get('refreshDialogMessage').textContent,/触发时/);
+});
 test('fresh monitor readings are distinct from catalogue snapshots',async()=>{
  const h=await harness();await h.render({active:false},{observations:[{id:'a',displayState:'numeric',selection:33,capacity:35,selectionAt:1000}]});
  const label=h.get('courses').children[0].children[0].children[0].children[0].children[1];assert.equal(label.textContent,'33 / 35');

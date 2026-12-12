@@ -13,6 +13,7 @@ const LOGIN_RECOVERY='点击“连接学校”打开工作页，完成登录后�
 const browserAlarm=new Audio('/assets/alarm.wav');browserAlarm.loop=true;browserAlarm.preload='none';
 let audioReady=false,audioStarting=false,audioFailure='',localSilencedAlarm=null;
 const time=v=>v?new Date(v*1000).toLocaleTimeString('zh-CN',{hour12:false}):'—';
+const readingTime=v=>v?new Date(v*1000).toLocaleString(globalThis.SJTUI18n?.locale()||'zh-CN',{hour12:false}):'—';
 const display=v=>Array.isArray(v)?v.join('、'):v===null||v===undefined?'':String(v);
 function text(parent,tag,content,cls){const el=document.createElement(tag);el.textContent=content;if(cls)el.className=cls;if(['courseName','teacherTime'].includes(cls))el.setAttribute('data-school-text','');parent.appendChild(el);return el;}
 function pauseBrowserSound(){browserAlarm.pause();}
@@ -53,7 +54,22 @@ function renderRefreshDialog(alarm){
  $('confirmRefresh').disabled=confirmPendingEvent===key;
  $('refreshEvidence').replaceChildren();
  const event=(state.events||[]).find(e=>e.id===alarm.eventId)||{};
- for(const row of (alarm.courses||event.courses||[]).slice(0,12)){
+ const courses=alarm.courses||event.courses||[];
+ const showEvidence=state.desktop&&isCourseAlarm(alarm)&&courses.length;
+ if(showEvidence)$('refreshDialogMessage').textContent='人数为提醒触发时的记录。请在学校页面确认余位并自行选课。';
+ for(const row of courses){
+  if(showEvidence){
+   const item=text($('refreshEvidence'),'li','','seatEvidence');
+   text(item,'strong',[row.code,row.name].filter(Boolean).join(' · ')).setAttribute('data-school-text','');
+   text(item,'b',row.selection+' / '+row.capacity,'seatNumbers').setAttribute('data-no-translate','');
+   if(row.className)text(item,'span',row.className,'seatClass').setAttribute('data-no-translate','');
+   const teacher=text(item,'span',teacherNames(row.teachers)||'老师待确认');
+   teacher.setAttribute('data-school-text','');teacher.setAttribute('data-translation-kind','name');
+   const schedule=text(item,'span',display(row.schedule)||'时间待确认');
+   schedule.setAttribute('data-school-text','');schedule.setAttribute('data-translation-kind','schedule');
+   text(item,'time',readingTime(row.selectionAt||alarm.at)).setAttribute('data-no-translate','');
+   continue;
+  }
   text($('refreshEvidence'),'li',[row.name||row.code||'目标教学班',teacherNames(row.teachers)||'老师待确认',display(row.schedule)||row.className||'时间待确认',Number.isFinite(row.selection)&&Number.isFinite(row.capacity)?row.selection+' / '+row.capacity+' 人':'已显示未满'].join(' · '));
  }
  dialog.classList.toggle('test',isTest);
@@ -134,13 +150,33 @@ function renderCategories(){
  if(optionsKey!==categoryOptionsKey){categoryOptionsKey=optionsKey;const old=$('browseCategory').value;$('browseCategory').replaceChildren();const all=text($('browseCategory'),'option','所有类别');all.value='';for(const c of categories){const option=text($('browseCategory'),'option',c.label);option.value=c.id;}$('browseCategory').value=categories.some(c=>c.id===old)?old:'';}
 }
 function teacherNames(value){return display(value).split(/[；;、]/).map(part=>part.split(/[/／]/)[0].trim()).filter(Boolean).join('、');}
-function showCourseDetails(row,reading,isLive){
+let openDetails=null;
+function readingSource(reading,fromMonitor){
+ if(!fromMonitor)return '目录快照';
+ const age=Date.now()/1000-reading.selectionAt;
+ return state?.running&&!state?.lastError&&age>=-5&&age<=30?'监测读数':'历史读数';
+}
+function showCourseDetails(row,reading,fromMonitor){
+ const source=readingSource(reading,fromMonitor);
+ const signature=JSON.stringify([row,reading,source,globalThis.SJTUI18n?.locale()]);
+ if($('courseDialog').open&&openDetails?.signature===signature)return;
+ openDetails={id:row.id,context:state?.catalog?.context?.key,signature};
+ $('readingSource').textContent=source;
+ const stamp=fromMonitor?reading.selectionAt:row.observedAt;
+ $('readingTime').textContent=readingTime(stamp);
  $('courseDialogTitle').setAttribute('data-school-text','');$('courseDialogTitle').textContent=[row.code,row.name].filter(Boolean).join(' · ');
  const dl=$('courseDialogFields');dl.replaceChildren();
- const excluded=new Set(['选课备注','教学模式','待释放容量','实际释放时间','目录读取时间','详情来源','教学地点','上课教师']);
- const fields=[['教学班',row.className],['任课老师',teacherNames(row.teachers)],['上课时间',display(row.schedule)],['上课地点',display(row.location)],['开课学院',row.department],['校区',row.campus],['学分',row.credits],['授课语言',row.teachingLanguage],['课程性质',row.courseType],['备注',row.notes],['已选人数',reading.selection],['容量',reading.capacity],...(isLive?[['本轮人数读取',time(reading.selectionAt)]]:[])];
+ const excluded=new Set(['已选/容量','选课备注','教学模式','待释放容量','实际释放时间','目录读取时间','详情来源','教学地点','上课教师']);
+ const fields=[['教学班',row.className],['任课老师',teacherNames(row.teachers)],['上课时间',display(row.schedule)],['上课地点',display(row.location)],['开课学院',row.department],['校区',row.campus],['学分',row.credits],['授课语言',row.teachingLanguage],['课程性质',row.courseType],['备注',row.notes],['已选人数',reading.selection],['容量',reading.capacity]];
  const known=new Set();for(const [name,val] of [...fields,...Object.entries(row.detailFields||{})]){if(excluded.has(name)||known.has(name))continue;known.add(name);if(val===null||val===undefined||val==='')continue;text(dl,'dt',name);const valueNode=text(dl,'dd',display(val));valueNode.setAttribute('data-school-text','');if(/教师|老师/.test(name))valueNode.setAttribute('data-translation-kind','name');else if(/上课时间/.test(name))valueNode.setAttribute('data-translation-kind','schedule');}
- if(!$('courseDialog').open)$('courseDialog').showModal();$('closeCourseDialog').focus();
+ if(!$('courseDialog').open){$('courseDialog').showModal();$('closeCourseDialog').focus();}
+}
+function refreshOpenDetails(s){
+ if(!$('courseDialog').open||!openDetails)return;
+ const row=s.catalog?.courses?.find(item=>item.id===openDetails.id);
+ if(!row||openDetails.context!==s.catalog?.context?.key){$('courseDialog').close();openDetails=null;return;}
+ const live=s.observations?.find(item=>item.id===row.id);
+ showCourseDetails(row,live||row,!!live);
 }
 function renderCourses(){
  const rows=state?.catalog?.courses||[],query=$('filter').value.trim().toLowerCase(),category=$('browseCategory').value,canEdit=editable();
@@ -148,7 +184,7 @@ function renderCourses(){
  const pages=Math.max(1,Math.ceil(filtered.length/PAGE_SIZE));catalogPage=Math.min(catalogPage,pages-1);
  const pageRows=filtered.slice(catalogPage*PAGE_SIZE,(catalogPage+1)*PAGE_SIZE);
  const latest=new Map((state?.observations||[]).map(row=>[row.id,row]));
- const key=JSON.stringify([pageRows,pageRows.map(row=>latest.get(row.id)),targetPayload(),canEdit,query,category,catalogPage]);
+ const key=JSON.stringify([pageRows,pageRows.map(row=>[latest.get(row.id),readingSource(latest.get(row.id),latest.has(row.id))]),targetPayload(),canEdit,query,category,catalogPage]);
  if(key!==courseRenderKey){
   courseRenderKey=key;$('courses').replaceChildren();
   for(const row of pageRows){
@@ -159,9 +195,12 @@ function renderCourses(){
     queueChanged();choiceControls.get('class:'+row.id)?.focus();
    };
    article.onclick=toggle;label.onclick=event=>{event?.stopPropagation?.();toggle();};label.onkeydown=event=>{if(event.key===' '||event.key==='Enter'){event.preventDefault();toggle();}};
-   const reading=latest.get(row.id)||row,prefix=latest.has(row.id)?'最近：':'目录时：';
-   const content=text(label,'div','','courseContent'),top=text(content,'div','','courseTop');text(top,'span',[row.code,row.name||'课程名称待确认'].filter(Boolean).join(' · '),'courseName');const badge=text(top,'span',reading.displayState==='full'?'已满':availability(reading)?reading.selection+' / '+reading.capacity:'','courseState'+(reading.displayState==='full'?' full':availability(reading)?' available':''));badge.hidden=!badge.textContent;badge.title=prefix+(reading.selectionAt?time(reading.selectionAt):time(row.observedAt));
+   const reading=latest.get(row.id)||row,source=readingSource(reading,latest.has(row.id));
+   const content=text(label,'div','','courseContent'),top=text(content,'div','','courseTop');text(top,'span',[row.code,row.name||'课程名称待确认'].filter(Boolean).join(' · '),'courseName');const badge=text(top,'span',reading.displayState==='full'?'已满':availability(reading)?reading.selection+' / '+reading.capacity:'','courseState'+(source!=='监测读数'?' snapshot':reading.displayState==='full'?' full':availability(reading)?' available':''));
+   badge.hidden=!badge.textContent;
+   badge.title=localized(source)+' · '+time(reading.selectionAt||row.observedAt);
    const identity=text(content,'div','','teacherTime');text(identity,'span',teacherNames(row.teachers)||'任课老师待确认').setAttribute('data-translation-kind','name');text(identity,'span',display(row.schedule)||'上课时间待确认').setAttribute('data-translation-kind','schedule');
+   if(!badge.hidden)text(content,'span',source,'readingOrigin');
    const details=text(article,'button','查看教学班详情','courseDetailsButton');details.type='button';details.onclick=event=>{event?.stopPropagation?.();showCourseDetails(row,reading,latest.has(row.id));};
    if(!row.detailsComplete)text(content,'div','详情尚未完整读取','includedNote');
   }
@@ -350,7 +389,7 @@ function render(s){
  if(!volumeEditing){$('volume').value=s.alarmSettings?.volumePercent??85;$('volumeLabel').textContent=$('volume').value+'%';}
  $('testSound').disabled=false;
  $('soundError').hidden=!alarm.soundError&&!alarm.notificationError;$('soundError').textContent=[alarm.soundError?(alarm.soundError+(audioReady?' 已启用浏览器备用声音，请保持观察台打开。':' 请点击“测试弹窗与铃声”启用备用声音。')):'',alarm.notificationError||''].filter(Boolean).join(' ');
- syncBrowserSound(alarm);renderRefreshDialog(alarm);
+ syncBrowserSound(alarm);renderRefreshDialog(alarm);refreshOpenDetails(s);
  $('alarm').hidden=!alarm.active;$('alarm').classList.toggle('test',alarm.kind==='test');$('alarmKind').textContent=alarm.kind==='test'?'测试提醒':isCourseAlarm(alarm)?'目标课程提醒':'请检查监测状态';$('alarmTitle').textContent=alarm.title||'监测提醒';$('alarmMessage').textContent=alarm.message||'';document.title='SJTU选课助手';
  $('events').replaceChildren();for(const original of [...(s.events||[])].reverse().slice(0,30)){const e={...original};if(e.kind==='availability_acknowledged')e.title='本轮监测已结束';if(e.kind==='availability'&&typeof e.message==='string')e.message=e.message.replace('本次监测已暂停，确认后结束；请自行前往选课。','');const li=text($('events'),'li','');text(li,'time',time(e.at||e.timestamp));text(li,'div',e.title||e.message||e.type||e.kind||'运行事件');if(e.title&&e.message)text(li,'div',e.message);if(e.occurrences>1)text(li,'div','累计 '+e.occurrences+' 次 · 最近 '+time(e.lastAt||e.at),'confirmedNote');if(e.recoveredAt)text(li,'div','已恢复 · '+time(e.recoveredAt),'confirmedNote');if(e.acknowledgedAt)text(li,'div','已确认 · '+time(e.acknowledgedAt),'confirmedNote');}if(!s.events?.length)text($('events'),'li','还没有记录');
 }
@@ -359,7 +398,7 @@ async function refresh(force=false){
  const request=++refreshRequest,generation=stateGeneration,controller=new AbortController(),pending={controller,request};activeRefresh=pending;
  const timeout=setTimeout(()=>controller.abort(),8000);
  try{const r=await fetch('/api/state'+(state?.catalogVersion?'?catalogVersion='+encodeURIComponent(state.catalogVersion):''),{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('本机程序响应异常');const snapshot=await r.json();if(quitting||request!==refreshRequest||generation!==stateGeneration)return;render(snapshot);}
- catch(e){if(quitting||request!==refreshRequest||generation!==stateGeneration)return;failures++;if(state?.alarm)syncBrowserSound(state.alarm,true);document.body.classList.add('offline');$('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';$('status').textContent='监测状态待确认';setProcessState('error','本机程序连接中断');$('processPanel').hidden=false;$('schoolAction').hidden=true;$('checkSession').disabled=true;$('statusDetail').textContent='暂时无法读取本机状态，正在自动重试。';$('start').disabled=true;$('syncCatalog').disabled=true;if(failures===3){$('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';$('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';$('alarmKind').textContent='连接故障';}}
+ catch(e){if(quitting||request!==refreshRequest||generation!==stateGeneration)return;failures++;if(state?.alarm)syncBrowserSound(state.alarm,true);document.body.classList.add('offline');if($('courseDialog').open)$('courseDialog').close();$('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';$('status').textContent='监测状态待确认';setProcessState('error','本机程序连接中断');$('processPanel').hidden=false;$('schoolAction').hidden=true;$('checkSession').disabled=true;$('statusDetail').textContent='暂时无法读取本机状态，正在自动重试。';$('start').disabled=true;$('syncCatalog').disabled=true;if(failures===3){$('alarm').hidden=false;$('alarmTitle').textContent='本机程序连接中断';$('alarmMessage').textContent='当前无法确认监测仍在运行，请检查本机程序是否已关闭。';$('alarmKind').textContent='连接故障';}}
  finally{clearTimeout(timeout);if(activeRefresh===pending)activeRefresh=null;}
 }
 async function act(path,data={},quiet=false){

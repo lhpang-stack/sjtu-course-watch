@@ -256,6 +256,48 @@ class ProductTests(unittest.TestCase):
         self.assertTrue(self.controller.running)
         self.assertEqual(self.controller.targets["resolvedCount"], 1)
 
+    def test_newest_reading_per_class_wins_before_deciding_to_alert(self):
+        self.start()
+        first = self.observation(selectionAt=self.clock()-1)
+        latest = self.observation(selection=20, displayState="full")
+        self.controller.receive_result(self.peer, self.message(observations=[first, latest]))
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertEqual(self.controller.observations[first["id"]]["displayState"], "full")
+        self.assertEqual(self.controller.last_cycle["acceptedRows"], 1)
+
+    def test_invalid_batch_does_not_publish_a_partial_snapshot(self):
+        self.start(categories=["tab-a", "tab-b"])
+        batch = [self.observation(), self.observation(2, capacity=0)]
+        self.controller.receive_result(self.peer, self.message(observations=batch))
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertEqual(self.controller.observations, {})
+        self.assertEqual(self.controller.last_cycle["acceptedRows"], 0)
+
+    def test_equal_time_conflicts_do_not_ring(self):
+        self.start()
+        batch = [self.observation(), self.observation(selection=20, displayState="full")]
+        self.controller.receive_result(self.peer, self.message(observations=batch))
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertEqual(self.controller.last_error["kind"], "dom")
+
+    def test_failure_and_numeric_data_in_one_response_never_ring(self):
+        self.start()
+        self.controller.receive_result(self.peer, self.message(
+            errors=[{"kind": "network", "message": "模拟网络断开"}], observations=[self.observation()]))
+        self.assertFalse(self.controller.alarm["active"])
+        self.assertEqual(self.controller.observations, {})
+
+    def test_alarm_evidence_replaces_cached_detail_counts_without_mutating_catalog(self):
+        self.start()
+        key = row()["id"]
+        cached = self.controller.catalog.courses[key]["detailFields"]
+        cached.update({"已选人数": "20", "容量": "20", "已选/容量": "已满"})
+        self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))
+        live = self.controller.alarm["courses"][0]["detailFields"]
+        self.assertEqual(live["已选人数"], "19")
+        self.assertNotIn("已选/容量", live)
+        self.assertEqual(cached["已选人数"], "20")
+
     def test_full_to_numeric_alert_after_valid_full_sample(self):
         self.start()
         self.controller.receive_result(self.peer, self.message(observations=[self.observation(selection=20, displayState="full")]))

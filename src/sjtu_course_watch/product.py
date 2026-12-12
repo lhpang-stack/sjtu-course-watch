@@ -204,6 +204,7 @@ class ProductController(Controller):
             self.catalog_progress = {"reused": 0, "fetched": 0}
             self.catalog_progress_ids = set()
             self.catalog.begin_refresh()
+            self.observations.clear()
             self.catalog_run_id = secrets.token_hex(16)
             self.activity = "catalog"
             self._finish_monitor_timer()
@@ -389,6 +390,8 @@ class ProductController(Controller):
                 raise ValueError("目录读取不能触发监测提醒")
             return []
         available = []
+        newest = {}
+        conflicts = set()
         now = self.clock()
         for row in rows:
             if not isinstance(row, dict):
@@ -410,13 +413,30 @@ class ProductController(Controller):
             previous = self.observations.get(class_id)
             if previous and stamp <= previous["selectionAt"]:
                 continue
-            item = {**copy.deepcopy(known), "selection": selection, "capacity": capacity,
-                    "displayState": state, "selectionAt": stamp}
+            candidate = (stamp, state, selection, capacity)
+            current = newest.get(class_id)
+            if not current or stamp > current[0]:
+                newest[class_id] = candidate
+                conflicts.discard(class_id)
+            elif stamp == current[0] and current != candidate:
+                conflicts.add(class_id)
+
+        # A rejected batch must not leave a new count, success time or alert.
+        if conflicts:
+            raise ValueError("同一教学班的同时读数不一致，本批数据未采用。")
+        for _, state, selection, capacity in newest.values():
+            if state == "numeric" and (selection is None or capacity is None or not 0 <= selection < capacity):
+                raise ValueError("未满读数缺少有效人数与容量，不会触发提醒")
+        for class_id, (stamp, state, selection, capacity) in newest.items():
+            item = copy.deepcopy(self.catalog.courses[class_id])
+            item.update(selection=selection, capacity=capacity, displayState=state, selectionAt=stamp)
+            details = item["detailFields"]
+            details.pop("已选/容量", None)
+            for field, value in (("已选人数", selection), ("容量", capacity)):
+                details[field] = str(value) if value is not None else "未能确认"
             self.observations[class_id] = item
             if state == "unknown":
                 continue
-            if state == "numeric" and (selection is None or capacity is None or not 0 <= selection < capacity):
-                raise ValueError("未满读数缺少有效人数与容量，不会触发提醒")
             self.pending["accepted_ids"].add(class_id)
             self.pending["accepted_rows"] += 1
             self.pending["lastProgressAt"] = now
@@ -473,7 +493,7 @@ class ProductController(Controller):
                 if "context" in message and not self._accept_context(message["context"]):
                     return True
                 count = self._accept_catalog(message)
-                courses = self._accept_observations(message.get("observations", []))
+                courses = [] if errors else self._accept_observations(message.get("observations", []))
                 if count or message.get("observations"):
                     self.pending["progressCount"] += 1
                 if courses:
