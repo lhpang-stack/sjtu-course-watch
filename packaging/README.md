@@ -16,3 +16,15 @@
 | `translation-models.json` | 模型来源、版本、许可及 SHA-256 |
 
 两套配置使用同一个 `scripts/run_app.py` 入口、同一个源码版本和共用构建信息。详细命令见 [版本与发布](../docs/development/RELEASE.md)，不要在本目录放已构建的包或个人数据。
+
+## 在 Apple Silicon Mac 上预检 Windows 运行时
+
+以下命令在仓库根目录运行，需要 Python 3.11 或更新的开发环境。工具仅安装到构建目录。
+
+```sh
+python3 -m pip install --target build/win-tools/toolchain ziglang==0.13.0 pefile==2024.8.26
+python3 -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 --implementation cp --abi cp312 --no-deps --dest build/windows-wheels -r packaging/requirements/runtime.txt PySide6_Addons==6.10.3 PySide6_Essentials==6.10.3 shiboken6==6.10.3 setuptools==84.2.1
+python3 scripts/build/prepare_windows.py
+```
+
+预检按 `windows/runtime-lock.json` 核对嵌入式 Python 和各依赖包，编译 GUI 启动器，验证图标、入口和所需组件，再清理临时解压目录。预检不生成交付包。Windows 运行验收仍须在 Windows x64 上执行 `python scripts/check/smoke_windows_package.py <ZIP路径>`，检查解压、启动、离线翻译、退出与队列恢复。
