@@ -254,9 +254,16 @@ def test_cycle():
     wait(lambda: visible("document.getElementById('sampleState').textContent.includes('秒后继续')"))
     script("requestLog.length===1")
     print('PASS school Retry-After reaches the desktop countdown without another request')
+    dashboard_click('stop', '停止监测')
+    wait(lambda: not controller.running)
+    wait(lambda: visible("['checkSession','syncCatalog','start'].every(id=>document.getElementById(id).disabled) && document.getElementById('statusDetail').textContent.includes('学校要求稍后再试')"))
+    script("requestLog.length===1")
+    controller.school_retry_at = controller.monotonic()
+    wait(lambda: visible("!document.getElementById('start').disabled"))
+    print('PASS stopping preserves the school wait and expiry unlocks manual queries')
     # Advance the fixture to the next scheduled read.
     script("globalThis.unavailable=false; globalThis.redirected=true; requestLog.length=0; true")
-    controller.next_sample = controller.monotonic()
+    controller.start()
     controller.tick()
     wait(lambda: controller.session['status']=='expired')
     assert not controller.running and not controller.pending and not controller.observations

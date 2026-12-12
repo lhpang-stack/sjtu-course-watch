@@ -7,6 +7,7 @@ let activePage='monitor',monitorRenderKey=null,queueOrder=[],lastStoredQueue=nul
 let categoryRenderKey=null,courseRenderKey=null,categoryOptionsKey=null;
 const chosenCategories=new Set(),chosenClasses=new Set(),choiceControls=new Map();
 const PAGE_SIZE=40;
+const schoolWait=s=>localized('学校要求稍后再试')+' · '+Math.ceil(s.schoolWaitSeconds)+' s';
 const localized=value=>globalThis.SJTUI18n?.translate(value)??value;
 const translatedSearch=(value,kind)=>globalThis.SJTUI18n?.lookup?.(value,kind)??localized(value);
 const LOGIN_RECOVERY='点击“连接学校”打开工作页，完成登录后点击“检查连接”。同一账号与选课阶段无需重新读取课程仓库。';
@@ -237,7 +238,7 @@ function renderTargetSummary(){
  $('catalogSelectionCount').textContent=count?'已选 '+count+' 个教学班':'尚未选择';
  $('targetSummary').textContent=count?'已选择 '+count+' 个教学班':'尚未选择监测对象';
  $('targetHint').textContent=failures?'暂时无法读取本机状态，正在自动重试。':state?.activity==='alert'?'确认提醒后保留监测队列，可直接开始下一轮。':state?.alarm?.active?'请先确认并关闭当前提醒，再继续设置。':!catalogReady()?'完整读取课程目录后，勾选类别或教学班。':state?.running?'正在读取本轮目标；停止后可以修改选择。':!valid?'请先点击“检查连接”确认学校登录。':count?'若开始时目标已显示未满，也会立即提醒。':'勾选左侧类别，或逐个选择老师与上课时间。';
- $('start').disabled=!ready||!valid||!catalogReady()||busy()||!count;
+ $('start').disabled=state?.schoolWaitSeconds>0||!ready||!valid||!catalogReady()||busy()||!count;
  $('start').textContent='开始监测';
  $('stop').disabled=!state?.running||startPending;
  $('clearSelection').disabled=!editable()||!count;
@@ -432,7 +433,7 @@ function renderCatalog(){
  if(needsSchoolCheck(state)&&catalogReady()){
   $('catalogStatus').textContent='本地缓存';$('catalogStatus').className='pill';
  }
- $('syncCatalog').disabled=needsSchoolCheck(state)||!state?.connected||!state?.compatible||busy()||catalogPending;
+ $('syncCatalog').disabled=state?.schoolWaitSeconds>0||needsSchoolCheck(state)||!state?.connected||!state?.compatible||busy()||catalogPending;
  $('refreshDetails').disabled=needsSchoolCheck(state)||busy()||catalogPending;
  $('cancelCatalog').hidden=state?.activity!=='catalog';$('cancelCatalog').disabled=catalogPending;
  if(activePage==='monitor'){renderCategories();renderCourses();renderMonitorTargets();}renderTargetSummary();
@@ -483,6 +484,7 @@ function renderScanStatus(s,ready){
  else if(error){status='已暂停';detail='本轮已暂停。上次异常：'+message;}
  else if(!catalogReady()){status='等待课程目录';detail='读取完整目录后，再选择类别或教学班。';}
  else if(s.session?.status!=='valid'){status='等待登录确认';detail='已保留课程仓库；点击“检查连接”确认学校登录。';}
+ if(s.schoolWaitSeconds>0&&s.activity==='idle')detail=schoolWait(s);
  $('status').textContent=status;$('statusDetail').textContent=detail;
  const pending=s.pending,step=pending?.scanStatus,scope=s.scope||{},cycle=s.lastCycle;
  const categories=[...new Set([...(pending?.scope?.categories||[]),step?.category].filter(Boolean))].join('、');
@@ -527,7 +529,8 @@ function renderSession(s){
   firstStep.textContent='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';
   if(session.status==='expired'||session.status==='unknown')$('connectionDetail').textContent=session.status==='expired'&&session.message||firstStep.textContent;
  }
- const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
+ if(s.schoolWaitSeconds>0)$('connectionDetail').textContent=schoolWait(s);
+ const canConnect=!(s.schoolWaitSeconds>0)&&s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;
  $('checkSession').textContent=waiting&&native?'继续登录':session.status==='connection_error'?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
  $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;

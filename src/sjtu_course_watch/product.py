@@ -15,6 +15,7 @@ from .server import (Controller, MAX_OBSERVATIONS, SELECTION_URL, atomic_json, n
 class ProductController(Controller):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.school_retry_at = self.monotonic()
         self.state_epoch = secrets.token_hex(8)
         self.activity = "idle"
         self.session = {"status": "unknown", "contextKey": None, "checkedAt": None,
@@ -38,6 +39,7 @@ class ProductController(Controller):
         self.catalog_progress = {"reused": 0, "fetched": 0}
         self.catalog_progress_ids = set()
         if self.runtime:
+            self._load_local("school-wait", self._restore_school_wait)
             self._load_local("catalog", self.catalog.load)
             if "catalog" in self.recovered_files:
                 self.catalog = Catalog()
@@ -109,6 +111,10 @@ class ProductController(Controller):
         self.running = False
         self._save_interrupted_catalog()
 
+    def _check_school_wait(self):
+        if self.monotonic() < self.school_retry_at:
+            raise ValueError("学校要求稍后再试，请等待倒计时结束。")
+
     def _ready(self):
         if self.peer is None or not self.compatible:
             raise ValueError("请先连接本版浏览器组件，完成配对后再继续")
@@ -121,6 +127,7 @@ class ProductController(Controller):
                 raise ValueError("连接操作无效")
             if self.activity != "idle" or self.pending:
                 raise ValueError("请先结束当前任务")
+            self._check_school_wait()
             if self.alarm["active"] and self.alarm.get("kind") not in {"availability", "test"}:
                 self._silence_alarm()
             self._ready()
@@ -204,6 +211,7 @@ class ProductController(Controller):
 
     def sync_catalog(self, refresh_details=False):
         with self.lock:
+            self._check_school_wait()
             self._ready()
             if self.session["status"] == "outside_period":
                 raise ValueError("当前不在选课阶段，开放后请重新检查。")
@@ -280,6 +288,7 @@ class ProductController(Controller):
 
     def start(self):
         with self.lock:
+            self._check_school_wait()
             self._ready()
             if self.activity != "idle":
                 raise ValueError("请先结束当前任务")
@@ -515,18 +524,37 @@ class ProductController(Controller):
         self._alert("availability", "目标教学班出现未满名额", message, details=event)
         self.alarm["courses"] = copy.deepcopy(courses)
 
-    def _retry_delay(self, errors=(), *, timeout=False):
+    def _retry_delay(self, *, timeout=False):
         interval = 1 if self.activity == "catalog" else self.config["intervalSeconds"]
         if not self.failures:
             return interval
         backoff = (15 * 2 ** min(self.failures, 4) if timeout else
                    max(15, interval) * 2 ** min(self.failures - 1, 4))
-        delay = max(interval, min(300, backoff))
+        return max(interval, min(300, backoff))
+
+    def _restore_school_wait(self, saved):
+        received, seconds = saved["receivedAt"], saved["seconds"]
+        if not number(received) or type(seconds) is not int or not 0 < seconds <= 2**53 - 1:
+            raise ValueError("无效的查询等待时间")
+        # Only wall time survives a restart. A clock correction cannot extend the original delay.
+        elapsed = max(0, self.clock() - received)
+        self.school_retry_at = self.monotonic() + max(0, seconds - elapsed)
+
+    def _remember_school_wait(self, errors):
+        now = self.monotonic()
+        longest = 0
         for error in errors:
             seconds = error.get("retryAfterSeconds")
             if error.get("kind") in ("network", "rate_limit") and type(seconds) is int and 0 < seconds <= 2**53 - 1:
-                delay = max(delay, seconds)
-        return delay
+                longest = max(longest, seconds)
+        if not longest or now + longest <= self.school_retry_at:
+            return
+        self.school_retry_at = now + longest
+        if self.runtime:
+            try:
+                atomic_json(self.runtime / "school-wait.json", {"receivedAt": self.clock(), "seconds": longest})
+            except OSError:
+                self.storage_error = "学校要求的等待时间无法保存，退出前请等待倒计时结束。"
 
     def _receive(self, peer, message, final=False):
         with self.lock:
@@ -546,6 +574,7 @@ class ProductController(Controller):
                 self.next_sample = self.monotonic() + self._retry_delay(timeout=True)
                 return False
             errors = self._errors(message)
+            self._remember_school_wait(errors)
             if (final and any(e.get("kind") == "outside_period" for e in errors)
                     and not any(e.get("kind") == "auth" for e in errors)
                     and not (self.activity == "session" and any(
@@ -622,7 +651,7 @@ class ProductController(Controller):
                 self.activity = "idle"
                 self._event({"kind": "catalog_complete", "title": "个人课程目录已就绪",
                              "message": f"已读取 {len(self.catalog.categories)} 个类别、{len(self.catalog.courses)} 个教学班。"})
-            self.next_sample = self.monotonic() + self._retry_delay(all_errors)
+            self.next_sample = max(self.school_retry_at, self.monotonic() + self._retry_delay())
             return True
 
     def receive_progress(self, peer, message):
@@ -719,7 +748,7 @@ class ProductController(Controller):
                     self._failure("network", self.catalog.error if was_catalog else "本轮页面读取超时，将降低频率重试；未读取的数据不会视为未满。")
                     self.next_sample = now + self._retry_delay(timeout=True)
                 return
-            if now < self.next_sample:
+            if now < max(self.next_sample, self.school_retry_at):
                 return
             self.pending = {"id": secrets.token_hex(12), "startedAt": self.clock(), "monotonic": now,
                             "accepted_rows": 0, "progressCount": 0, "accepted_ids": set(), "invalid_rows": 0,
@@ -759,6 +788,7 @@ class ProductController(Controller):
                                    self.catalog.context, self.catalog.error], sort_keys=True)
             version = hashlib.sha256(revision.encode()).hexdigest()[:24]
             value.update(product="sjtu-course-watch", activity=self.activity,
+                         schoolWaitSeconds=max(0, self.school_retry_at - self.monotonic()),
                          session=copy.deepcopy(self.session), catalog=self.catalog.snapshot(include_courses=catalog_version != version),
                          catalogVersion=version,
                          monitorTimer={"elapsedSeconds": max(0, self.monotonic() - self.monitor_started_mono) if self.monitor_started_mono is not None else self.monitor_elapsed,

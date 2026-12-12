@@ -413,7 +413,7 @@ class DesktopWindow(QMainWindow):
             if view is self.school and is_selection_url(view.url().toString()):
                 with self.controller.lock:
                     if self.controller.activity == "idle" and not self.controller.alarm["active"]:
-                        self.controller.check_session()
+                        self.check_from_school()
                         return
             if view is self.school and self.controller.session["status"] != "awaiting_login":
                 self.controller.stop()

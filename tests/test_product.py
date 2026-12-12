@@ -565,6 +565,60 @@ class ProductTests(unittest.TestCase):
         self.assertFalse(self.controller.receive_progress(self.peer, message))
         self.assertEqual(self.controller.catalog.status, "partial")
 
+    def test_school_wait_survives_stop_and_blocks_manual_reads_until_expiry(self):
+        self.start()
+        error = {"kind": "rate_limit", "message": "请稍后", "retryAfterSeconds": 90}
+        self.controller.receive_result(self.peer, self.message(errors=[error]))
+        self.controller.stop()
+        self.controller.acknowledge()
+        self.clock.advance(89)
+        self.assertEqual(self.controller.state()["schoolWaitSeconds"], 1)
+        for action in (self.controller.start, self.controller.sync_catalog, self.controller.check_session):
+            with self.assertRaisesRegex(ValueError, "倒计时"):
+                action()
+            self.assertEqual(self.controller.activity, "idle")
+        self.clock.advance(1)
+        self.controller.heartbeat(self.peer)
+        self.controller.start()
+        self.controller.tick()
+        self.assertIsNotNone(self.controller.pending)
+
+    def test_school_wait_restart_restores_remaining_time_without_session_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            def reopen():
+                controller = ProductController(runtime=Path(temp), notifier=SilentNotifier(),
+                                               clock=self.clock, monotonic=self.clock)
+                controller.connect(Peer(), "a" * 32, BRIDGE_PROTOCOL)
+                return controller
+            controller = reopen()
+            try:
+                controller._remember_school_wait([{"kind": "network", "retryAfterSeconds": 90, "message": "private"}])
+                controller._remember_school_wait([{"kind": "rate_limit", "retryAfterSeconds": 10}])
+                saved = json.loads((Path(temp) / "school-wait.json").read_text())
+                self.assertEqual(saved, {"receivedAt": self.clock(), "seconds": 90})
+            finally:
+                controller.close()
+            for advance, remaining in [(67, 23), (24, 0)]:
+                self.clock.advance(advance)
+                controller = reopen()
+                try:
+                    self.assertEqual(controller.state()["schoolWaitSeconds"], remaining)
+                    self.assertEqual(controller.activity, "idle")
+                    self.assertFalse(controller.running)
+                finally:
+                    controller.close()
+
+    def test_school_wait_also_applies_to_failed_session_checks(self):
+        self.controller.check_session()
+        self.controller.tick()
+        error = {"kind": "network", "message": "稍后", "retryAfterSeconds": 45}
+        self.controller.receive_result(self.peer, self.message(errors=[error]))
+        with self.assertRaisesRegex(ValueError, "倒计时"):
+            self.controller.check_session("open")
+        self.clock.advance(45)
+        self.controller.check_session("open")
+        self.assertEqual(self.controller.activity, "session")
+
     def test_rate_limit_waits_for_longest_school_hint_and_preserves_interval(self):
         self.start()
         self.controller.config["intervalSeconds"] = 600
