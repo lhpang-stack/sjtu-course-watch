@@ -24,22 +24,26 @@ async function playBrowserSound(){
 }
 function syncBrowserSound(alarm,offline=false){
  if(!volumeEditing)browserAlarm.volume=Number(state?.alarmSettings?.volumePercent??85)/100;
- const wanted=alarm.active&&localSilencedAlarm!==alarm.at&&(offline?Number($('volume').value)>0:alarm.sounding!==false);
+ const wanted=alarm.active&&localSilencedAlarm!==alarmKey(alarm)&&(offline?Number($('volume').value)>0:alarm.sounding!==false);
  if(wanted&&(alarm.soundError||offline)&&audioReady)playBrowserSound();else if(!wanted||(!alarm.soundError&&!offline))pauseBrowserSound();
  $('audioStatus').textContent=audioFailure||(!browserAlarm.paused?'浏览器备用铃声正在响铃':audioReady?'浏览器备用铃声已启用，请保持此观察台打开。':'点击测试，同时启用浏览器备用铃声。');
 }
 function isCourseAlarm(alarm){return alarm?.kind==='availability'||alarm?.kind==='course_available';}
-function stopAlarm(){if(state?.alarm?.active)return confirmRefresh();localSilencedAlarm=state?.alarm?.at??null;pauseBrowserSound();$('audioStatus').textContent='本页试听已停止。';return Promise.resolve(null);}
+function stopAlarm(){if(state?.alarm?.active)return confirmRefresh();localSilencedAlarm=state?.alarm?alarmKey(state.alarm):null;pauseBrowserSound();$('audioStatus').textContent='本页试听已停止。';return Promise.resolve(null);}
 function testAlarm(){if(state?.alarm?.active&&state.alarm.kind!=='test'){playBrowserSound();return;}localSilencedAlarm=null;playBrowserSound();return act('test-alarm').then(result=>{if(!result&&!state?.alarm?.active)pauseBrowserSound();return result;});}
-function armFutureSoundQuietly(at){
+function armFutureSoundQuietly(key){
  if(audioReady||audioStarting)return;
  audioStarting=true;browserAlarm.volume=0;
  browserAlarm.play().then(()=>{audioReady=true;audioFailure='';},()=>{audioReady=false;audioFailure='请点击测试启用后续铃声。';}).finally(()=>{
   pauseBrowserSound();browserAlarm.volume=Number($('volume').value)/100;audioStarting=false;
-  if(!quitting&&state?.alarm?.active&&state.alarm.at!==at)syncBrowserSound(state.alarm);
+  if(!quitting&&state?.alarm?.active&&alarmKey(state.alarm)!==key)syncBrowserSound(state.alarm);
  });
 }
-function alarmKey(alarm){return alarm?.eventId||String(alarm?.at??'');}
+function alarmKey(alarm){
+ // Course and failure events survive clock changes. Only older alerts without
+ // an identifier need to fall back to their kind and timestamp.
+ return alarm?.eventId||(alarm?.failureId?'failure:'+alarm.failureId:(alarm?.kind||'unknown')+':'+(alarm?.at??''));
+}
 function availability(row){return row.displayState==='numeric'&&Number.isFinite(row.selection)&&Number.isFinite(row.capacity)&&row.selection>=0&&row.capacity>row.selection;}
 function seatEvidence(parent,row,at){
    const item=text(parent,'li','','seatEvidence');
@@ -129,7 +133,7 @@ async function confirmRefresh(openSchool=false){
  if(!alarm.active||confirmPendingEvent===key)return;
  if(openSchool&&(!state.desktop||alarm.kind!=='availability'||!alarm.eventId))return;
  $('openSelectionAfterAlert').disabled=true;
- localSilencedAlarm=alarm.at;pauseBrowserSound();armFutureSoundQuietly(alarm.at);confirmPendingEvent=key;
+ localSilencedAlarm=key;pauseBrowserSound();armFutureSoundQuietly(key);confirmPendingEvent=key;
  $('confirmRefresh').disabled=true;$('confirmStatus').textContent='本页已停声，正在确认关闭…';
  const result=await act(openSchool?'ack-open':'ack',alarm.kind==='test'?{}:alarm.eventId?{eventId:alarm.eventId}:{});
  if(confirmPendingEvent===key)confirmPendingEvent=null;

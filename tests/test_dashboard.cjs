@@ -143,6 +143,36 @@ test('a new course event overrides locally acknowledged older event',async()=>{
   const h=await harness();await h.enable();await h.render(alert());h.failPost();await h.get('confirmRefresh').onclick();
   await h.render(alert({at:1001,eventId:'wave-2'}));assert.equal(h.audio.paused,false);
 });
+test('a second alert at the same clock reading starts fallback after acknowledgement',async()=>{
+ const h=await harness();await h.enable();await h.render(alert());
+ await h.get('confirmRefresh').onclick();
+ assert.equal(h.audio.paused,true);
+ await h.render(alert({eventId:'wave-2'}));
+ assert.equal(h.run('dialogEvent'),'wave-2');assert.equal(h.audio.paused,false);
+});
+test('a retried confirmation keeps its own alert quiet across timestamp changes',async()=>{
+ const h=await harness();await h.enable();await h.render(alert());h.failPost();
+ await h.get('confirmRefresh').onclick();
+ await h.render(alert({at:901}));
+ assert.equal(h.audio.paused,true);
+});
+test('unidentified test alert cannot suppress a simultaneous failure',async()=>{
+ const h=await harness();await h.enable();await h.render(alert({kind:'test',eventId:null}));
+ await h.get('confirmRefresh').onclick();
+ await h.render(alert({kind:'disconnected',eventId:null,failureId:'lost-1'}));
+ assert.equal(h.audio.paused,false);
+});
+test('a delayed silent audio setup cannot mute a newer same-time event',async()=>{
+ const h=await harness();await h.render(alert());
+ const play=h.audio.play.bind(h.audio);
+ let release;
+ h.audio.play=()=>new Promise(resolve=>{release=resolve;});
+ await h.get('confirmRefresh').onclick();
+ await h.render(alert({eventId:'wave-2'}));
+ h.audio.play=play;release();await h.flush();
+ assert.equal(h.audio.paused,false);assert.equal(h.audio.volume,.85);
+ assert.equal(h.run('dialogEvent'),'wave-2');
+});
 test('volume slider controls fallback immediately and server setting applies',async()=>{
   const h=await harness();await h.enable();await h.render(alert(),{alarmSettings:{volumePercent:70}});
   assert.equal(h.audio.volume,.7);h.get('volume').value=25;h.get('volume').oninput();assert.equal(h.audio.volume,.25);
@@ -286,7 +316,7 @@ test('unready confirmation silently arms future audio and restores selected volu
   assert.equal(h.audio.paused,true);
   assert.equal(h.audio.volume,.65);
   assert.deepEqual(h.audio.playVolumes,[0],'confirmation must never start an audible playback');
-  assert.equal(h.run('localSilencedAlarm'),900,'arming must retain the acknowledged alarm identity');
+  assert.equal(h.run('localSilencedAlarm'),'wave-1','arming must retain the acknowledged alarm identity');
 });
 test('next course event rings after a successful initially-unready confirmation',async()=>{
   const h=await harness();await h.render(alert());

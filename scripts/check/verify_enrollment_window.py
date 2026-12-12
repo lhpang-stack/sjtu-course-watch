@@ -127,6 +127,24 @@ def test_cycle():
     window.dashboard.page().runJavaScript("location.hash='#monitor'")
     settle()
     print('PASS historical seat reading retained after acknowledgement and dashboard refresh')
+    first_id = controller.alarm['eventId']
+    previous_calls = len(controller.notifier.calls)
+    window.dashboard.page().runJavaScript("document.getElementById('start').click()")
+    wait(lambda: controller.running)
+    controller.tick()
+    wait(lambda: controller.alarm['active'] and not controller.pending)
+    assert controller.alarm['eventId'] != first_id and not controller.running
+    assert controller.notifier.active and len(controller.notifier.calls) == previous_calls + 1
+    controller.acknowledge(first_id)
+    assert controller.alarm['active'] and controller.notifier.active
+    wait(lambda: visible("document.getElementById('refreshDialog').open && document.getElementById('refreshEvidence').textContent.includes('29 / 30')"))
+    window.dashboard.page().runJavaScript("document.getElementById('confirmRefresh').click()")
+    wait(lambda: controller.activity == 'idle' and not controller.alarm['active'])
+    wait(lambda: visible("!document.getElementById('refreshDialog').open"))
+    assert not controller.notifier.active and controller.targets['resolvedCount'] == 1
+    assert len([e for e in controller.events if e.get('kind') == 'availability']) == 2
+    assert not window.extra_views
+    print('PASS manual restart alerts again on identical seats, late old acknowledgement ignored')
     # Interrupt the GUI after a completed sample, then recover through the
     # actual /api/session/check and /api/start handlers. The simulated
     # document remains in place so no school navigation is required.
