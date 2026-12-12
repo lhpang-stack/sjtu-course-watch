@@ -119,7 +119,8 @@ class ProductController(Controller):
             self.session_run_id = secrets.token_hex(16)
             self.session_action = action
             self.activity = "session"
-            self.session.update(status="checking", message="正在核验学校登录，不读取课程库。")
+            self.observations.clear()
+            self.session.update(status="checking", contextKey=None, checkedAt=None, message="正在核验学校登录，不读取课程库。")
             self.auth_paused = False
             self.last_error = None
             self.next_sample = self.monotonic()

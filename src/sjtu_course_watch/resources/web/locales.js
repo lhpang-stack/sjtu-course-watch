@@ -1,6 +1,10 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "等待完成登录": "Waiting for sign-in",
+    "请在学校窗口完成登录，返回自主选课页后将自动检查。": "Complete sign-in in the school window. The app will check the enrollment page on return.",
+    "重新连接": "Reconnect",
+    "学校页面未返回自主选课，请检查页面后重试。": "The university portal did not return to enrollment. Check the page and try again.",
     "已连接教学信息服务网": "Connected to the university portal",
     "请重新启动应用。": "Restart the app.",
     "请先连接学校，确认当前选课阶段。": "Connect to the portal and check the enrollment period first.",
@@ -461,6 +465,10 @@ globalThis.SJTU_MESSAGES={
     "默认更新会复用已有详情，补读新增内容；需要核验教师、时间等资料时勾选“刷新课程详细信息”。监测人数始终重新查询。": "Updates reuse saved details and load new entries. Select Refresh course details to recheck instructors and schedules. Enrollment counts are always queried again during monitoring."
   },
   "fr": {
+    "等待完成登录": "Connexion en attente",
+    "请在学校窗口完成登录，返回自主选课页后将自动检查。": "Terminez la connexion dans la fenêtre universitaire. La vérification se fera à votre retour.",
+    "重新连接": "Se reconnecter",
+    "学校页面未返回自主选课，请检查页面后重试。": "Le portail n’est pas revenu aux inscriptions. Vérifiez la page et réessayez.",
     "已连接教学信息服务网": "Portail universitaire accessible",
     "请重新启动应用。": "Relancez l’application.",
     "请先连接学校，确认当前选课阶段。": "Connectez-vous au portail et vérifiez la période d’inscription.",

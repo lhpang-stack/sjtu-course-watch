@@ -105,6 +105,29 @@ class DesktopController(ProductController):
         if isinstance(self.notifier, NativeAlarm):
             self.notifier.notification_formatter = self.format_notification
 
+    def await_login(self, command_id):
+        """End the timed document check while the user authenticates."""
+        with self.lock:
+            if (self.activity != "session" or not self.pending
+                    or self.pending["id"] != command_id):
+                return False
+            self._finish_cycle("complete", "login_required", False)
+            self.pending = None
+            self.activity = "idle"
+            self.session = {"status": "awaiting_login", "contextKey": None, "checkedAt": None,
+                            "message": "请在学校窗口完成登录，返回自主选课页后将自动检查。"}
+            self.work_page = {"state": "login"}
+            self.observations.clear()
+            return True
+
+    def stop(self):
+        with self.lock:
+            if self.session["status"] == "awaiting_login":
+                self.session.update(status="unknown", message="已取消连接检查，课程库与目标草稿保留。")
+                if self.peer:
+                    self.peer.send_json({"type": "cancel_login", "run": self.session_run_id})
+            super().stop()
+
     def sync_catalog(self, refresh_details=False):
         with self.lock:
             if self.session["status"] != "valid":
@@ -295,8 +318,12 @@ class DesktopWindow(QMainWindow):
     def dispatch(self, message):
         if message["type"] == "ping":
             self.controller.heartbeat(self.peer)
+        elif message["type"] == "cancel_login":
+            if self.controller.session_run_id == message["run"]:
+                self.follow_login = False
         elif message["type"] == "cancel":
-            self.follow_login = False
+            if not self.active or self.active["id"] == message["id"]:
+                self.follow_login = False
             self.school.page().runJavaScript(
                 f"globalThis.SJTUDesktopReader?.cancel({json.dumps(message['id'])})", WORLD)
             if self.active and self.active["id"] == message["id"]:
@@ -310,7 +337,9 @@ class DesktopWindow(QMainWindow):
             self.wait_started = time.monotonic()
             config = message["config"]
             self.waiting_navigation = False
-            if config["mode"] == "session" and config.get("sessionAction") != "inspect":
+            if config["mode"] == "session" and config.get("sessionAction") == "inspect":
+                self.follow_login = True
+            elif config["mode"] == "session":
                 # Explicit checks need a fresh document, including across opening time.
                 self.follow_login = True
                 self.portal_redirected = False
@@ -330,6 +359,10 @@ class DesktopWindow(QMainWindow):
         with self.controller.lock:
             pending = self.controller.pending
             query_id = pending["id"] if pending else None
+            if not pending and self.controller.session["status"] in {"awaiting_login", "valid"}:
+                self.controller.session.update(status="connection_error", contextKey=None,
+                                               checkedAt=self.controller.clock(), message=message)
+                self.controller.observations.clear()
         if query_id:
             self.controller.receive_result(self.peer, {"type": "sample_result", "id": query_id,
                 "observations": [], "errors": [{"id": "*", "kind": "network", "message": message}]})
@@ -340,7 +373,8 @@ class DesktopWindow(QMainWindow):
         with self.controller.lock:
             if self.controller.activity in {"monitor", "catalog"}:
                 self.controller.stop()
-            if self.controller.activity == "idle" and self.controller.session["status"] == "valid":
+            if (self.controller.activity == "idle"
+                    and self.controller.session["status"] in {"valid", "outside_period"}):
                 self.controller.session.update(status="unknown", contextKey=None,
                     message="请先连接学校，确认当前选课阶段。")
                 self.controller.observations.clear()
@@ -365,13 +399,22 @@ class DesktopWindow(QMainWindow):
                     return
                 if self.active and self.active["config"]["mode"] == "session":
                     self.tabs.setCurrentWidget(self.school)
+                    # Only a known school login origin can suspend the check.
+                    # A redirect by itself never authenticates the user.
+                    if (url.scheme() == "https" and url.port(443) == 443
+                            and (url.host() == "jaccount.sjtu.edu.cn" or
+                                 (url.host() == "i.sjtu.edu.cn" and "login" in url.path().lower()))
+                            and not url.userInfo() and not self.school.page().isLoading()
+                            and self.controller.await_login(self.active["id"])):
+                        self.active = None
+                        self.ready_timer.stop()
                 return
             # A normal jAccount sign-in may outlast the initial check. Inspect
             # the returned page once, without reopening it or starting a scan.
             with self.controller.lock:
                 if (self.follow_login and not self.active and not self.controller.pending
                         and self.controller.activity == "idle" and not self.controller.alarm["active"]
-                        and self.controller.session["status"] == "expired"):
+                        and self.controller.session["status"] == "awaiting_login"):
                     self.controller.check_session()
                     self.controller.session_action = "inspect"
 
@@ -387,11 +430,7 @@ class DesktopWindow(QMainWindow):
             if self.waiting_navigation or is_selection_url(self.school.url().toString()):
                 self.fail_school_query("学校页面加载超时，请检查网络后重试。")
                 return
-            self.ready_timer.stop()
-            self.active = None
-            self.controller.receive_result(self.peer, {"type": "sample_result", "id": command["id"],
-                "observations": [], "errors": [{"id": "*", "kind": "auth",
-                    "message": "请在应用内完成学校登录，再检查连接。"}], "workPage": {"state": "login"}})
+            self.fail_school_query("学校页面未返回自主选课，请检查页面后重试。")
             return
         if self.waiting_navigation or self.school.page().isLoading() or not is_selection_url(self.school.url().toString()):
             return

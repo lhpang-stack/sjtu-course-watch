@@ -230,7 +230,7 @@ function setProcessState(kind,title){
 }
 function processState(s,ready){
  if(!s)return 'idle';
- if(ready&&s.session?.status==='outside_period')return 'waiting';
+ if(ready&&['outside_period','awaiting_login'].includes(s.session?.status))return 'waiting';
  const error=s.lastError,resumed=error&&s.recovery?.errorAt===error.at&&s.recovery?.readingResumedAt>=error.at;
  if(s.authPaused||['expired','identity_error','upgrade_required','connection_error','context_changed'].includes(s.session?.status)||s.catalog?.error||(!ready&&(s.connected||s.running||s.catalog?.status==='complete'))||(error&&!resumed)||(ready&&s.catalog?.status==='complete'&&s.session?.status==='unknown'))return 'error';
  if(s.activity==='alert'||s.running)return 'watching';
@@ -243,6 +243,7 @@ function renderScanStatus(s,ready){
  let status='准备就绪',detail='选择监测对象后，点击开始。';
  if(!ready&&s.desktop){status='内置查询器未连接';detail='请重新启动应用。';}
  else if(!ready){status=s.running?'连接中断':'等待连接';detail=s.connected?'请在 Chrome 扩展管理页重新加载选课助手。':'请先连接浏览器组件。';}
+ else if(s.session?.status==='awaiting_login'){status='等待完成登录';detail=s.session.message;}
  else if(s.session?.status==='outside_period'){status='当前不在选课阶段';detail='开放后请重新检查。等待期间可以调整设置和测试提醒。';}
  else if(s.desktop&&s.session?.status==='unknown'&&s.activity==='idle'){status='连接教学信息服务网';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
  else if(s.desktop&&s.session?.status==='expired'){status='需要学校登录';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
@@ -265,7 +266,11 @@ function renderScanStatus(s,ready){
  $('status').textContent=status;$('statusDetail').textContent=detail;
  const pending=s.pending,step=pending?.scanStatus,scope=s.scope||{},cycle=s.lastCycle;
  const categories=[...new Set([...(pending?.scope?.categories||[]),step?.category].filter(Boolean))].join('、');
- if(pending){
+ if(s.session?.status==='awaiting_login'){
+  $('sampleState').textContent='等待完成登录';
+ }else if(s.activity==='session'){
+  $('sampleState').textContent='正在检查学校连接';
+ }else if(pending){
   $('sampleState').textContent=[categories,scanSteps[step?.step]||'查询中',(pending.accepted_rows||0)+' 条结果',Math.floor(pending.elapsedSeconds||0)+' 秒'].filter(Boolean).join(' · ');
  }else{
   if(s.session?.status==='outside_period'){
@@ -283,13 +288,14 @@ function renderSession(s){
  for(const id of ['pairingGuide','extensionPathRow','pairingTokenRow','connectionBrowserLoginStep'])$(id).hidden=native;
  const firstStep=$('connectionLoginStep');
  if(firstStep)firstStep.textContent=native?'点击“连接学校”，在应用内完成学校登录。':'安装浏览器扩展，填写下方配对码。';
- const session=s.session||{},labels={outside_period:'当前不在选课阶段',unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
+ const session=s.session||{},labels={awaiting_login:'等待完成登录',outside_period:'当前不在选课阶段',unknown:'尚未检查',checking:'正在检查连接',valid:'学校连接已确认',expired:'需要学校登录',identity_error:'页面信息待确认',connection_error:'连接检查未完成',upgrade_required:'组件需要更新',context_changed:'账号或选课轮次已变化'};
  $('connectionTitle').textContent=labels[session.status]||'等待检查';
  $('connectionDetail').textContent=[session.message,session.status==='expired'?LOGIN_RECOVERY:''].filter(Boolean).join(' ')||LOGIN_RECOVERY;
+ const waiting=session.status==='awaiting_login';
  const outside=session.status==='outside_period',confirmed=session.status==='valid';
  $('sessionCard').hidden=!native;
  $('processPanel').hidden=native&&activePage==='connection'&&!s.running&&!s.alarm?.active&&s.activity==='idle';
- $('loginState').textContent=confirmed?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
+ $('loginState').textContent=waiting?'等待完成登录':confirmed?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
  $('periodState').textContent=outside?'当前不在选课阶段':confirmed?s.catalog?.context?.round||'已开放':'待确认';
  $('checkedTime').textContent=time(session.checkedAt);
  $('returnStep').textContent=native?'返回自主选课页后，应用会自动检查。若页面没有更新，请重新检查。':'返回此页再次点击连接按钮，确认学号、学期与选课阶段。';
@@ -300,9 +306,9 @@ function renderSession(s){
  }
  const canConnect=s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('checkSession').disabled=!canConnect;
- $('checkSession').textContent=s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=s.activity!=='session';
+ $('checkSession').textContent=waiting?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
  $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;
- $('schoolAction').textContent=$('checkSession').textContent;
+ $('schoolAction').textContent=waiting?'取消检查':$('checkSession').textContent;
  $('processDetail').hidden=!native||activePage==='connection';
  const context=confirmed?s.catalog?.context||{}:{};
  $('accountBadge').textContent=context.accountLabel?context.accountLabel.replace(/^(.{3})[•*]+(.{3})$/,'$1*****$2'):'待确认';
@@ -387,10 +393,15 @@ async function syncCatalog(){
  if(needsSchoolCheck(state)||catalogPending||busy()||!state?.connected||!state?.compatible)return;
  catalogPending=true;renderCatalog();try{const result=await act('catalog/sync', $('refreshDetails').checked?{refreshDetails:true}:{});if(result){catalogPage=0;}}finally{catalogPending=false;if(state&&!quitting)renderCatalog();}
 }
-$('cancelSession').onclick=()=>act('stop');
-$('schoolAction').onclick=$('checkSession').onclick=()=>act('session/check',{action:['valid','outside_period'].includes(state?.session?.status)?'check':'open'});
+$('cancelSession').onclick=()=>act('stop',{},true);
+$('schoolAction').onclick=()=>state?.session?.status==='awaiting_login'?$('cancelSession').onclick():$('checkSession').onclick();
+$('checkSession').onclick=()=>act('session/check',{action:['valid','outside_period'].includes(state?.session?.status)?'check':'open'});
 $('confirmRefresh').onclick=confirmRefresh;$('refreshDialog').addEventListener('cancel',event=>{event.preventDefault();$('confirmStatus').textContent='请点击确认收到，以停止响铃并关闭本轮提醒。';});
 
+// Returning from the school tab must not show a stale login check.
+document.addEventListener?.('visibilitychange',()=>{
+ if(document.visibilityState==='visible'&&state?.desktop)refresh(true);
+});
 window.addEventListener('hashchange',navigatePage);
 navigatePage();
 $('start').onclick=startMonitoring;$('stop').onclick=()=>act('stop');$('testSound').onclick=testAlarm;

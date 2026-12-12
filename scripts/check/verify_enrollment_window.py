@@ -42,9 +42,25 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         settle()
         window.grab().save(str(output/'welcome.png'))
-        window.follow_login = True
-        window.tabs.setCurrentWidget(window.school)
-        controller.session.update(status='expired')
+        def login_page():
+            controller.check_session()
+            controller.session_action = 'inspect'
+            controller.tick()
+            window.school.setHtml('<html><body>jAccount</body></html>',
+                                  QUrl('https://jaccount.sjtu.edu.cn/login'))
+            wait(lambda: controller.session['status'] == 'awaiting_login')
+            assert not controller.pending and not window.ready_timer.isActive()
+            assert not controller.last_error and not controller.running
+            controller.tick()
+            assert not controller.pending
+
+        login_page()
+        controller.stop()
+        assert not window.follow_login
+        window.school.setHtml('<html><body>当前不属于选课阶段</body></html>', QUrl(SELECTION_URL))
+        settle()
+        assert controller.session['status'] == 'unknown' and controller.activity == 'idle'
+        login_page()
         window.school.setHtml('<html><head><title>自主选课</title></head><body>缴费 查询 重置条件 对不起，当前不属于选课阶段，如有需要，请与管理员联系！</body></html>', QUrl(SELECTION_URL))
         settle()
         wait(lambda: controller.activity == 'session')
@@ -53,6 +69,15 @@ with tempfile.TemporaryDirectory() as tmp:
         print(controller.session,flush=True)
         assert controller.session['status']=='outside_period'
         assert window.tabs.currentWidget()==window.dashboard
+        # Navigation and the dashboard HTTP refresh finish independently.
+        # Verify the rendered state, not just the controller's status.
+        def rendered():
+            values = []
+            window.dashboard.page().runJavaScript(
+                "document.getElementById('schoolAction')?.textContent", values.append)
+            wait(lambda: bool(values), 2)
+            return values[0] == '重新检查'
+        wait(rendered, 5)
         for page in ['monitor','connection','records']:
             window.dashboard.page().runJavaScript("location.hash='#"+page+"'")
             settle()

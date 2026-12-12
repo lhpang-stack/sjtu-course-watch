@@ -577,6 +577,20 @@ test('language menu supports keyboard dismissal and does not call the server',as
  h.get('languageSettingOptions').children[0].onkeydown({key:'Escape',preventDefault(){}});
  assert.equal(h.get('languageSettingOptions').hidden,true);assert.ok(h.get('languageSettingButton').focusCalls);assert.equal(h.requests.length,n);
 });
+test('waiting for manual login can be cancelled without sending another check',async()=>{
+ const h=await harness();
+ await h.render({active:false},{desktop:true,running:false,activity:'idle',
+  session:{status:'awaiting_login',message:'请在学校窗口完成登录，返回自主选课页后将自动检查。'}});
+ assert.equal(h.get('schoolAction').textContent,'取消检查');
+ assert.equal(h.get('processPanel')['data-state'],'waiting');
+ assert.equal(h.get('cancelSession').hidden,false);
+ assert.equal(h.get('checkSession').textContent,'重新连接');
+ assert.equal(h.get('loginState').textContent,'等待完成登录');
+ assert.equal(h.get('syncCatalog').disabled,true);
+ assert.equal(h.get('start').disabled,true);
+ await h.get('schoolAction').onclick();
+ assert.equal(h.requests.filter(r=>r.method==='POST').at(-1).url,'/api/stop');
+});
 test('desktop outside period keeps local preferences and offers a fresh check without claiming identity',async()=>{
  const h=await harness();
  await h.render({active:false},{desktop:true,running:false,activity:'idle',session:{status:'outside_period',checkedAt:998}});
