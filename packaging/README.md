@@ -30,3 +30,15 @@ python3 scripts/build/prepare_windows.py
 预检按 `windows/runtime-lock.json` 核对嵌入式 Python 和各依赖包，编译 GUI 启动器，验证图标、入口和所需组件，再清理临时解压目录。预检不生成交付包。Windows 运行验收仍须在 Windows x64 上执行 `python scripts/check/smoke_windows_package.py <ZIP路径>`，检查解压、启动、离线翻译、退出与队列恢复。
 
 预检通过后，在干净的仓库根目录运行 `python3 scripts/build/build_windows_portable.py`，生成 `dist/windows-portable/SJTU选课助手-Windows-x64.zip`。仅从 Git 跟踪的应用文件及校验过的依赖组装。脚本解压到带中文和空格的路径，核对应用、模型、图标与入口，在旁边写入静态检查报告。Windows 实机检查仍使用上面的验收命令。
+
+## Windows 当前用户安装向导
+
+在 Mac 上准备好 NSIS 3 的 `makensis` 和 7-Zip 的 `7zz` 后，运行
+
+```sh
+python3 scripts/build/build_windows_setup.py dist/windows-portable/SJTU选课助手-Windows-x64.zip
+```
+
+保留 ZIP 旁的静态检查报告。脚本核对 ZIP 的 SHA-256，生成安装程序和卸载清单，解出安装程序并逐个核对原始文件。输出的 `-Setup.exe` 和对应检查报告位于 ZIP 同目录。报告中的 sourceCommit 指应用源码提交。
+
+在 Windows x64 普通账户上验收时，检查系统语言对应的安装界面、开始菜单入口、首次启动、退出和“设置”内的卸载。程序安装到 `%LOCALAPPDATA%\Programs\SJTU Course Watch`。替换安装前先退出应用，再卸载旧程序，核对个人数据目录 `%LOCALAPPDATA%\SJTU Course Watch` 保留且重装后能恢复设置。检查安装目录存在额外文件时不会覆盖或删除这些文件。安装向导未签名，静态比对无法验证 Windows 上的实际安装行为。

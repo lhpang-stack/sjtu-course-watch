@@ -11,7 +11,7 @@ Mac 与 Windows 共用源码，分别构建安装包。本项目是非官方工�
 | 电脑 | 安装方式 |
 | --- | --- |
 | Apple Silicon Mac，macOS 14 起 | 打开磁盘映像，将 **SJTU选课助手** 拖入 **Applications**。等复制完成，推出映像，从“应用程序”启动。 |
-| Windows 10 1809 起或 Windows 11，x64 | 完整解压 ZIP，保留同目录下的 `_internal` 文件夹，双击 **SJTU选课助手.exe**。 |
+| Windows 10 1809 起或 Windows 11，x64 | 运行 **SJTU选课助手-Windows-x64-Setup.exe**，完成后从开始菜单打开。使用免安装包时请完整解压 ZIP，保留同目录下的 `_internal` 文件夹，双击 **SJTU选课助手.exe**。 |
 
 独立应用目前在本机构建和验证，仓库尚未提供对应的直接下载。GitHub 的源码压缩包不能直接安装。开发者可按[本机构建说明](packaging/README.md)生成安装包。
 
