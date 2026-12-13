@@ -572,6 +572,7 @@ class DesktopWindow(QMainWindow):
                 QToolButton#checkPortal {{padding:8px 12px;background:{tint};color:{muted};border-radius:8px;}}
                 QToolButton#checkPortal:enabled {{background:#096b5e;color:white;}}
                 QToolButton#checkPortal:hover:enabled {{background:#075347;}}
+                QStatusBar {{background:{tint};color:{accent};padding:4px 12px;border-top:1px solid {border};}}
                 QLabel {{color:{muted};}}
                 QLabel#origin {{color:{muted};border-right:1px solid {border};padding:1px 16px 1px 0;font-size:14px;}}
                 QMessageBox {{background:{surface};}}
@@ -609,6 +610,12 @@ class DesktopWindow(QMainWindow):
         page.windowCloseRequested.connect(lambda: self.close_school_tab(view))
         if manual:
             page.login_pending = False
+            view.home_generation = 0
+
+            def invalidate_home():
+                view.home_generation += 1
+
+            view.loadStarted.connect(invalidate_home)
             view.urlChanged.connect(lambda url: self.manual_navigation(view, url))
             page.loadFinished.connect(lambda ok: self.link_from_homepage(view) if ok else None)
         else:
@@ -773,19 +780,51 @@ class DesktopWindow(QMainWindow):
                 self.controller.observations.clear()
 
     def link_from_homepage(self, view):
-        if (view not in self.extra_views or view.url().toString() != PORTAL_URL
-                or self.controller.session["status"] != "outside_period"):
+        if (view not in self.extra_views or self.controller.session["status"] != "outside_period"
+                or self.controller.session.get("accountLabel")):
             return
         session = self.controller.session
+        run = self.controller.session_run_id
+        generation = view.home_generation
+        delays = (300, 650, 1200, 2000)
 
-        def linked(identity):
-            if view not in self.extra_views or view.url().toString() != PORTAL_URL:
-                return
+        def current():
+            if (view not in self.extra_views or generation != view.home_generation
+                    or session is not self.controller.session or run != self.controller.session_run_id
+                    or session["status"] != "outside_period" or session.get("accountLabel")
+                    or self.controller.activity != "idle" or self.controller.alarm["active"]):
+                return False
+            url = view.url()
+            return (not view.page().isLoading() and url.scheme() == "https" and not url.userInfo()
+                    and url.host() == "i.sjtu.edu.cn" and url.port(443) == 443
+                    and url.path() == "/xtgl/index_initMenu.html")
+
+        def inspect(attempt=0):
+            if current():
+                self.read_homepage_identity(view, lambda identity: linked(identity, attempt))
+
+        def linked(identity, attempt):
             with self.controller.lock:
-                if (session is self.controller.session and session["status"] == "outside_period"
-                        and self.controller.activity == "idle" and not self.controller.alarm["active"]):
+                if not current():
+                    return
+                if not identity and attempt < len(delays):
+                    # Observe the already loaded page only. Never reload or poll the portal.
+                    QTimer.singleShot(delays[attempt], lambda: inspect(attempt + 1))
+                    return
+                if identity:
                     self.controller._link_closed_account(identity)
-        self.read_homepage_identity(view, linked)
+                    labels = ("学号已关联", "學號已關聯", "Student ID linked")
+                else:
+                    session["message"] = "平台首页未显示可核实的学号。当前不在选课阶段，开放后请重新检查。"
+                    labels = ("未读到学号，开放后请重新检查", "未讀到學號，開放後請重新檢查",
+                              "Student ID unavailable. Check again when enrollment opens.")
+            if self.tabs.currentWidget() is view:
+                bar = self.statusBar()
+                bar.setSizeGripEnabled(False)
+                bar.show()
+                bar.showMessage(labels[{"zh-CN":0, "zh-TW":1, "en":2}[self.locale]], 6500)
+                QTimer.singleShot(6600, lambda: bar.hide() if view in self.extra_views and not bar.currentMessage() else None)
+        inspect()
 
     def read_portal_return(self):
         # Only the trusted home page may supply a fallback for a closed selection page.
@@ -813,7 +852,8 @@ class DesktopWindow(QMainWindow):
           (()=>{
             if(location.origin!=='https://i.sjtu.edu.cn'||location.pathname!=='/xtgl/index_initMenu.html'
                ||document.querySelector('input[type=password]'))return '';
-            const ids=['xh_id','xh'].map(id=>document.getElementById(id)?.value?.trim()).filter(Boolean);
+            const ids=Array.from(document.querySelectorAll('#xh_id,#xh,input[name="xh"],input[name="xh_id"]'))
+              .map(field=>field.value?.trim()).filter(value=>/^[0-9]{7,20}$/.test(value)&&!/^0+$/.test(value));
             const match=document.body?.innerText.match(/(?:^|\s)学号\s*[:：]\s*(\d{7,20})(?!\d)/);
             if(match)ids.push(match[1]);
             return new Set(ids).size===1?ids[0]:'';

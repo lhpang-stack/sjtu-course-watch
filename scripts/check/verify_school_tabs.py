@@ -65,6 +65,29 @@ def decide(window, leave=False, interrupt=None):
     return seen
 
 
+def check_home(window, controller):
+    settle(1.5)
+    controller.session.update(status="outside_period")
+    home = window.extra_school_view(manual=True)
+    home.setHtml("<p>我的应用</p>", QUrl(PORTAL_URL))
+    wait_document(window, home, "https://i.sjtu.edu.cn")
+    home.setHtml("<p>我的消息</p>", QUrl(PORTAL_URL + "&lang=zh"))
+    wait_document(window, home, "https://i.sjtu.edu.cn")
+    settle(.35)
+    assert not controller.session.get("accountLabel")
+    home.page().runJavaScript("document.body.innerHTML='<p>学号：123456789012</p>'")
+    deadline = time.monotonic() + 6
+    while not controller.session.get("accountLabel") and time.monotonic() < deadline:
+        settle(.05)
+    assert controller.session.get("accountLabel") == "123*****012"
+    assert not controller.running and not controller.pending
+    window.close_school_tab(home)
+    controller.session.pop("accountLabel")
+    controller.session.update(status="unknown")
+    print("PASS delayed home identity resolved on the current document only")
+
+
+
 def check_tabs(window, controller):
     settle(1.5)
     assert window.school.url().isEmpty()
@@ -231,7 +254,10 @@ with tempfile.TemporaryDirectory() as temp:
     window.dashboard.page().setAudioMuted(True)
     try:
         window.show()
-        check_tabs(window, controller)
+        if "--home" in sys.argv:
+            check_home(window, controller)
+        else:
+            check_tabs(window, controller)
     finally:
         controller.stop()
         if controller.alarm["active"]:

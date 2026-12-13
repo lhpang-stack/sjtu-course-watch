@@ -37,6 +37,7 @@ globalThis.SJTU_MESSAGES={
     "从平台首页关联学号 ↗": "Link student ID from portal ↗",
     "保留的课程 · 待更新": "Saved courses · Refresh needed",
     "关联学号 ↗": "Link student ID ↗",
+    "平台首页未显示可核实的学号。当前不在选课阶段，开放后请重新检查。": "No verifiable student ID appeared on the portal. Check again when enrollment opens.",
     "连接学校": "Connect to school",
     "更新课程列表": "Update course list",
     "同时刷新已有课程详细信息": "Also refresh existing course details",
