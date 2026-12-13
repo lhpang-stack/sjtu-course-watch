@@ -180,6 +180,7 @@ class ProductController(Controller):
             self.catalog.context = ctx
             self._persist_catalog()
             self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
+                            "retainedRound": bool(retained),
                             "message": "同学期新轮次已开放，已保留课程库。请更新列表后重新选择监测目标。" if retained else
                             "连接已确认，账号或选课阶段已变化，请更新课程库。" if changed else
                             "学校连接已确认，可复用本机课程库。" if self.catalog.status == "complete" else "学校连接已确认，请读取课程库。"}

@@ -506,7 +506,7 @@ function renderCatalog(){
  const stamp=catalog.status==='complete'&&Number.isFinite(catalog.updatedAt)&&catalog.updatedAt>0?catalog.updatedAt:null;
  $('catalogUpdated').hidden=!stamp;
  $('catalogUpdatedTime').textContent=stamp?readingTime(stamp):'';
- if(catalog.status==='partial'&&courses.length&&state.session?.status==='valid'){
+ if(catalog.status==='partial'&&courses.length&&state.session?.status==='valid'&&state.session.retainedRound){
   $('catalogStatus').textContent='保留的课程 · 待更新';
   $('catalogStatus').className='pill';
  }
