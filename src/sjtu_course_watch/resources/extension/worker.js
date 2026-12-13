@@ -112,7 +112,9 @@ function validContext(value) {
   if (!value || typeof value.key !== 'string' || !/^[a-f0-9]{64}$/.test(value.key) ||
       !boundedString(value.term, 80) || !value.term || !boundedString(value.round, 120) || !value.round ||
       !boundedString(value.accountLabel, 150)) throw failure('context', '读取结果缺少可验证的学校账号上下文。');
-  return {key: value.key, ...(/^[a-f0-9]{64}$/.test(value.accountKey)?{accountKey:value.accountKey}:{}), term: value.term, round: value.round, accountLabel: value.accountLabel};
+  return {key: value.key,
+    ...(/^[a-f0-9]{64}$/.test(value.previousRoundKey)?{previousRoundKey:value.previousRoundKey}:{}),
+    ...(/^[a-f0-9]{64}$/.test(value.accountKey)?{accountKey:value.accountKey}:{}), term: value.term, round: value.round, accountLabel: value.accountLabel};
 }
 function validObservations(values) {
   if (!Array.isArray(values) || values.length > 5000) throw failure('dom', '批量读数格式不正确。');

@@ -323,10 +323,15 @@
     const term = termMatch ? `${termMatch[1]}-${termMatch[2]}` : '';
     const round = usable(roundMatch?.[1]?.trim() || value('xkzgmc'));
     if (!account || !term || !round) throw fail('identity', '学校页面信息尚未就绪：缺少'+[!account?'账号标识':'',!term?'选课学期':'',!round?'选课阶段':''].filter(Boolean).join('、')+'。请点击连接学校，待页面加载后检查连接。');
-    const input = new TextEncoder().encode(JSON.stringify([account, term, round]));
-    const hash = await bounded(operation, () => crypto.subtle.digest('SHA-256', input));
-    const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    return {key, term, round, accountKey: await accountDigest(account), accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
+    async function roundDigest(label) {
+      const input = new TextEncoder().encode(JSON.stringify([account, term, label]));
+      const hash = await bounded(operation, () => crypto.subtle.digest('SHA-256', input));
+      return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    const key = await roundDigest(round);
+    const proof = operation.previousRound && operation.previousRound !== round
+      ? {previousRoundKey: await roundDigest(operation.previousRound)} : {};
+    return {key, term, round, ...proof, accountKey: await accountDigest(account), accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
   }
   function catalogSignature(choices) {
     const entries = choices.map(({id,label}) => {
@@ -942,6 +947,9 @@
       reply({ok: false, kind: 'dom', message: '监测页或课程配置不匹配。'}); return;
     }
     const operation = {id: message.opId, cancelled: false, managed: true, deadlineAt: Number.isFinite(message.deadlineAt) ? message.deadlineAt : Date.now()};
+    const prior = message.config.previousRound;
+    if (typeof prior === 'string' && prior.length <= 160 && ['session','catalog'].includes(message.config.mode))
+      operation.previousRound = prior;
     activeOperation = operation;
     (message.config.mode==='session'?checkSession(operation):scanResponses(operation, message.config))
       .then(value => reply({ok: true, value}), async error => {

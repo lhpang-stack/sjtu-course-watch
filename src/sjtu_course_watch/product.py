@@ -145,10 +145,15 @@ class ProductController(Controller):
             self.last_error = None
             self.next_sample = self.monotonic()
 
-    def _change_catalog_scope(self, ctx):
+    def _change_catalog_scope(self, ctx, proof=None):
         previous = self.catalog.context or {}
-        same_term = bool(ctx.get("accountKey") and ctx["accountKey"] == previous.get("accountKey")
-                         and ctx["term"] and ctx["term"] == previous.get("term"))
+        # Older catalogs stored only a digest of account + term + round.
+        # Compare that exact digest, never the visible masked student label.
+        if previous.get("accountKey"):
+            matched = ctx.get("accountKey") == previous["accountKey"]
+        else:
+            matched = bool(ctx.get("accountKey") and previous.get("round") and proof == previous.get("key"))
+        same_term = bool(matched and ctx["term"] and ctx["term"] == previous.get("term"))
         self._reset_context()
         if same_term:
             # Keep the directory for browsing, but eligibility and seats must be rechecked.
@@ -176,7 +181,7 @@ class ProductController(Controller):
                 raise ValueError("连接检查返回了不匹配的数据，未采用")
             ctx = normalize_context(message.get("context"))
             changed = bool(self.catalog.context and ctx["key"] != self.catalog.context["key"])
-            retained = changed and self._change_catalog_scope(ctx)
+            retained = changed and self._change_catalog_scope(ctx, message["context"].get("previousRoundKey"))
             self.catalog.context = ctx
             self._persist_catalog()
             self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
@@ -402,7 +407,7 @@ class ProductController(Controller):
         ctx = normalize_context(value)
         expected = self.catalog.context
         if expected and ctx["key"] != expected["key"] and self.activity == "catalog" and not self.catalog_context_confirmed:
-            self._change_catalog_scope(ctx)
+            self._change_catalog_scope(ctx, value.get("previousRoundKey"))
             self.catalog.begin_refresh()
             expected = None
         if expected and ctx["key"] != expected["key"]:
@@ -755,8 +760,12 @@ class ProductController(Controller):
         return self.acknowledge(event_id)
 
     def _sample_config(self):
+        previous = self.catalog.context or {}
+        migration = {}
+        if previous.get("round") and not previous.get("accountKey"):
+            migration["previousRound"] = previous["round"]
         if self.activity == "session":
-            return {"mode": "session", "sessionRunId": self.session_run_id, "sessionAction": self.session_action,
+            return {**migration, "mode": "session", "sessionRunId": self.session_run_id, "sessionAction": self.session_action,
                     "selectionUrl": SELECTION_URL, "sampleTimeoutSeconds": 60}
         config = {"mode": "catalog" if self.activity == "catalog" else "availability",
                   "selectionUrl": SELECTION_URL, "intervalSeconds": self.config["intervalSeconds"],
@@ -765,6 +774,7 @@ class ProductController(Controller):
             if self.catalog.context:
                 config["expectedContextKey"] = self.catalog.context["key"]
         if self.activity == "catalog":
+            config.update(migration)
             config["cachedClasses"] = self.catalog_cache
             config["cachedContextKey"] = self.catalog_cache_context
         if self.activity == "monitor":

@@ -102,6 +102,16 @@ test('connection check validates a fresh category response without reading lists
  assert.ok(!h.messages.some(m=>m.catalog||m.observations?.length));
 });
 
+test('legacy round proof uses current account and term without another request',async()=>{
+ const h=harness();
+ const r=await h.scan({mode:'session',sessionRunId:'check',sessionAction:'check',previousRound:'第一轮'});
+ assert.ok(r.ok,r.message);
+ const input=JSON.stringify(['synthetic-account','2026-2027-1','第一轮']);
+ assert.equal(r.value.context.previousRoundKey,require('node:crypto').createHash('sha256').update(input).digest('hex'));
+ assert.equal(h.requests.length,1);
+ assert.ok(!JSON.stringify(r).includes('synthetic-account'));
+});
+
 test('late identity, round and tab arguments settle before one category check',async()=>{
  const h=harness(),args=h.tab.getAttribute;
  h.values.xh_id='undefined';

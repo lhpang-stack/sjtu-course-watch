@@ -17,6 +17,24 @@ class SessionTests(unittest.TestCase):
   self.c.check_session();self.c.tick();return self.c.pending['id']
  def result(self,**extra):
   return {'id':self.c.pending['id'],'context':CONTEXT,'observations':[],'errors':[],'completionReason':'complete',**extra}
+ def test_legacy_catalog_requires_exact_previous_round_digest(self):
+  self.check()
+  self.assertEqual(self.p.samples()[-1]['config']['previousRound'],CONTEXT['round'])
+  current={**CONTEXT,'accountKey':'a'*64,'key':'2'*64,'round':'第二轮','previousRoundKey':CONTEXT['key']}
+  self.c.receive_result(self.p,self.result(context=current))
+  self.assertIn(row()['id'],self.c.catalog.courses)
+  self.assertNotIn('previousRoundKey',self.c.catalog.context)
+  self.check()
+  self.assertNotIn('previousRound',self.p.samples()[-1]['config'])
+  # A matching display label or supplied old digest cannot override a known different account.
+  other={**current,'key':'3'*64,'accountKey':'b'*64,'previousRoundKey':current['key']}
+  self.c.receive_result(self.p,self.result(context=other))
+  self.assertFalse(self.c.catalog.courses)
+ def test_legacy_mismatched_proof_clears_catalog(self):
+  self.check()
+  other={**CONTEXT,'accountKey':'a'*64,'key':'2'*64,'round':'第二轮','previousRoundKey':'f'*64}
+  self.c.receive_result(self.p,self.result(context=other))
+  self.assertFalse(self.c.catalog.courses)
  def test_same_account_new_round_keeps_catalog_but_requires_fresh_scope(self):
   self.c.catalog.context['accountKey']='a'*64
   self.check()
