@@ -11,7 +11,7 @@ import time
 from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot, QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkProxyFactory
 from PySide6.QtGui import QIcon, QFont
-from PySide6.QtWidgets import QPushButton, QSizePolicy
+from PySide6.QtWidgets import QPushButton, QSizePolicy, QTabBar, QHBoxLayout, QWidget
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
@@ -222,28 +222,49 @@ class DesktopWindow(QMainWindow):
         font.setFamilies(["Times New Roman", "Songti SC", "Songti TC", "SimSun", "PMingLiU"])
         font.setPixelSize(15)
         self.setFont(font)
-        self.tabs.setDocumentMode(False)
-        self.tabs.tabBar().setExpanding(False)
-        self.tabs.setIconSize(QSize(19, 19))
-        self.portal_status = QPushButton(self.tabs)
+        self.tabs.tabBar().hide()
+        self.setCentralWidget(self.tabs)
+        # One stable navigation row. The portal changes the tools, never the page height.
+        strip = QWidget(self)
+        strip.setObjectName("workspace")
+        strip.setFixedHeight(56)
+        layout = QHBoxLayout(strip)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(10)
+        self.navigation = QTabBar(strip)
+        self.navigation.setExpanding(False)
+        self.navigation.setMinimumWidth(168)
+        self.navigation.setUsesScrollButtons(True)
+        self.navigation.setDrawBase(False)
+        self.navigation.setElideMode(Qt.TextElideMode.ElideRight)
+        self.navigation.setIconSize(QSize(18,18))
+        self.navigation.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.navigation.currentChanged.connect(self.tabs.setCurrentIndex)
+        self.tabs.currentChanged.connect(self.navigation.setCurrentIndex)
+        layout.addWidget(self.navigation)
+        layout.addStretch(1)
+        self.portal_status = QPushButton(strip)
         self.portal_status.setObjectName("portalStatus")
         self.portal_status.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.tabs.setCornerWidget(self.portal_status, Qt.Corner.TopRightCorner)
-        self.setCentralWidget(self.tabs)
-        self.school_toolbar = QToolBar(self)
+        layout.addWidget(self.portal_status)
+        self.school_toolbar = QToolBar(strip)
         self.school_toolbar.setMovable(False)
         self.school_toolbar.setObjectName("schoolBar")
-        self.addToolBar(self.school_toolbar)
+        self.school_toolbar.setIconSize(QSize(18,18))
+        self.school_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        layout.addWidget(self.school_toolbar)
+        self.setMenuWidget(strip)
         self.assistant_action = self.school_toolbar.addAction("返回助手")
         self.assistant_action.triggered.connect(lambda: self.tabs.setCurrentWidget(self.dashboard))
         self.back_action = self.school_toolbar.addAction("返回")
         self.reload_action = self.school_toolbar.addAction("刷新学校页面")
         self.origin_label = QLabel(self.school_toolbar)
-        self.origin_label.setMargin(8)
+        self.origin_label.setMargin(0)
         self.origin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.origin_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.origin_label.setMinimumWidth(130)
-        self.school_toolbar.addWidget(self.origin_label)
+        self.origin_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.origin_label.setMinimumWidth(108)
+        self.school_toolbar.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.origin_action = self.school_toolbar.insertWidget(self.back_action, self.origin_label)
         self.check_action = self.school_toolbar.addAction("检查选课状态")
         self.check_action.triggered.connect(self.check_from_school)
         self.close_tab_action = self.school_toolbar.addAction("关闭此页")
@@ -254,6 +275,14 @@ class DesktopWindow(QMainWindow):
         self.school_toolbar.hide()
         self.origin_label.setObjectName("origin")
         self.school_toolbar.widgetForAction(self.check_action).setObjectName("checkPortal")
+        self.assistant_action.setVisible(False)
+        self.navigation.setCursor(Qt.CursorShape.PointingHandCursor)
+        for action in (self.back_action,self.reload_action,self.close_tab_action):
+            button = self.school_toolbar.widgetForAction(action)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFixedSize(32,32)
+        self.school_toolbar.widgetForAction(self.check_action).setCursor(Qt.CursorShape.PointingHandCursor)
         self.ui_profile = QWebEngineProfile("assistant-ui", self)
         self.ui_profile.setPersistentStoragePath(str(runtime / "webview/ui"))
         self.ui_profile.setCachePath(str(runtime / "webview/cache"))
@@ -308,8 +337,10 @@ class DesktopWindow(QMainWindow):
         self.school.loadStarted.connect(self.school_navigating)
         self.school.page().loadingChanged.connect(self.school_loading)
         self.school.page().renderProcessTerminated.connect(self.school_crashed)
-        self.tabs.addTab(self.school, "学校教学信息服务网")
-        self.tabs.setTabIcon(0, self.windowIcon())
+        self.tabs.addTab(self.school, "教学信息服务网")
+        for index in (0,1):
+            self.navigation.addTab(self.tabs.tabText(index))
+        self.decorate_navigation(False)
         self.portal_status.clicked.connect(self.switch_workspace)
         self.reader_channel = ReaderChannel(self)
         self.channel = QWebChannel(self.school.page())
@@ -423,6 +454,7 @@ class DesktopWindow(QMainWindow):
         elif checking:
             label = {"zh-CN": "正在检查…", "zh-TW": "正在檢查…", "en": "Checking…"}[self.locale]
         self.check_action.setText(label)
+        self.assistant_action.setVisible(alarm_active)
         self.assistant_action.setText(ALERT_LABELS[self.locale] if alarm_active else PORTAL_LABELS[self.locale][2])
         can_navigate = view is not self.school or not (reading or checking)
         waiting_selection = view is self.school and remaining and is_selection_url(view.url().toString())
@@ -460,6 +492,26 @@ class DesktopWindow(QMainWindow):
             self.portal_status.setText(title)
             self.portal_status.setFixedWidth(self.portal_status.fontMetrics().horizontalAdvance(title)+52)
 
+    def decorate_navigation(self, dark):
+        for index, name in enumerate(("desk", "school")):
+            self.navigation.setTabIcon(index, self.nav_icon(name, dark))
+        for action,name in ((self.back_action,"back"),(self.reload_action,"refresh"),(self.close_tab_action,"close")):
+            action.setIcon(self.nav_icon(name, dark))
+
+    @staticmethod
+    def nav_icon(name, dark):
+        from PySide6.QtSvg import QSvgRenderer
+        from PySide6.QtGui import QPixmap, QPainter
+        path = resource_directory() / "web" / ("nav-" + name + ".svg")
+        svg = path.read_bytes().replace(b"currentColor", b"#9fdfcf" if dark else b"#14645c")
+        image = QPixmap(54, 54)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        QSvgRenderer(svg).render(painter)
+        painter.end()
+        image.setDevicePixelRatio(3)
+        return QIcon(image)
+
     def sync_theme(self):
         if not self.dashboard_ready:
             return
@@ -485,43 +537,45 @@ class DesktopWindow(QMainWindow):
             self.close_tab_action.setText(close)
             from .startup_ui import save_locale
             save_locale(self.controller.runtime, locale)
-            labels = {"zh-CN": ["SJTU选课助手", "学校教学信息服务网", "学校登录"],
-                      "zh-TW": ["SJTU選課助手", "學校教學資訊服務網", "學校登入"],
+            labels = {"zh-CN": ["SJTU选课助手", "教学信息服务网", "学校登录"],
+                      "zh-TW": ["SJTU選課助手", "教學資訊服務網", "學校登入"],
                       "en": ["SJTU Course Watch", "School enrollment", "School sign-in"]}.get(locale, ["SJTU Course Watch", "School enrollment", "School sign-in"])
             self.setWindowTitle(labels[0])
             for index in range(self.tabs.count()):
                 page = self.tabs.widget(index).page()
                 self.tabs.setTabText(index, portal if getattr(page, "manual", False) else labels[min(index, 2)])
+                self.navigation.setTabText(index, self.tabs.tabText(index))
+            self.decorate_navigation(dark)
             toolbar_labels = {"zh-CN": ["返回", "刷新学校页面"], "zh-TW": ["返回", "重新整理學校頁面"],
                 "en": ["Back", "Reload school page"]}[locale]
             self.back_action.setText(toolbar_labels[0])
             self.reload_action.setText(toolbar_labels[1])
-            background, surface, text, muted, border = ("#141922", "#202936", "#edf3ff", "#adbbcf", "#364356") if dark else ("#f5f7fb", "#ffffff", "#202b3e", "#68778e", "#dbe2ed")
+            surface, text, muted, border, tint, accent = (
+                ("#132632", "#ecf7f3", "#aec6cd", "#334e5b", "#204640", "#a5e7d6") if dark else
+                ("#fbfcfb", "#142e3e", "#516775", "#d9e3e1", "#e1f1ec", "#09594f"))
             self.setStyleSheet(f"""
                 QWidget {{font-family:"Times New Roman","Songti SC","Songti TC","SimSun","PMingLiU";font-size:15px;}}
-                QMainWindow,QTabWidget,QTabBar {{background:#102938;color:#eaf4f3;}}
-                QTabWidget::pane {{border:0;border-top:1px solid #31505c;}}
-                QTabBar::tab {{color:#c0d4db;background:#102938;padding:13px 21px 11px;
-                              margin:0 1px;border-bottom:3px solid transparent;font-size:15px;}}
-                QTabBar::tab:hover {{background:#1b4051;color:white;}}
-                QTabBar::tab:selected {{background:#1c4152;color:white;border-bottom-color:#83d6bf;font-weight:bold;}}
-                QPushButton#portalStatus {{color:#b9f2df;background:#204858;border:1px solid #3b6b78;
-                     padding:5px 8px;border-radius:13px;margin:7px 12px 7px 0;}}
-                QPushButton#portalStatus:hover {{background:#2c5a68;color:white;}}
-                QToolBar {{background:{surface};border:0;padding:7px 10px;spacing:6px;}}
-                QToolButton {{color:{text};border:1px solid {border};padding:7px 12px;border-radius:7px;}}
-                QToolButton:hover {{background:{background};border-color:#529d90;}}
-                QToolButton:disabled {{color:{muted};border-color:transparent;}}
-                QToolButton#checkPortal:enabled {{background:#087465;color:white;border-color:#087465;}}
-                QToolBar#schoolBar {{background:#102938;border-bottom:1px solid #284657;padding:9px 14px;}}
-                QToolBar#schoolBar QToolButton {{color:#eef6f4;background:#1c4152;border:1px solid #345666;}}
-                QToolBar#schoolBar QToolButton:disabled {{background:#102938;color:#91abb6;border-color:#284757;}}
-                QToolBar#schoolBar QToolButton:hover {{background:#285467;}}
-                QToolBar#schoolBar QToolButton#checkPortal:enabled {{background:#97e2ce;color:#102938;border-color:#97e2ce;}}
+                QMainWindow,QTabWidget {{background:{surface};}}
+                QWidget#workspace {{background:{surface};border-bottom:1px solid {border};}}
+                QTabWidget::pane {{border:0;}}
+                QTabBar {{background:transparent;border:0;}}
+                QTabBar::tab {{color:{muted};background:transparent;padding:8px 11px;
+                               margin:0 3px;border:1px solid transparent;border-radius:9px;}}
+                QTabBar::tab:hover {{background:{tint};color:{text};}}
+                QTabBar::tab:selected {{background:{tint};color:{accent};border-color:{border};font-weight:bold;}}
+                QPushButton#portalStatus {{color:{accent};background:{tint};border:0;padding:7px 12px;border-radius:15px;}}
+                QPushButton#portalStatus:hover {{border:1px solid {accent};}}
+                QToolBar {{background:{surface};border:0;padding:0;spacing:5px;}}
+                QToolButton {{color:{text};border:0;padding:6px;border-radius:7px;}}
+                QToolButton:hover {{background:{tint};}}
+                QToolButton:disabled {{color:{muted};}}
+                QToolButton#checkPortal {{padding:8px 12px;background:{tint};color:{muted};border-radius:8px;}}
+                QToolButton#checkPortal:enabled {{background:#096b5e;color:white;}}
+                QToolButton#checkPortal:hover:enabled {{background:#075347;}}
                 QLabel {{color:{muted};}}
-                QLabel#origin {{background:#0b2230;border:1px solid #335261;border-radius:15px;padding:0 8px;color:#beebdf;}}
+                QLabel#origin {{color:{muted};border-right:1px solid {border};padding:1px 16px 1px 0;font-size:14px;}}
                 QMessageBox {{background:{surface};}}
-                QMessageBox QPushButton {{background:{background};color:{text};padding:7px 16px;border:1px solid {border};border-radius:6px;}}
+                QMessageBox QPushButton {{background:{tint};color:{text};padding:7px 16px;border:1px solid {border};border-radius:6px;}}
             """)
         self.dashboard.page().runJavaScript("JSON.stringify([globalThis.SJTUI18n?.locale()||'zh-CN',!!document.body?.classList.contains('darkTheme')])", update)
 
@@ -536,6 +590,7 @@ class DesktopWindow(QMainWindow):
             # Authentication query strings are never displayed or logged.
             origin = url.scheme() + "://" + url.host() if url.host() else "—"
             self.origin_label.setText(origin)
+            self.origin_label.setToolTip(origin)
 
     def extra_school_view(self, manual, login_run=None):
         view = QWebEngineView(self)
@@ -549,6 +604,7 @@ class DesktopWindow(QMainWindow):
             "zh-CN": "学校登录", "zh-TW": "學校登入",
             "en": "School sign-in"}[self.locale]
         self.tabs.addTab(view, label)
+        self.navigation.addTab(label)
         self.tabs.setCurrentWidget(view)
         page.windowCloseRequested.connect(lambda: self.close_school_tab(view))
         if manual:
@@ -585,7 +641,12 @@ class DesktopWindow(QMainWindow):
         if self.tabs.currentWidget() is view:
             self.tabs.setCurrentWidget(self.dashboard if view.page().manual else self.school)
         self.extra_views.remove(view)
-        self.tabs.removeTab(self.tabs.indexOf(view))
+        index = self.tabs.indexOf(view)
+        self.navigation.blockSignals(True)
+        self.navigation.removeTab(index)
+        self.tabs.removeTab(index)
+        self.navigation.setCurrentIndex(self.tabs.currentIndex())
+        self.navigation.blockSignals(False)
         view.page().deleteLater()
         view.deleteLater()
 

@@ -613,6 +613,7 @@ function renderSession(s){
  if(s.schoolWaitSeconds>0)$('connectionDetail').textContent=schoolWait(s);
  const canConnect=!(s.schoolWaitSeconds>0)&&s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
  $('linkAccount').hidden=!native||!outside||!!session.accountLabel||!canConnect;
+ $('quickLinkAccount').hidden=$('linkAccount').hidden||activePage!=='monitor';
  $('checkSession').disabled=!canConnect;
  $('checkSession').textContent=waiting&&native?'继续登录':session.status==='connection_error'?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
  $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;

@@ -36,6 +36,7 @@ globalThis.SJTU_MESSAGES={
     "同学期新轮次已开放，已保留课程库。请更新列表后重新选择监测目标。": "New round, same term. Your catalog is saved. Refresh it and select classes again.",
     "从平台首页关联学号 ↗": "Link student ID from portal ↗",
     "保留的课程 · 待更新": "Saved courses · Refresh needed",
+    "关联学号 ↗": "Link student ID ↗",
     "连接学校": "Connect to school",
     "更新课程列表": "Update course list",
     "同时刷新已有课程详细信息": "Also refresh existing course details",
