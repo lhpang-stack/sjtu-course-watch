@@ -820,10 +820,12 @@ class DesktopWindow(QMainWindow):
                               "Student ID unavailable. Check again when enrollment opens.")
             if self.tabs.currentWidget() is view:
                 bar = self.statusBar()
-                bar.setSizeGripEnabled(False)
+                if not bar.property("autoHide"):
+                    bar.setProperty("autoHide", True)
+                    bar.setSizeGripEnabled(False)
+                    bar.messageChanged.connect(lambda message: bar.setVisible(bool(message)))
                 bar.show()
                 bar.showMessage(labels[{"zh-CN":0, "zh-TW":1, "en":2}[self.locale]], 6500)
-                QTimer.singleShot(6600, lambda: bar.hide() if view in self.extra_views and not bar.currentMessage() else None)
         inspect()
 
     def read_portal_return(self):
