@@ -17,6 +17,29 @@ class SessionTests(unittest.TestCase):
   self.c.check_session();self.c.tick();return self.c.pending['id']
  def result(self,**extra):
   return {'id':self.c.pending['id'],'context':CONTEXT,'observations':[],'errors':[],'completionReason':'complete',**extra}
+ def test_same_account_new_round_keeps_catalog_but_requires_fresh_scope(self):
+  self.c.catalog.context['accountKey']='a'*64
+  self.check()
+  changed={**self.c.catalog.context,'key':'2'*64,'round':'第二轮'}
+  self.c.receive_result(self.p,self.result(context=changed))
+  self.assertEqual(self.c.catalog.status,'partial')
+  self.assertIn(row()['id'],self.c.catalog.courses)
+  self.assertEqual(self.c.targets['resolvedCount'],0)
+  self.assertEqual(self.c.session['status'],'valid')
+  with self.assertRaises(ValueError): self.c.start()
+  self.check()
+  self.c.receive_result(self.p,self.result(context={**changed,'term':'2026-2027-2','key':'3'*64}))
+  self.assertFalse(self.c.catalog.courses)
+  self.assertFalse(self.c.catalog.categories)
+ def test_closed_identity_matches_only_full_account_and_term(self):
+  self.c.catalog.context['accountKey']='a'*64
+  for account,keep in [('a',True),('b',False)]:
+   self.check()
+   identity={'accountKey':account*64,'accountLabel':'123*****789','term':CONTEXT['term']}
+   self.c.receive_result(self.p,self.result(errors=[{'kind':'outside_period'}],identity=identity))
+   self.assertEqual(self.c.session['accountLabel'],'123*****789')
+   self.assertEqual(bool(self.c.catalog.courses),keep)
+   self.assertFalse(self.c.running)
  def test_outside_period_preserves_queue_and_never_retries_or_alarms(self):
   self.check()
   late=self.result()

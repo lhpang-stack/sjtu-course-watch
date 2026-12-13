@@ -1,6 +1,8 @@
 """Native desktop host with an isolated, application-owned school session."""
 from __future__ import annotations
 
+import hashlib
+import re
 import json
 import math
 import threading
@@ -8,7 +10,9 @@ import time
 
 from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot, QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkProxyFactory
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QFont
+from PySide6.QtWidgets import QPushButton, QSizePolicy
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -45,6 +49,15 @@ class ReaderChannel(QObject):
             request = envelope["request"]
             if not isinstance(request, int):
                 raise ValueError("invalid acknowledgement id")
+            message = envelope["message"]
+            if not isinstance(message, dict):
+                raise ValueError("invalid school message")
+            if message.get("type") == "sample_result" and self.host.home_identity:
+                run, identity = self.host.home_identity
+                if run == self.host.controller.session_run_id and not message.get("identity"):
+                    message["identity"] = identity
+                if self.host.controller.pending and message.get("id") == self.host.controller.pending["id"]:
+                    self.host.home_identity = None
             answer = self.host.peer.accept(json.dumps(envelope["message"], ensure_ascii=False),
                 self.host.school.url().toString())
         except (ValueError, TypeError, KeyError) as error:
@@ -194,6 +207,7 @@ class DesktopWindow(QMainWindow):
         self.school_failed = False
         self.waiting_navigation = False
         self.follow_login = False
+        self.home_identity = None
         self.portal_redirected = False
         self.wait_started = 0
         self.extra_views = []
@@ -204,9 +218,21 @@ class DesktopWindow(QMainWindow):
         self.setWindowIcon(QIcon(str(resource_directory() / 'web/app-icon.png')))
         self.resize(1280, 880)
         self.tabs = QTabWidget(self)
+        font = QFont()
+        font.setFamilies(["Times New Roman", "Songti SC", "Songti TC", "SimSun", "PMingLiU"])
+        font.setPixelSize(15)
+        self.setFont(font)
+        self.tabs.setDocumentMode(False)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.setIconSize(QSize(19, 19))
+        self.portal_status = QPushButton(self.tabs)
+        self.portal_status.setObjectName("portalStatus")
+        self.portal_status.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tabs.setCornerWidget(self.portal_status, Qt.Corner.TopRightCorner)
         self.setCentralWidget(self.tabs)
         self.school_toolbar = QToolBar(self)
         self.school_toolbar.setMovable(False)
+        self.school_toolbar.setObjectName("schoolBar")
         self.addToolBar(self.school_toolbar)
         self.assistant_action = self.school_toolbar.addAction("返回助手")
         self.assistant_action.triggered.connect(lambda: self.tabs.setCurrentWidget(self.dashboard))
@@ -214,6 +240,9 @@ class DesktopWindow(QMainWindow):
         self.reload_action = self.school_toolbar.addAction("刷新学校页面")
         self.origin_label = QLabel(self.school_toolbar)
         self.origin_label.setMargin(8)
+        self.origin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.origin_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.origin_label.setMinimumWidth(130)
         self.school_toolbar.addWidget(self.origin_label)
         self.check_action = self.school_toolbar.addAction("检查选课状态")
         self.check_action.triggered.connect(self.check_from_school)
@@ -223,6 +252,8 @@ class DesktopWindow(QMainWindow):
         self.reload_action.triggered.connect(self.school_reload)
         self.tabs.currentChanged.connect(self.show_school_origin)
         self.school_toolbar.hide()
+        self.origin_label.setObjectName("origin")
+        self.school_toolbar.widgetForAction(self.check_action).setObjectName("checkPortal")
         self.ui_profile = QWebEngineProfile("assistant-ui", self)
         self.ui_profile.setPersistentStoragePath(str(runtime / "webview/ui"))
         self.ui_profile.setCachePath(str(runtime / "webview/cache"))
@@ -249,6 +280,28 @@ class DesktopWindow(QMainWindow):
         self.school_profile = QWebEngineProfile(self)
         # Session credentials stay in RAM, independent from all installed browsers.
         self.school_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+        typography = QWebEngineScript()
+        typography.setName("portal-typography")
+        typography.setWorldId(WORLD)
+        typography.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+        typography.setRunsOnSubFrames(True)
+        typography.setSourceCode(r"""
+        if(location.protocol==='https:' && location.hostname.endsWith('.sjtu.edu.cn')){
+          const style=document.createElement('style');
+          style.textContent='body,button,input,textarea,select,td,th,p,label,h1,h2,h3,h4,h5,h6,a:not([class*="icon"]),div:not([class*="icon"]),span:not([class*="icon"]):not([class*="fa-"]){font-family:"Times New Roman","Songti SC","Songti TC",SimSun,PMingLiU,serif!important}';
+          // Frame a plain closed-period notice only. Forms and QR pages keep their layout.
+          const body=document.body;
+          if(location.origin==='https://i.sjtu.edu.cn' && location.pathname==='/xsxk/zzxkyzb_cxZzxkYzbIndex.html'
+             && body && body.innerText.length<200 && /当前不属于选课阶段/.test(body.innerText)
+             && !body.querySelector('iframe,img,canvas,button,input:not([type=hidden]),a,select,textarea')){
+            style.textContent+='html{min-height:100%;background:linear-gradient(145deg,#e3f1ed,#f7f7f2)}'
+              +'body:not(:has(iframe,img,canvas,button,input:not([type=hidden]),a,select,textarea)){box-sizing:border-box;'
+              +'width:min(90%,720px);height:fit-content!important;min-height:0!important;display:flow-root;margin:12vh auto;padding:clamp(22px,5vw,56px);background:#fff;color:#163848;'
+              +'border:1px solid #d3e4df;border-top:4px solid #087465;border-radius:16px;box-shadow:0 16px 46px #13384812;font-size:18px;line-height:2}';
+          }
+          document.head?.append(style);
+        }""")
+        self.school_profile.scripts().insert(typography)
         self.school = QWebEngineView(self)
         self.school.setPage(SchoolPage(self.school_profile, self))
         self.school.urlChanged.connect(self.show_school_origin)
@@ -256,6 +309,8 @@ class DesktopWindow(QMainWindow):
         self.school.page().loadingChanged.connect(self.school_loading)
         self.school.page().renderProcessTerminated.connect(self.school_crashed)
         self.tabs.addTab(self.school, "学校教学信息服务网")
+        self.tabs.setTabIcon(0, self.windowIcon())
+        self.portal_status.clicked.connect(self.switch_workspace)
         self.reader_channel = ReaderChannel(self)
         self.channel = QWebChannel(self.school.page())
         self.channel.registerObject("reader", self.reader_channel)
@@ -376,8 +431,36 @@ class DesktopWindow(QMainWindow):
         self.check_action.setEnabled(checking_allowed and not view.page().isLoading())
         self.close_tab_action.setVisible(view in self.extra_views)
 
+    def switch_workspace(self):
+        if self.tabs.currentWidget() is not self.dashboard:
+            self.tabs.setCurrentWidget(self.dashboard)
+        elif self.controller.session["status"] == "awaiting_login" or self.school.url().isEmpty():
+            self.dashboard.page().runJavaScript("document.getElementById('schoolAction')?.click()")
+        else:
+            self.tabs.setCurrentWidget(self.school)
+
     def sync_shell(self):
+        self.refresh_workspace_title()
         self.update_toolbar()
+        self.sync_theme()
+
+    def refresh_workspace_title(self):
+        state = self.controller.session["status"]
+        labels = {
+            "awaiting_login": ("继续登录", "繼續登入", "Resume sign-in"),
+            "valid": ("学校已连接", "學校已連接", "Connected"),
+            "outside_period": ("选课未开放", "選課未開放", "Enrollment closed"),
+            "checking": ("正在检查", "正在檢查", "Checking…"),
+        }
+        caption = labels.get(state, ("学校连接", "學校連接", "School connection"))
+        if self.tabs.currentWidget() is not self.dashboard:
+            caption = ("返回助手", "返回助手", "Back to assistant")
+        title = caption[{"zh-CN":0,"zh-TW":1,"en":2}[self.locale]]
+        if self.portal_status.text() != title:
+            self.portal_status.setText(title)
+            self.portal_status.setFixedWidth(self.portal_status.fontMetrics().horizontalAdvance(title)+52)
+
+    def sync_theme(self):
         if not self.dashboard_ready:
             return
         generation = self.dashboard_generation
@@ -396,6 +479,7 @@ class DesktopWindow(QMainWindow):
             locale, dark = value
             self.locale = locale if locale in PORTAL_LABELS else "zh-CN"
             locale = self.locale
+            self.refresh_workspace_title()
             portal, close, _, _ = PORTAL_LABELS[locale]
             self.update_toolbar()
             self.close_tab_action.setText(close)
@@ -413,12 +497,39 @@ class DesktopWindow(QMainWindow):
             self.back_action.setText(toolbar_labels[0])
             self.reload_action.setText(toolbar_labels[1])
             background, surface, text, muted, border = ("#141922", "#202936", "#edf3ff", "#adbbcf", "#364356") if dark else ("#f5f7fb", "#ffffff", "#202b3e", "#68778e", "#dbe2ed")
-            self.setStyleSheet(f"QMainWindow, QTabWidget {{background:{background};}} QToolBar {{background:{surface};color:{text};border:0;border-bottom:1px solid {border};padding:6px;}} QToolButton {{color:{text};padding:6px 12px;}} QLabel {{color:{muted};}} QTabWidget::pane {{border:0;}} QTabBar::tab {{background:{background};color:{muted};padding:12px 22px;border:0;border-bottom:2px solid transparent;}} QTabBar::tab:selected {{background:{surface};color:{text};border-bottom-color:#718cbd;}} QTabBar::tab:hover {{color:{text};}}")
+            self.setStyleSheet(f"""
+                QWidget {{font-family:"Times New Roman","Songti SC","Songti TC","SimSun","PMingLiU";font-size:15px;}}
+                QMainWindow,QTabWidget,QTabBar {{background:#102938;color:#eaf4f3;}}
+                QTabWidget::pane {{border:0;border-top:1px solid #31505c;}}
+                QTabBar::tab {{color:#c0d4db;background:#102938;padding:13px 21px 11px;
+                              margin:0 1px;border-bottom:3px solid transparent;font-size:15px;}}
+                QTabBar::tab:hover {{background:#1b4051;color:white;}}
+                QTabBar::tab:selected {{background:#1c4152;color:white;border-bottom-color:#83d6bf;font-weight:bold;}}
+                QPushButton#portalStatus {{color:#b9f2df;background:#204858;border:1px solid #3b6b78;
+                     padding:5px 8px;border-radius:13px;margin:7px 12px 7px 0;}}
+                QPushButton#portalStatus:hover {{background:#2c5a68;color:white;}}
+                QToolBar {{background:{surface};border:0;padding:7px 10px;spacing:6px;}}
+                QToolButton {{color:{text};border:1px solid {border};padding:7px 12px;border-radius:7px;}}
+                QToolButton:hover {{background:{background};border-color:#529d90;}}
+                QToolButton:disabled {{color:{muted};border-color:transparent;}}
+                QToolButton#checkPortal:enabled {{background:#087465;color:white;border-color:#087465;}}
+                QToolBar#schoolBar {{background:#102938;border-bottom:1px solid #284657;padding:9px 14px;}}
+                QToolBar#schoolBar QToolButton {{color:#eef6f4;background:#1c4152;border:1px solid #345666;}}
+                QToolBar#schoolBar QToolButton:disabled {{background:#102938;color:#91abb6;border-color:#284757;}}
+                QToolBar#schoolBar QToolButton:hover {{background:#285467;}}
+                QToolBar#schoolBar QToolButton#checkPortal:enabled {{background:#97e2ce;color:#102938;border-color:#97e2ce;}}
+                QLabel {{color:{muted};}}
+                QLabel#origin {{background:#0b2230;border:1px solid #335261;border-radius:15px;padding:0 8px;color:#beebdf;}}
+                QMessageBox {{background:{surface};}}
+                QMessageBox QPushButton {{background:{background};color:{text};padding:7px 16px;border:1px solid {border};border-radius:6px;}}
+            """)
         self.dashboard.page().runJavaScript("JSON.stringify([globalThis.SJTUI18n?.locale()||'zh-CN',!!document.body?.classList.contains('darkTheme')])", update)
 
     def show_school_origin(self, *args):
         view = self.tabs.currentWidget()
         self.school_toolbar.setVisible(view is not self.dashboard)
+        self.portal_status.setVisible(view is self.dashboard)
+        self.refresh_workspace_title()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
             self.update_toolbar()
             url = view.url()
@@ -443,6 +554,7 @@ class DesktopWindow(QMainWindow):
         if manual:
             page.login_pending = False
             view.urlChanged.connect(lambda url: self.manual_navigation(view, url))
+            page.loadFinished.connect(lambda ok: self.link_from_homepage(view) if ok else None)
         else:
             page.loadFinished.connect(lambda ok: self.login_popup_loaded(view, ok))
         return view
@@ -464,7 +576,7 @@ class DesktopWindow(QMainWindow):
             return
         with self.controller.lock:
             if (self.controller.activity in {"monitor", "catalog", "session"}
-                    or self.controller.session["status"] == "valid"):
+                    or self.controller.session["status"] in {"valid", "outside_period"}):
                 self.controller.school_interrupted(message)
 
     def close_school_tab(self, view):
@@ -567,6 +679,7 @@ class DesktopWindow(QMainWindow):
                 # Explicit checks need a fresh document, including across opening time.
                 self.follow_login = True
                 self.portal_redirected = False
+                self.home_identity = None
                 self.waiting_navigation = True
                 self.school_failed = False
                 if config.get("sessionAction") == "open":
@@ -598,6 +711,54 @@ class DesktopWindow(QMainWindow):
                     message="请先连接学校，确认当前选课阶段。")
                 self.controller.observations.clear()
 
+    def link_from_homepage(self, view):
+        if (view not in self.extra_views or view.url().toString() != PORTAL_URL
+                or self.controller.session["status"] != "outside_period"):
+            return
+        session = self.controller.session
+
+        def linked(identity):
+            if view not in self.extra_views or view.url().toString() != PORTAL_URL:
+                return
+            with self.controller.lock:
+                if (session is self.controller.session and session["status"] == "outside_period"
+                        and self.controller.activity == "idle" and not self.controller.alarm["active"]):
+                    self.controller._link_closed_account(identity)
+        self.read_homepage_identity(view, linked)
+
+    def read_portal_return(self):
+        # Only the trusted home page may supply a fallback for a closed selection page.
+        run = self.controller.session_run_id
+        original = self.school.url()
+        def loaded(identity):
+            if (not self.follow_login or self.controller.session_run_id != run
+                    or self.school.url() != original or self.school.page().isLoading()):
+                return
+            if identity:
+                self.home_identity = (run, identity)
+            self.school.setUrl(QUrl(SELECTION_URL))
+        self.read_homepage_identity(self.school, loaded)
+
+    @staticmethod
+    def read_homepage_identity(view, callback):
+        def loaded(value):
+            if isinstance(value, str) and re.fullmatch(r"[0-9]{7,20}", value) and value.strip("0"):
+                raw = json.dumps(["sjtu-account", value], separators=(",", ":")).encode()
+                callback({"accountKey": hashlib.sha256(raw).hexdigest(),
+                          "accountLabel": value[:3] + "*****" + value[-3:]})
+            else:
+                callback(None)
+        view.page().runJavaScript(r"""
+          (()=>{
+            if(location.origin!=='https://i.sjtu.edu.cn'||location.pathname!=='/xtgl/index_initMenu.html'
+               ||document.querySelector('input[type=password]'))return '';
+            const ids=['xh_id','xh'].map(id=>document.getElementById(id)?.value?.trim()).filter(Boolean);
+            const match=document.body?.innerText.match(/(?:^|\s)学号\s*[:：]\s*(\d{7,20})(?!\d)/);
+            if(match)ids.push(match[1]);
+            return new Set(ids).size===1?ids[0]:'';
+          })()
+        """, WORLD, loaded)
+
     def school_loading(self, information):
         # Aborted navigations are normal during school login redirects.
         if (information.status() == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus
@@ -619,8 +780,9 @@ class DesktopWindow(QMainWindow):
                         and url.host() == "i.sjtu.edu.cn" and url.port(443) == 443
                         and url.path() == "/xtgl/index_initMenu.html"):
                     self.portal_redirected = self.waiting_navigation = True
-                    self.school.setUrl(QUrl(SELECTION_URL))
+                    self.read_portal_return()
                     return
+                self.home_identity = None
                 if self.active and self.active["config"]["mode"] == "session":
                     self.tabs.setCurrentWidget(self.school)
                     # Only a known school login origin can suspend the check.
@@ -638,6 +800,8 @@ class DesktopWindow(QMainWindow):
                         and self.controller.session["status"] == "awaiting_login"):
                     self.controller.check_session()
                     self.controller.session_action = "inspect"
+                    if self.home_identity:
+                        self.home_identity = (self.controller.session_run_id, self.home_identity[1])
 
     def school_crashed(self, status, code):
         self.fail_school_query("内置学校页面已中断，请重新连接学校。")

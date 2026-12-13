@@ -297,6 +297,21 @@
     }
     return result;
   }
+  async function accountDigest(account) {
+    const input = new TextEncoder().encode(JSON.stringify(['sjtu-account',account]));
+    const bytes = await crypto.subtle.digest('SHA-256',input);
+    return Array.from(new Uint8Array(bytes), b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  async function closedIdentity() {
+    if(pageRole()!=='selection')return null;
+    const get=id=>String(document.getElementById(id)?.value||'').trim();
+    const student=(document.body?.innerText||'').match(/(?:^|\s)学号\s*[:：]\s*(\d{7,20})(?!\d)/);
+    const account=[get('xh_id'),get('xh'),student?.[1]||''].find(v=>/^[a-zA-Z0-9_-]{7,64}$/.test(v)&&!/^(0+|undefined|-+)$/i.test(v));
+    if(!account)return null;
+    const term=(document.body?.innerText||'').match(/(\d{4}-\d{4})\s*学年\s*([123])\s*学期/);
+    return {accountKey:await accountDigest(account),accountLabel:account.slice(0,3)+'*****'+account.slice(-3),
+      term:term?term[1]+'-'+term[2]:''};
+  }
   async function readContext(operation) {
     checkPage(operation);
     const value = id => String(document.getElementById(id)?.value || '').trim();
@@ -311,7 +326,7 @@
     const input = new TextEncoder().encode(JSON.stringify([account, term, round]));
     const hash = await bounded(operation, () => crypto.subtle.digest('SHA-256', input));
     const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    return {key, term, round, accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
+    return {key, term, round, accountKey: await accountDigest(account), accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
   }
   function catalogSignature(choices) {
     const entries = choices.map(({id,label}) => {
@@ -929,7 +944,12 @@
     const operation = {id: message.opId, cancelled: false, managed: true, deadlineAt: Number.isFinite(message.deadlineAt) ? message.deadlineAt : Date.now()};
     activeOperation = operation;
     (message.config.mode==='session'?checkSession(operation):scanResponses(operation, message.config))
-      .then(value => reply({ok: true, value}), error => reply({ok: false, kind: error.kind || 'dom', message: String(error.message).slice(0, 250), retryAfterSeconds: error.retryAfterSeconds}))
+      .then(value => reply({ok: true, value}), async error => {
+        const identity = error.kind==='outside_period' && message.config.mode==='session'
+          ? await closedIdentity().catch(()=>null) : null;
+        reply({ok:false,kind:error.kind||'dom',message:String(error.message).slice(0,250),
+          retryAfterSeconds:error.retryAfterSeconds,...(identity?{identity}:{})});
+      })
       .finally(() => { operation.finished = true; if (activeOperation === operation) activeOperation = null; for (const wake of wakeups) wake(); })
       .catch(() => {}); // A page or extension reload may close the reply port.
     return true;

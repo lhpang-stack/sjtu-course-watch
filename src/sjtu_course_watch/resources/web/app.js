@@ -506,6 +506,10 @@ function renderCatalog(){
  const stamp=catalog.status==='complete'&&Number.isFinite(catalog.updatedAt)&&catalog.updatedAt>0?catalog.updatedAt:null;
  $('catalogUpdated').hidden=!stamp;
  $('catalogUpdatedTime').textContent=stamp?readingTime(stamp):'';
+ if(catalog.status==='partial'&&courses.length&&state.session?.status==='valid'){
+  $('catalogStatus').textContent='保留的课程 · 待更新';
+  $('catalogStatus').className='pill';
+ }
  if(needsSchoolCheck(state)&&catalogReady()){
   $('catalogStatus').textContent='本地缓存';$('catalogStatus').className='pill';
  }
@@ -542,7 +546,7 @@ function renderScanStatus(s,ready){
  if(!ready&&s.desktop){status='内置查询器未连接';detail='请重新启动应用。';}
  else if(!ready){status=s.running?'连接中断':'等待连接';detail=s.connected?'请在 Chrome 扩展管理页重新加载选课助手。':'请先连接浏览器组件。';}
  else if(s.session?.status==='awaiting_login'){status='等待完成登录';detail=s.session.message;}
- else if(s.session?.status==='outside_period'){status='当前不在选课阶段';detail='开放后请重新检查。等待期间可以调整设置和测试提醒。';}
+ else if(s.session?.status==='outside_period'){status=s.session.accountLabel?'学校账号已关联 · 当前不在选课阶段':'当前不在选课阶段';detail='开放后请重新检查。等待期间可以调整设置和测试提醒。';}
  else if(s.desktop&&s.session?.status==='unknown'&&s.activity==='idle'){status='连接教学信息服务网';detail='请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
  else if(s.desktop&&s.session?.status==='expired'){status='需要学校登录';detail=s.session.message||'请在应用内使用 jAccount 登录，返回选课页后将自动检查。';}
  else if(s.session?.status==='context_changed'){status='需要更新课程目录';detail=s.session?.message||'账号或选课轮次已变化，请重新读取个人课程目录。';}
@@ -597,7 +601,7 @@ function renderSession(s){
  const outside=session.status==='outside_period',confirmed=session.status==='valid';
  $('sessionCard').hidden=!native;
  $('processPanel').hidden=native&&activePage==='connection'&&!s.running&&!s.alarm?.active&&s.activity==='idle';
- $('loginState').textContent=waiting?'等待完成登录':confirmed?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
+ $('loginState').textContent=waiting?'等待完成登录':(confirmed||(outside&&session.accountLabel))?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
  $('periodState').textContent=outside?'当前不在选课阶段':confirmed?s.catalog?.context?.round||'已开放':'待确认';
  $('checkedTime').textContent=readingTime(session.checkedAt);
  $('returnStep').textContent=native?'返回自主选课页后，应用会自动检查。若页面没有更新，请重新检查。':'返回此页再次点击连接按钮，确认学号、学期与选课阶段。';
@@ -608,13 +612,14 @@ function renderSession(s){
  }
  if(s.schoolWaitSeconds>0)$('connectionDetail').textContent=schoolWait(s);
  const canConnect=!(s.schoolWaitSeconds>0)&&s.connected&&s.compatible&&!s.running&&!['catalog','monitor','session','alert'].includes(s.activity)&&!['availability','test'].includes(s.alarm?.active?s.alarm.kind:'');
+ $('linkAccount').hidden=!native||!outside||!!session.accountLabel||!canConnect;
  $('checkSession').disabled=!canConnect;
  $('checkSession').textContent=waiting&&native?'继续登录':session.status==='connection_error'?'重新连接':s.activity==='session'?'正在检查…':outside?'重新检查':confirmed?'检查连接':'连接学校';$('cancelSession').hidden=!waiting&&s.activity!=='session';
  $('schoolAction').hidden=!native||activePage==='connection'||!canConnect||confirmed;
  $('schoolAction').textContent=$('checkSession').textContent;
  $('cancelLogin').hidden=!native||!waiting||activePage==='connection';
  $('processDetail').hidden=!native||activePage==='connection';
- const context=confirmed?s.catalog?.context||{}:{};
+ const context=confirmed?s.catalog?.context||{}:outside?session:{};
  $('accountBadge').textContent=context.accountLabel?context.accountLabel.replace(/^(.{3})[•*]+(.{3})$/,'$1*****$2'):'待确认';
  $('termBadge').textContent=context.term||'待确认';
  $('roundBadge').textContent=outside?'未开放':context.round||'待确认';

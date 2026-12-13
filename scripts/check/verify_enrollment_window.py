@@ -525,13 +525,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert window.tabs.currentWidget() is window.dashboard
         window.close_school_tab(popup)
         print('PASS stale popup return and delayed focus ignored during next login')
-        window.school.setHtml('<html><head><title>自主选课</title></head><body>缴费 查询 重置条件 对不起，当前不属于选课阶段，如有需要，请与管理员联系！</body></html>', QUrl(SELECTION_URL))
+        window.school.setHtml('<html><head><title>自主选课</title></head><body><input type=hidden id=xh_id value=123456789012>缴费 查询 重置条件 对不起，当前不属于选课阶段，如有需要，请与管理员联系！</body></html>', QUrl(SELECTION_URL))
         settle()
         wait(lambda: controller.activity == 'session')
         controller.tick()
         wait(lambda: controller.activity=='idle')
         print(controller.session,flush=True)
         assert controller.session['status']=='outside_period'
+        assert controller.session['accountLabel']=='123*****012'
+        assert '123456789012' not in json.dumps(controller.state())
         assert window.tabs.currentWidget()==window.dashboard
         # Navigation and the dashboard HTTP refresh finish independently.
         # Verify the rendered state, not just the controller's status.

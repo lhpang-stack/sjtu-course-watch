@@ -132,3 +132,53 @@ dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface)
  .queueCode,.queueName,.queueTeachers,.queueSchedule,.queueDetails{grid-area:auto/1}
  .queueRemove{grid-area:1/2/3/3}
 }
+
+/* Desktop palette and typography */
+:root{--serif:"Times New Roman","Songti SC","Songti TC",SimSun,PMingLiU,serif;--ink:#132e40;--bg:#f2f4f2;--text:#142e3e;--muted:#526976;--soft:#f5f8f7;--line:#d9e3e1;--accent:#09685f;--accent-soft:#e5f4ee;--accent-line:#9acfc1;--green:#106958;--green-soft:#e7f6ef;--yellow:#80531c;--yellow-soft:#fff6e2;--yellow-line:#ead4a2;--shadow:0 4px 14px #13394a07,0 1px 2px #13394a05;--focus:#298d81}
+body.darkTheme{--bg:#101e28;--surface:#172b38;--soft:#1d3542;--line:#304958;--text:#f4f4e9;--muted:#b1c6cd;--accent:#82dfc6;--accent-line:#387e73;--accent-soft:#193f42;--shadow:0 5px 16px #030b112b}
+html,body,body *{font-family:var(--serif)!important}
+body{font-size:15px;line-height:1.5}
+body:not(.darkTheme){background:linear-gradient(125deg,#e9f1ef,transparent 48%) fixed,var(--bg)}
+h1{letter-spacing:.02em}h2{font-weight:700;letter-spacing:.025em}
+button,.buttonLink,.workflow a,.courseCard{transition:background-color .16s,border-color .16s,box-shadow .16s}
+button,.buttonLink{border-radius:8px}
+button:hover:enabled,.buttonLink:hover{box-shadow:0 3px 9px #143a4510}
+body #start,body.darkTheme #start{background:#087465;color:white;border-color:#087465}
+body #start:hover:enabled{background:#06594e}
+body #start:disabled,body #stop:disabled,body.darkTheme #start:disabled,body.darkTheme #stop:disabled{color:var(--muted);background:var(--soft);border-color:var(--line);opacity:.7}
+body #stop:enabled{background:var(--red-soft);color:var(--red);border-color:var(--red-line)}
+body #stop:hover:enabled{background:#a52c44;color:white}
+.brand{align-items:center;font-size:18px;gap:10px}html[lang=en] .brand{font-size:16px;gap:6px}html[lang=en] .brand:before{width:25px;height:25px}
+.brand:before{content:"";flex:none;width:32px;height:32px;background:var(--accent);mask:url(mark-2.svg) center/contain no-repeat}
+.profileCard{background:linear-gradient(128deg,#183e50,#102938);color:#fff;position:relative;overflow:hidden;border:1px solid #274557;box-shadow:0 6px 16px #10283818}
+.profileCard:after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-radial-gradient(circle at 116% 105%,transparent 0 10px,#89d5c325 11px,transparent 12px 17px)}
+.profileCard>div{position:relative;z-index:1}
+.profileCard span{color:#bcd5da}.profileCard strong{color:#fff;font-size:16px}
+.workflow a{display:flex;align-items:center;gap:11px;font-size:15px}
+.workflow a:before,.emptyState:before{content:"";display:block;width:19px;height:19px;flex:none;background:currentColor;mask:var(--glyph) center/contain no-repeat}
+.workflow a.active{font-weight:700;box-shadow:inset 3px 0 var(--accent);border-color:transparent}
+.card,.overview>div,dialog{border-radius:15px;box-shadow:var(--shadow)}
+.card h2{display:flex;align-items:center;gap:9px}
+.card h2:before{content:"";width:4px;height:17px;border-radius:3px;background:var(--accent);flex:none}
+.overview>div{position:relative;overflow:hidden}
+.overview .label,.schoolShortcuts .buttonLink{font-size:13px}
+.overview strong{color:var(--text);margin-top:6px}
+.overview>div:after{content:"";position:absolute;top:16px;right:17px;width:22px;height:22px;mask:var(--glyph) center/contain no-repeat;background:var(--accent);opacity:.8}
+.overview>div:first-child strong{color:var(--accent)}
+.processPanel{border-radius:12px}
+#processPanel[data-state=waiting]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line)}
+.processPanel button.primary{background:var(--surface);border-color:var(--accent-line)}
+.queueCard .emptyState{color:var(--muted);background:var(--soft);border:1px dashed var(--line);border-radius:11px;padding:22px 10px}
+.emptyState:before{width:30px;height:30px;margin:0 auto 8px;color:var(--accent);opacity:.75}
+dialog{box-shadow:0 22px 90px #03182655;color:var(--text)}
+dialog::backdrop{background:#061d2d88;backdrop-filter:blur(5px)}
+.queueRow:hover,.courseCard:hover{background:var(--soft)}
+@media(max-width:1100px){.overview>div:after{display:none}}
+@media(max-width:900px){.brand:before{display:none}.workflow a{gap:6px}}
+.workflow a:nth-child(1){--glyph:url("mark-0.svg")}
+.workflow a:nth-child(2){--glyph:url("mark-1.svg")}
+.workflow a:nth-child(3){--glyph:url("mark-2.svg")}
+.overview>div:nth-child(2){--glyph:url("mark-3.svg")}
+.overview>div:nth-child(3){--glyph:url("mark-4.svg")}
+.overview>div:nth-child(4){--glyph:url("mark-5.svg")}
+.emptyState{--glyph:url("mark-6.svg")}

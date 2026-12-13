@@ -43,7 +43,9 @@ def number(value, integer=False):
 def context(value):
     if not isinstance(value, dict) or not re.fullmatch(r"[a-fA-F0-9]{64}", value.get("key", "")):
         raise ValueError("无法确认当前账号、学期和轮次，请重新登录并读取目录")
-    return {"key": value["key"].lower(), "term": text(value.get("term", ""), 100),
+    account = value.get("accountKey")
+    identity = {"accountKey": account} if isinstance(account, str) and re.fullmatch("[0-9a-f]{64}", account) else {}
+    return {**identity, "key": value["key"].lower(), "term": text(value.get("term", ""), 100),
             "round": text(value.get("round", ""), 160), "accountLabel": text(value.get("accountLabel", ""), 120)}
 
 

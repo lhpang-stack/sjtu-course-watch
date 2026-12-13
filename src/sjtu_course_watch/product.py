@@ -138,10 +138,26 @@ class ProductController(Controller):
             self.session_action = action
             self.activity = "session"
             self.observations.clear()
+            self.session.pop("accountLabel", None)
+            self.session.pop("term", None)
             self.session.update(status="checking", contextKey=None, checkedAt=None, message="正在核验学校登录，不读取课程库。")
             self.auth_paused = False
             self.last_error = None
             self.next_sample = self.monotonic()
+
+    def _change_catalog_scope(self, ctx):
+        previous = self.catalog.context or {}
+        same_term = bool(ctx.get("accountKey") and ctx["accountKey"] == previous.get("accountKey")
+                         and ctx["term"] and ctx["term"] == previous.get("term"))
+        self._reset_context()
+        if same_term:
+            # Keep the directory for browsing, but eligibility and seats must be rechecked.
+            self.catalog.begin_refresh()
+            self.catalog.status = "partial"
+        else:
+            self.catalog = Catalog()
+        self.catalog.context = ctx
+        return same_term
 
     def _session_result(self, message):
         errors = self._errors(message)
@@ -160,13 +176,12 @@ class ProductController(Controller):
                 raise ValueError("连接检查返回了不匹配的数据，未采用")
             ctx = normalize_context(message.get("context"))
             changed = bool(self.catalog.context and ctx["key"] != self.catalog.context["key"])
-            if changed:
-                self._reset_context()
-                self.catalog = Catalog()
+            retained = changed and self._change_catalog_scope(ctx)
             self.catalog.context = ctx
             self._persist_catalog()
             self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
-                            "message": "连接已确认，账号或选课阶段已变化，请更新课程库。" if changed else
+                            "message": "同学期新轮次已开放，已保留课程库。请更新列表后重新选择监测目标。" if retained else
+                            "连接已确认，账号或选课阶段已变化，请更新课程库。" if changed else
                             "学校连接已确认，可复用本机课程库。" if self.catalog.status == "complete" else "学校连接已确认，请读取课程库。"}
             self.auth_paused = False
             self.last_error = None
@@ -190,8 +205,8 @@ class ProductController(Controller):
         self.running = False
         return True
 
-    def _outside_period(self):
-        """No identity proof, no new readings and no automatic retry."""
+    def _outside_period(self, identity=None):
+        """A masked account may be known, but never authorize monitoring from a closure notice."""
         if self.activity == "catalog":
             self.catalog.status = "partial"
             self.catalog_run_id = None
@@ -208,9 +223,26 @@ class ProductController(Controller):
         self.work_page = {"state": "selection"}
         self.session = {"status": "outside_period", "checkedAt": self.clock(), "contextKey": None,
                         "message": "学校页面显示当前不在选课阶段。开放后请重新检查，课程库和队列已保留。"}
+        self._link_closed_account(identity)
         self._event({"kind": "school", "title": "当前不在选课阶段",
                      "message": "已暂停学校查询，开放后请重新检查。"})
         return True
+
+    def _link_closed_account(self, identity):
+        if isinstance(identity, dict):
+            account, label = identity.get("accountKey"), identity.get("accountLabel")
+            term = identity.get("term")
+            term = term if isinstance(term, str) and re.fullmatch(r"\d{4}-\d{4}-[123]", term) else ""
+            if (isinstance(account, str) and re.fullmatch("[0-9a-f]{64}", account)
+                    and isinstance(label, str) and re.fullmatch(r"[A-Za-z0-9_-]{3}\*{5}[A-Za-z0-9_-]{3}", label)):
+                old = self.catalog.context or {}
+                if ((old.get("accountKey") and old["accountKey"] != account)
+                        or (term and old.get("term") and old["term"] != term)):
+                    self._reset_context()
+                    self.catalog = Catalog()
+                    self._save_interrupted_catalog()
+                self.session.update(accountLabel=label, term=term,
+                                    message="学校账号已关联，当前不在选课阶段。开放后请重新检查。")
 
     def sync_catalog(self, refresh_details=False):
         with self.lock:
@@ -369,16 +401,14 @@ class ProductController(Controller):
         ctx = normalize_context(value)
         expected = self.catalog.context
         if expected and ctx["key"] != expected["key"] and self.activity == "catalog" and not self.catalog_context_confirmed:
-            self._reset_context()
-            self.catalog = Catalog()
+            self._change_catalog_scope(ctx)
             self.catalog.begin_refresh()
             expected = None
         if expected and ctx["key"] != expected["key"]:
             self._finish_monitor_timer()
             self.running = False
             self._cancel_pending("context_changed", "failed")
-            self._reset_context()
-            self.catalog = Catalog()
+            self._change_catalog_scope(ctx)
             self._save_interrupted_catalog()
             self.activity = "idle"
             self.session = {"status": "context_changed", "contextKey": ctx["key"], "checkedAt": self.clock(),
@@ -589,7 +619,7 @@ class ProductController(Controller):
                     and not any(e.get("kind") == "auth" for e in errors)
                     and not (self.activity == "session" and any(
                         e.get("kind") in ("network", "rate_limit") for e in errors))):
-                return self._outside_period()
+                return self._outside_period(message.get("identity") if self.activity == "session" else None)
             if self.activity == "session":
                 return self._session_result(message) if final else True
             self._accept_progress_metadata(message)
