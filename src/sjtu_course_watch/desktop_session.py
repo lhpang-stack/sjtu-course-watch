@@ -12,7 +12,7 @@ class DesktopSession(ProductController):
             self.last_gui_wall = self.clock()
             self.waiting_for_gui = False
 
-    def school_interrupted(self, message):
+    def school_interrupted(self, message, *, login_required=False):
         """A lost document needs an explicit recheck. HTTP errors still use backoff."""
         with self.lock:
             active = self.activity in {"monitor", "catalog"}
@@ -24,15 +24,16 @@ class DesktopSession(ProductController):
                 self.running = False
                 if self.activity != "alert":
                     self.activity = "idle"
-            self.session = {"status": "connection_error", "contextKey": None,
+            self.session = {"status": "expired" if login_required else "connection_error", "contextKey": None,
                             "checkedAt": self.clock(), "message": message}
-            self.auth_paused = False
+            self.auth_paused = login_required
             self.work_page = None
             self.observations.clear()
             if active:
-                self._failure("disconnected", message)
+                self._failure("auth" if login_required else "disconnected", message)
             else:
-                self._event({"kind": "school", "title": "学校连接中断", "message": message})
+                self._event({"kind": "school", "title": "需要学校登录" if login_required else "学校连接中断",
+                             "message": message})
 
     def _gui_gap(self):
         # A suspended monotonic clock alone cannot detect sleep on every OS.

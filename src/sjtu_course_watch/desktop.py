@@ -609,6 +609,7 @@ class DesktopWindow(QMainWindow):
             checked = self.controller.session.get("checkedAt")
         labels = {
             "awaiting_login": ("继续登录", "繼續登入", "Resume sign-in"),
+            "expired": ("需要重新登录", "需要重新登入", "Sign in again"),
             "valid": ("学校已连接", "學校已連接", "Connected"),
             "outside_period": ("选课未开放", "選課未開放", "Enrollment closed"),
             "checking": ("正在检查", "正在檢查", "Checking…"),
@@ -801,7 +802,7 @@ class DesktopWindow(QMainWindow):
         with self.controller.lock:
             if (self.controller.activity in {"monitor", "catalog", "session"}
                     or self.controller.session["status"] in {"valid", "outside_period"}):
-                self.controller.school_interrupted(message)
+                self.controller.school_interrupted(message, login_required=page.login_pending)
 
     def close_school_tab(self, view):
         if view not in self.extra_views:

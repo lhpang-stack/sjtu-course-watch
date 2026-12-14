@@ -30,6 +30,18 @@ class DesktopRecoveryTests(unittest.TestCase):
                                   "selection": 19 if available else 20, "capacity": 20,
                                   "displayState": "numeric" if available else "full"}]}
 
+    def test_portal_login_redirect_stops_reader_and_preserves_catalog(self):
+        command = self.sample()
+        self.c.school_interrupted("学校页面要求登录", login_required=True)
+        self.assertEqual(self.c.session["status"], "expired")
+        self.assertIsNone(self.c.session["contextKey"])
+        self.assertTrue(self.c.auth_paused)
+        self.assertFalse(self.c.running)
+        self.assertEqual(self.c.last_error["kind"], "auth")
+        self.assertFalse(self.c.receive_result(self.peer, self.result(command)))
+        self.assertEqual(self.c.targets["resolvedCount"], 1)
+        self.assertEqual(self.c.catalog.context, CONTEXT)
+
     def assert_interrupted(self):
         self.assertFalse(self.c.running)
         self.assertIsNone(self.c.pending)

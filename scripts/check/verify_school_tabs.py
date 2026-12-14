@@ -235,7 +235,7 @@ def check_tabs(window, controller):
     manual.setHtml("<p>模拟认证</p>", QUrl("https://jaccount.sjtu.edu.cn/login?private=never-display"))
     wait_document(window, manual, "https://jaccount.sjtu.edu.cn")
     assert not controller.running and not controller.pending and controller.targets["resolvedCount"] == 1
-    assert controller.session["status"] != "valid" and controller.alarm["kind"] == "disconnected"
+    assert controller.session["status"] == "expired" and controller.alarm["kind"] == "auth"
     assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
     if sys.platform == "darwin":
         window.workspace_shortcut(-1)
@@ -307,14 +307,17 @@ def check_tabs(window, controller):
     window.tabs.setCurrentWidget(manual)
     print("PASS checking locks reader navigation without cancelling the session")
     # Hold the main reader navigation while a manual tab changes the shared login.
-    for url in ("https://jaccount.sjtu.edu.cn/login?private=never-display", PORTAL_URL):
+    for url, expected in (("https://i.sjtu.edu.cn/xtgl/login_slogin.html", "expired"),
+                          ("https://jaccount.sjtu.edu.cn/login?private=never-display", "expired"),
+                          (PORTAL_URL, "connection_error")):
         with patch.object(window.school, "setUrl"):
             controller.tick()
             pending_id = controller.pending["id"]
             manual.setHtml("<p>模拟账号切换</p>", QUrl(url))
             settle()
         assert controller.activity == "idle" and controller.pending is None
-        assert controller.session["status"] == "connection_error" and not window.follow_login
+        assert controller.session["status"] == expected and not window.follow_login
+        assert controller.auth_paused == (expected == "expired")
         assert not controller.receive_result(window.peer, {"id":pending_id, "context":CONTEXT,
             "observations":[], "errors":[], "completionReason":"complete"})
         assert controller.targets["resolvedCount"] == 1 and not controller.running
