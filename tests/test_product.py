@@ -348,6 +348,14 @@ class ProductTests(unittest.TestCase):
                 self.assertFalse(self.controller.observations)
                 self.controller.stop()
 
+    def test_notification_uses_roster_without_portal_titles(self):
+        self.start()
+        obs = self.observation(teachers="【张三、李四】\n讲师、教授")
+        self.controller.receive_result(self.peer, self.message(observations=[obs]))
+        self.assertIn("张三、李四", self.controller.alarm["message"])
+        self.assertNotIn("教授", self.controller.alarm["message"])
+        self.assertEqual(self.controller.alarm["courses"][0]["teachers"], obs["teachers"])
+
     def test_availability_evidence_uses_fresh_teacher_and_time_without_mutating_cache(self):
         self.start()
         obs = self.observation(code=row()["code"], className=row()["className"],

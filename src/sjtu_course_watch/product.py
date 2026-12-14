@@ -565,7 +565,14 @@ class ProductController(Controller):
         self._cancel_pending("availability", "complete")
         self.activity = "alert"
         first = courses[0]
-        message = f"{first['name']}  {first['teachers'] or '教师待定'}  {first['schedule'] or '时间待定'}，当前 {first['selection']}/{first['capacity']}。"
+        teachers = first["teachers"].strip()
+        if teachers.startswith("【"):
+            roster = re.findall(r"【([^】]+)】", teachers)
+            if roster:
+                teachers = "、".join(roster)
+        if re.fullmatch(r"[-—–－\s]+", teachers):
+            teachers = ""
+        message = f"{first['name']}  {teachers or '教师待定'}  {first['schedule'] or '时间待定'}，当前 {first['selection']}/{first['capacity']}。"
         if len(courses) > 1:
             message += f" 同批共 {len(courses)} 个目标教学班未满。"
         event = {"id": secrets.token_hex(16), "courses": courses}

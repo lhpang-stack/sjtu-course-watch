@@ -1,6 +1,7 @@
 /* Offline interface translations; zh-CN is the source locale. */
 globalThis.SJTU_MESSAGES={
   "en": {
+    "地点待定":"Room pending", "请更新课程列表以核对课表。":"Refresh courses to check the schedule.",
     "仅看监测队列":"Watchlist only","搜索课程、教师、时间或地点":"Search courses, teachers, times or rooms",
     "我的学期":"My semester","试选":"Trial enrollment","在课程库更新课程列表。":"Refresh the list in Courses.",
     "选退课后请在教学信息服务网核对已选课程。浏览器需登录同一账号并刷新。":"Check your enrollment on the official portal. In a browser, sign in with the same account and refresh.",

@@ -57,9 +57,9 @@ function seatEvidence(parent,row,at){
    if(row.className)text(item,'span',row.className,'seatClass').setAttribute('data-no-translate','');
    const teacher=text(item,'span',teacherNames(row.teachers)||'老师待确认');
    teacher.setAttribute('data-school-text','');teacher.setAttribute('data-translation-kind','name');
-   const schedule=text(item,'span',display(row.schedule)||'时间待确认');
+   const schedule=text(item,'span',timetableText(row.schedule)||'时间待确认');
    schedule.setAttribute('data-school-text','');schedule.setAttribute('data-translation-kind','schedule');
-   if(row.location)text(item,'span',display(row.location)).setAttribute('data-school-text','');
+   if(row.location)text(item,'span',venueText(row.location)).setAttribute('data-school-text','');
    text(item,'time',readingTime(row.selectionAt||at)).setAttribute('data-no-translate','');
 }
 
@@ -130,7 +130,7 @@ function renderRefreshDialog(alarm){
    seatEvidence($('refreshEvidence'),row,alarm.at);
    continue;
   }
-  text($('refreshEvidence'),'li',[row.name||row.code||'目标教学班',teacherNames(row.teachers)||'老师待确认',display(row.schedule)||row.className||'时间待确认',Number.isFinite(row.selection)&&Number.isFinite(row.capacity)?row.selection+' / '+row.capacity+' 人':'已显示未满'].join('  '));
+  text($('refreshEvidence'),'li',[row.name||row.code||'目标教学班',teacherNames(row.teachers)||'老师待确认',timetableText(row.schedule)||row.className||'时间待确认',Number.isFinite(row.selection)&&Number.isFinite(row.capacity)?row.selection+' / '+row.capacity+' 人':'已显示未满'].join('  '));
  }
  dialog.classList.toggle('test',isTest);
  if(!dialog.open){if($('courseDialog').open)$('courseDialog').close();dialog.showModal();$('confirmRefresh').focus();}
@@ -294,7 +294,18 @@ function renderCategories(){
  const optionsKey=JSON.stringify(categories.map(c=>[c.id,c.label]));
  if(optionsKey!==categoryOptionsKey){categoryOptionsKey=optionsKey;const old=$('browseCategory').value;$('browseCategory').replaceChildren();const all=text($('browseCategory'),'option','所有类别');all.value='';for(const c of categories){const option=text($('browseCategory'),'option',c.label);option.value=c.id;}$('browseCategory').value=categories.some(c=>c.id===old)?old:'';}
 }
-function teacherNames(value){return display(value).split(/[；;、]/).map(part=>part.split(/[/／]/)[0].trim()).filter(Boolean).join('、');}
+function timetableText(value){
+ const raw=display(value).trim();
+ return /^[-—–－\s]+$/.test(raw)?'':raw;
+}
+function teacherNames(value){
+ const raw=display(value).trim();
+ // The portal puts the roster in brackets, followed by titles on a separate line.
+ const names=[...raw.matchAll(/【([^】]+)】/g)].map(m=>m[1]);
+ return (raw.startsWith('【')&&names.length?names.join('、'):raw)
+  .split(/[；;、]/).map(part=>timetableText(part.split(/[/／]/)[0])).filter(Boolean).join('、');
+}
+function venueText(value){return timetableText(value)||'地点待定';}
 let openDetails=null;
 let unconfirmedIds=new Set();
 function readingSource(reading,fromMonitor){
@@ -330,17 +341,17 @@ function showCourseDetails(row,reading,fromMonitor){
  const stamp=fromMonitor?reading.selectionAt:row.observedAt;
  $('readingTime').textContent=readingTime(stamp);
  const reused=!!row.detailsReused;
- $('detailStamp').hidden=!row.detailsComplete;
+ $('detailStamp').hidden=!row.detailsComplete||(!reused&&!row.detailsAt);
  $('detailOrigin').textContent=reused?'课程详情  本机缓存':'课程详情  上次读取';
  $('detailTime').textContent=row.detailsAt?readingTime(row.detailsAt):'—';
  $('teachingChange').hidden=!reading.teachingChanges;
  $('detailHint').hidden=!reused;
- $('detailHint').textContent=reused?'如需核对教师、时间和教室，请勾选“同时刷新已有课程详细信息”后更新课程列表。':'';
+ $('detailHint').textContent=reused?'请更新课程列表以核对课表。':'';
 
  $('courseDialogTitle').setAttribute('data-school-text','');$('courseDialogTitle').textContent=[row.code,row.name].filter(Boolean).join('  ');
  const dl=$('courseDialogFields');dl.replaceChildren();
  const excluded=new Set(['已选/容量','选课备注','教学模式','待释放容量','实际释放时间','目录读取时间','详情来源','教学地点','上课教师']);
- const fields=[['教学班',row.className],['任课老师',teacherNames(row.teachers)],['上课时间',display(row.schedule)],['上课地点',display(row.location)],['开课学院',row.department],['校区',row.campus],['学分',row.credits],['授课语言',row.teachingLanguage],['课程性质',row.courseType],['备注',row.notes],['已选人数',reading.selection],['容量',reading.capacity]];
+ const fields=[['教学班',row.className],['任课老师',teacherNames(row.teachers)||'任课老师待确认'],['上课时间',timetableText(row.schedule)||'上课时间待确认'],['上课地点',venueText(row.location)],['开课学院',row.department],['校区',row.campus],['学分',row.credits],['授课语言',row.teachingLanguage],['课程性质',row.courseType],['备注',row.notes],['已选人数',reading.selection],['容量',reading.capacity]];
  const known=new Set();for(const [name,val] of [...fields,...Object.entries(row.detailFields||{})]){if(excluded.has(name)||known.has(name))continue;known.add(name);if(val===null||val===undefined||val==='')continue;text(dl,'dt',name);const valueNode=text(dl,'dd',display(val));valueNode.setAttribute('data-school-text','');if(/教师|老师/.test(name))valueNode.setAttribute('data-translation-kind','name');else if(/上课时间/.test(name))valueNode.setAttribute('data-translation-kind','schedule');}
  if(!$('courseDialog').open){$('courseDialog').showModal();$('closeCourseDialog').focus();}
 }
@@ -361,8 +372,8 @@ function normalizeSearch(value){
 function matchesCourse(row,terms,language,revision){
  let entry=searchIndex.get(row);
  if(!entry){
-  const raw=[row.code,row.name,row.className,display(row.teachers),display(row.schedule),
-   row.campus,display(row.location),row.department,row.courseType,row.teachingLanguage,...(row.categoryLabels||[])].join(' ');
+  const raw=[row.code,row.name,row.className,teacherNames(row.teachers)||'任课老师待确认',timetableText(row.schedule),
+   row.campus,venueText(row.location),row.department,row.courseType,row.teachingLanguage,...(row.categoryLabels||[])].join(' ');
   entry={text:normalizeSearch(raw)};
   searchIndex.set(row,entry);
  }
@@ -372,7 +383,7 @@ function matchesCourse(row,terms,language,revision){
   if(entry.language!==language||entry.revision!==revision){
    const extra=language==='zh-TW'?localized(entry.text):[
     translatedSearch(row.name||''),translatedSearch([row.code,row.name].filter(Boolean).join('  ')),
-    translatedSearch(teacherNames(row.teachers),'name'),translatedSearch(display(row.schedule),'schedule'),
+    localized(venueText(row.location)),translatedSearch(teacherNames(row.teachers),'name'),translatedSearch(timetableText(row.schedule),'schedule'),
     ...(row.categoryLabels||[]).map(label=>translatedSearch(label))].join(' ');
    entry.extra=normalizeSearch(extra);
    entry.language=language;entry.revision=revision;
@@ -414,8 +425,8 @@ function renderCourses(){
    const content=text(label,'div','','courseContent'),top=text(content,'div','','courseTop');text(top,'span',[row.code,row.name||'课程名称待确认'].filter(Boolean).join('  '),'courseName');const badge=text(top,'span',reading.displayState==='full'?'已满':availability(reading)?reading.selection+' / '+reading.capacity:'','courseState'+(source!=='监测读数'?' snapshot':reading.displayState==='full'?' full':availability(reading)?' available':''));
    badge.hidden=!badge.textContent;
    badge.title=localized(source)+'  '+time(reading.selectionAt||row.observedAt);
-   const identity=text(content,'div','','teacherTime');text(identity,'span',teacherNames(row.teachers)||'任课老师待确认').setAttribute('data-translation-kind','name');text(identity,'span',display(row.schedule)||'上课时间待确认').setAttribute('data-translation-kind','schedule');
-   const venue=[row.campus,display(row.location)].filter(Boolean).join('  ');
+   const identity=text(content,'div','','teacherTime');text(identity,'span',teacherNames(row.teachers)||'任课老师待确认').setAttribute('data-translation-kind','name');text(identity,'span',timetableText(row.schedule)||'上课时间待确认').setAttribute('data-translation-kind','schedule');
+   const venue=[row.campus,venueText(row.location)].filter(Boolean).join('  ');
    if(venue)text(identity,'span',venue);
    // Decorative icons are fixed paths. School text stays in text nodes.
    const paths=['M15 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5 20v-1a7 6 0 0 1 14 0v1','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2','M12 21s7-7 7-12a7 7 0 1 0-14 0c0 5 7 12 7 12M14 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0'];
@@ -492,7 +503,7 @@ function renderMonitorTargets(){
    }
    if(old.schedule!==row.schedule){
     old.schedule=row.schedule;
-    old.line.children[3].textContent=display(row.schedule)||'上课时间待确认';
+    old.line.children[3].textContent=timetableText(row.schedule)||'上课时间待确认';
    }
    if(unconfirmedIds.has(row.id)&&!old.notice)old.notice=text(old.line,'span','未确认余量','unconfirmedSeat');
    if(!unconfirmedIds.has(row.id)&&old.notice){old.line.removeChild(old.notice);old.notice=null;}
@@ -505,7 +516,7 @@ function renderMonitorTargets(){
   const line=document.createElement('div');line.className='queueRow';line.setAttribute('role','listitem');
   if(!old&&index===queueLines.size)scroller.appendChild(line);
   else scroller.insertBefore(line,scroller.children[index]||null);
-  for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[display(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
+  for(const [value,cls] of [[row.code,'queueCode'],[row.name,'queueName'],[teacherNames(row.teachers)||'任课老师待确认','queueTeachers'],[timetableText(row.schedule)||'上课时间待确认','queueSchedule']]){const cell=text(line,'span',value,cls);cell.setAttribute('data-school-text','');if(cls==='queueTeachers')cell.setAttribute('data-translation-kind','name');else if(cls==='queueSchedule')cell.setAttribute('data-translation-kind','schedule');}
   const details=text(line,'button','查看课表','courseDetailsButton queueDetails');details.type='button';details.onclick=()=>{const reading=(state?.observations||[]).find(item=>item.id===row.id);const current=(state?.catalog?.courses||[]).find(item=>item.id===row.id)||row;showCourseDetails(current,reading||current,!!reading);};
   const remove=text(line,'button','×','queueRemove');remove.type='button';remove.disabled=!canEdit;remove.setAttribute('aria-label','移出监测队列：'+row.code+' '+row.name);remove.title='移出监测队列';choiceControls.set('queue:'+row.id,remove);
   const notice=unconfirmedIds.has(row.id)?text(line,'span','未确认余量','unconfirmedSeat'):null;

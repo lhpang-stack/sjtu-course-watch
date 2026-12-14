@@ -670,6 +670,26 @@ test('card keyboard focus stays on the same choice after selection',async()=>{
  assert.equal(h.get('courses').children[1].children[0].focusCalls,1);
 });
 
+test('portal timetable uses only names and treats dash-only rooms as pending across search and dialog',async()=>{
+ const h=await harness(),c=catalog();
+ Object.assign(c.courses[0],{teachers:'【张三、李四】\n教授、讲师',location:'--'});
+ Object.assign(c.courses[1],{teachers:'【--】\n--',location:'楼号-A-102'});
+ await h.render({active:false},{running:false,activity:'idle',catalog:c});
+ const search=q=>{h.get('filter').value=q;h.get('filter').oninput();};
+ search('张三 李四 地点待定');
+ assert.equal(h.get('courses').children.length,1);
+ h.get('courses').children[0].children[1].onclick();
+ const fields=h.get('courseDialogFields').children.map(e=>e.textContent);
+ assert.ok(fields.includes('张三、李四')&&fields.includes('地点待定'));
+ assert.ok(!fields.includes('--'));
+ h.get('closeCourseDialog').onclick();
+ search('教授');
+ assert.equal(h.get('courses').children[0].className,'emptyState');
+ search('任课老师待确认 楼号-A-102');
+ h.get('courses').children[0].children[1].onclick();
+ const missing=h.get('courseDialogFields').children.map(e=>e.textContent);
+ assert.ok(missing.includes('任课老师待确认')&&missing.includes('楼号-A-102'));
+});
 test('details button keeps selection, filters redundant fields and strips titles',async()=>{
  const h=await harness(),c=catalog();c.courses[0].teachers='张三 / 副教授；李四 / 实验师';c.courses[0].notes='保留备注';c.courses[0].detailFields={'选课备注':'删除','教学模式':'删除','待释放容量':'0','实际释放时间':'0','目录读取时间':'删除','详情来源':'删除','教学地点':'删除','上课教师':'删除'};
  await h.render({active:false},{running:false,activity:'idle',catalog:c});h.get('courses').children[0].children[1].onclick();assert.equal(h.run('chosenClasses.size'),0);assert.equal(h.get('courseDialog').open,true);
