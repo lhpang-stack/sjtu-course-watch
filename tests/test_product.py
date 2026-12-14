@@ -33,6 +33,13 @@ def directory(courses=None, complete=True):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_round_window_keeps_only_valid_local_dates(self):
+        from sjtu_course_watch.catalog import context
+        window = {**CONTEXT, "startsAt":"2026-12-14 13:00:00", "endsAt":"2026-12-16 09:00:00"}
+        self.assertEqual(context(window)["endsAt"], window["endsAt"])
+        for value in ("2026-12-13 13:00:00", "2026-12-35 13:00:00", "", "not a timestamp"):
+            self.assertNotIn("startsAt", context({**window, "endsAt":value}))
+
     def setUp(self):
         self.catalog = Catalog()
         self.catalog.context = CONTEXT

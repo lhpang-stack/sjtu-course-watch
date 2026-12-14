@@ -42,7 +42,7 @@ main{width:100%;max-width:1580px;margin:0 auto;padding:32px 32px 48px;min-width:
 #start{background:#264777;border-color:#264777;color:#fff}#stop{background:#366ab4;border-color:#366ab4;color:#fff}#start:hover:not(:disabled){background:#1d3962}#stop:hover:not(:disabled){background:#2b5a9e}body.darkTheme #start{background:#2f5285;border-color:#5879a7}body.darkTheme #stop{background:#4373b7;border-color:#6b90d0}
 .processPanel{display:flex;align-items:center;gap:14px;padding:17px 20px;min-height:72px;position:relative;overflow:hidden;isolation:isolate;border:1px solid var(--line);border-radius:14px;background:var(--soft);color:var(--muted);margin-bottom:18px}.processPanel strong{font-size:16px;color:inherit}.processPanel>div{position:relative;z-index:1}.processIcon{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border:1.5px solid currentColor;border-radius:50%;font-weight:700;font-size:21px;position:relative;z-index:1}.processIcon[data-icon=eye]{border:0;border-radius:0;width:36px;height:36px;flex-basis:36px}.processIcon svg{width:36px;height:36px;display:block;overflow:visible}
 #processPanel[data-state=ready]{background:var(--green-soft);border-color:var(--green-line);color:var(--green)}#processPanel[data-state=error]{background:var(--red-soft);border-color:var(--red-line);color:var(--red)}#processPanel[data-state=watching]{background:var(--yellow-soft);border-color:var(--yellow-line);color:var(--yellow)}
-#processPanel[data-state=watching]::before{content:'';position:absolute;inset:0;width:65%;background:linear-gradient(90deg,transparent,#4885ed4a,transparent);animation:statusWave 2.8s linear infinite}#processPanel[data-state=watching]::after{content:'';position:absolute;bottom:0;left:0;height:3px;width:28%;background:linear-gradient(90deg,transparent,currentColor,transparent);animation:monitorTrack 2.8s linear infinite}.monitorScan{stroke:currentColor;animation:monitorScan 2s ease-in-out infinite;opacity:.5}
+#processPanel.liveMonitor::before{content:'';position:absolute;inset:0;width:65%;background:linear-gradient(90deg,transparent,#4885ed4a,transparent);animation:statusWave 2.8s linear infinite}#processPanel.liveMonitor::after{content:'';position:absolute;bottom:0;left:0;height:3px;width:28%;background:linear-gradient(90deg,transparent,currentColor,transparent);animation:monitorTrack 2.8s linear infinite}.monitorScan{stroke:currentColor;animation:monitorScan 2s ease-in-out infinite;opacity:.5}
 @keyframes statusWave{from{transform:translateX(-110%)}to{transform:translateX(260%)}}@keyframes monitorTrack{from{transform:translateX(-100%)}to{transform:translateX(460%)}}@keyframes monitorScan{0%,100%{transform:translateY(0);opacity:.2}50%{transform:translateY(13px);opacity:.8}}
 .notice{margin:0 0 14px;padding:13px 17px;border:1px solid var(--yellow-line);border-radius:10px;background:var(--yellow-soft);color:var(--yellow);font-size:14px;font-weight:600;line-height:1.75;overflow-wrap:anywhere}.notice:empty{display:none}.alarm{padding:20px;border:1px solid var(--yellow-line);background:var(--yellow-soft);border-radius:12px;margin-bottom:18px}.alarm p{margin-top:8px}
 .overview{display:grid;grid-template-columns:minmax(140px,.8fr) minmax(180px,1.15fr) minmax(160px,1fr);gap:14px;margin-bottom:20px}.overview>div{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:20px 22px;box-shadow:var(--shadow);min-width:0}.overview .label{display:block;font-size:12px;color:var(--muted);line-height:1.6}#lastDate{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
@@ -212,8 +212,8 @@ header{margin-bottom:20px}h1{font-size:clamp(26px,2.4vw,36px)}h2{font-size:19px}
 .workflow a.active:after{content:"";width:6px;height:6px;margin-left:auto;border-radius:50%;background:var(--accent)}
 #stepCatalog{--glyph:url(nav-desk.svg)}#stepRecords{--glyph:url(mark-1.svg)}#stepConnect{--glyph:url(mark-2.svg)}
 #selectionLink,#browseLibrary,#syncCatalog,.processPanel #schoolAction{background:#d9e1ee;color:#092a59;border-color:#aebdd6}
-#selectionLink:before,#syncCatalog:before,.processPanel #schoolAction:before,#browseLibrary:before{content:"";display:inline-block;vertical-align:-3px;width:17px;height:17px;background:currentColor;mask:url(nav-school.svg) center/contain no-repeat;margin-right:8px}
-#syncCatalog:before{mask-image:url(nav-refresh.svg)}#browseLibrary:before{mask-image:url(nav-desk.svg)}
+.processPanel #schoolAction:before{content:"";display:inline-block;vertical-align:-3px;width:17px;height:17px;background:currentColor;mask:url(nav-school.svg) center/contain no-repeat;margin-right:8px}
+
 .schoolShortcuts{gap:6px}.schoolShortcuts .buttonLink,#quit{font-size:14px}
 #quit,.schoolShortcuts .buttonLink:not(#selectionLink){background:transparent;color:var(--muted);border-color:transparent}
 #quit:hover{background:var(--red-soft);color:var(--red)}
@@ -243,8 +243,8 @@ body:not(.libraryView) #catalogSection,.libraryView #page-monitor>:not(#catalogS
 button:active:enabled,.buttonLink:active,.workflow a:active{transform:scale(.976)}
 button,.buttonLink{transition:transform .14s,box-shadow .2s,background-color .2s,border-color .2s}
 button:enabled:hover,.buttonLink:hover{box-shadow:0 4px 12px #17325812;border-color:#93a6c6}
-.pageView:not([hidden]),dialog[open],.selectOptions:not([hidden]),.alert:not([hidden]){animation:arrive .24s ease-out}
-.courseCard.selected .courseName,.queueRow{animation:arrive .18s ease-out}
+dialog[open],.selectOptions:not([hidden]),.alert:not([hidden]){animation:arrive .24s ease-out}
+.queueRow{animation:arrive .13s ease-out}
 @keyframes arrive{from{opacity:.2;transform:translateY(5px)}to{opacity:1;transform:none}}
 @keyframes orbit{to{transform:rotate(1turn)}}
 @keyframes travel{from{transform:translateX(-105%)}to{transform:translateX(300%)}}
@@ -260,7 +260,7 @@ button:enabled:hover,.buttonLink:hover{box-shadow:0 4px 12px #17325812;border-co
 #processPanel.isReading{background:radial-gradient(ellipse at 50% 155%,transparent 0 37%,#415a7e10 37.5%,transparent 38%),linear-gradient(120deg,#dee6f3,#f2f5fb)!important}
 #processPanel.isReading:before{content:"";position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(ellipse 60% 150% at 72% 210%,transparent 0 13px,#11376d13 14px,transparent 15px);mask-image:linear-gradient(90deg,transparent 24%,#000 65%,transparent 91%)}
 .processIcon svg{animation:arrive .22s ease-out}
-.libraryView .catalogFooter{position:sticky;bottom:0;background:#fffffff2;backdrop-filter:blur(12px);padding:12px 0;z-index:3}
+.libraryView .catalogFooter{position:sticky;bottom:0;background:#fffffff2;padding:12px 0;z-index:3}
 .libraryView .catalogFooter strong{color:var(--accent)}
 #processPanel[data-state=error] .processIcon{border-color:currentColor}
 #processPanel.isChecking:before{display:none}
@@ -276,7 +276,7 @@ body.libraryView #page-monitor .catalogFooter>strong{font-size:16px}
 
 body.noIdentity .profileCard{display:none}
 body.libraryView #actionStatus:not(:empty){bottom:98px}
-body.libraryView .courseCard{border-radius:14px;position:relative}
+body.libraryView .courseCard{position:relative}
 .courseName{font-size:16px;line-height:1.55}
 .courseMain{padding:17px 18px 10px}
 .teacherTime{font-size:14px;gap:5px}
@@ -309,15 +309,14 @@ body :is(button,.buttonLink):focus-visible,.workflow a:focus-visible{outline:3px
 .workflow a:hover,.schoolShortcuts .buttonLink:hover,.utilityRow button:hover{background:var(--soft);color:var(--accent)}
 .workflow a.active{color:var(--accent);background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
 .workflow a.active:after{display:none}
-.workflow a:before,.schoolShortcuts a:before,.utilityRow button:before,#syncCatalog:before{transition:transform .3s cubic-bezier(.2,.75,.3,1.5)}
-.workflow a:hover:before,.schoolShortcuts a:hover:before{transform:translateY(-2px) scale(1.09)}
-#syncCatalog:hover:enabled:before,#openSettings:hover:before{transform:rotate(65deg)}
+
+
+
 .utilityRow{border-top:1px solid var(--line);padding-top:12px;display:flex;gap:4px;margin-top:12px}
 .utilityRow #quit,.utilityRow #openSettings{position:static;margin:0;min-height:35px;flex:1;white-space:nowrap;padding:5px 2px;font-size:14px;color:var(--muted);border:none;background:transparent}
-.utilityRow button:before,.schoolShortcuts a:not(#selectionLink):before{content:"";display:inline-block;vertical-align:-3px;width:17px;height:17px;margin-right:6px;background:currentColor;mask:var(--icon) center/contain no-repeat}
 #openSettings{--icon:url(mark-5.svg)}#quit{--icon:url(mark-6.svg)}
 .schoolShortcuts a:not(#selectionLink){--icon:url(nav-school.svg)}
-#selectionLink:before{mask-image:url(mark-1.svg)}
+
 #stepMonitor{--glyph:url(mark-0.svg)}#stepRecords{--glyph:url(mark-2.svg)}#stepConnect{--glyph:url(mark-3.svg)}
 #selectionLink,#browseLibrary,#syncCatalog,.processPanel #schoolAction{color:var(--accent);background:var(--accent-soft);border-color:var(--accent-line)}
 body #start:enabled,body.darkTheme #start:enabled,body #checkSession:enabled,#addVisible:enabled,.processPanel #schoolAction:enabled,body button.primary:enabled{background:var(--solid);color:var(--on-solid);border-color:transparent;box-shadow:0 3px 7px #082d5521}
@@ -365,7 +364,7 @@ dialog::backdrop{background:#03163362;backdrop-filter:blur(5px)}
 #codePrefix{width:150px;flex:1;min-width:120px}.facets select{max-width:168px}
 .searchField{min-width:160px}.listHeading{margin:12px 0 8px}
 #courses{grid-template-columns:1fr;gap:0;min-height:0;border-top:1px solid var(--line)}
-body.libraryView #courses .courseCard{display:flex;align-items:center;gap:5px;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 6px;background:var(--surface);box-shadow:none;content-visibility:auto;contain-intrinsic-size:auto 55px}
+body.libraryView #courses .courseCard{display:flex;align-items:center;gap:5px;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 6px;background:var(--surface);box-shadow:none;contain:layout paint}
 body.libraryView #courses .courseCard:hover{background:var(--soft)}
 body.libraryView #courses .courseCard.selected{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
 #courses .courseMain{flex:1;min-width:0;align-items:center;gap:9px;padding:9px 5px}
@@ -423,17 +422,6 @@ body.darkTheme button:disabled{background:var(--soft);color:var(--muted)}
  .utilityRow button{padding:5px!important}
  #catalogSection{padding:12px}.facets label{margin-left:0}
 }
-@media(prefers-reduced-motion:no-preference){
- main{view-transition-name:workspace}
- ::view-transition-old(root),::view-transition-new(root){animation:none}
- ::view-transition-old(workspace){animation:pageOut .18s ease-in both}
- ::view-transition-new(workspace){animation:pageIn .32s cubic-bezier(.18,.73,.23,1) both}
-
- @keyframes pageOut{to{opacity:0;transform:translateX(calc(-1 * var(--slide,20px)))}}
- @keyframes pageIn{from{opacity:0;transform:translateX(var(--slide,20px))}}
- .workflow a.active:before{animation:enterGlyph .4s ease-out}
- @keyframes enterGlyph{from{transform:scale(.8) rotate(-9deg)}55%{transform:scale(1.14)}}
-}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 
 #settingsTitle:before{display:none}
@@ -444,14 +432,14 @@ body.darkTheme button:disabled{background:var(--soft);color:var(--muted)}
 #preferences .settingRow select{font-size:15px}
 #preferences button:focus-visible{outline-offset:2px}
 body.darkTheme #preferences #testSound{color:var(--accent)}
-#page-records .queryStatus,#page-records .events li{background:transparent}
-#page-records .events li{border-left:2px solid var(--accent-line);padding-left:16px}
-#page-records .events li:hover{border-left-color:var(--accent)}
-#page-records .events li:first-child{animation:arrive .22s ease-out}
-#page-records .events{display:grid;gap:8px}
+#page-console .queryStatus,#page-console .events li{background:transparent}
+#page-console .events li{border-left:2px solid var(--accent-line);padding-left:16px}
+#page-console .events li:hover{border-left-color:var(--accent)}
+#page-console .events li:first-child{animation:arrive .22s ease-out}
+#page-console .events{display:grid;gap:8px}
 #processPanel.isReading #readFraction{letter-spacing:.02em}
 #courses .courseMain[aria-disabled=true]{opacity:.85}
-#courses .courseMain[aria-pressed=true]:after{animation:enterGlyph .25s ease-out}
+#courses .courseMain[aria-pressed=true]:after{animation:pressMark .16s ease-out}
 #page-monitor .catalogFooter .buttonLink{min-height:34px;padding:7px 13px}
 #catalogSection .tableTools input,#catalogSection .facets input{min-height:34px;padding-top:6px;padding-bottom:6px}
 #catalogSection .facets label{flex-shrink:0}
@@ -465,3 +453,121 @@ body.darkTheme #preferences #testSound{color:var(--accent)}
 #page-monitor .queueCard .emptyState:before{--glyph:url(mark-1.svg)}
 @media(min-width:1101px){#catalogSection .courseMain{padding:8px 5px}.overview{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:970px){.appShell .sidebar{padding:17px 10px}#catalogSection{padding:12px 12px 0}#catalogSection .facets{gap:6px}#catalogSection .facets :is(input,select){font-size:13px;padding-inline:7px}}
+
+/* Navigation remains fixed during the short content entrance. */
+html{scrollbar-gutter:stable}html:has(body.darkTheme){background:#091321;color-scheme:dark}
+body,body:not(.darkTheme){background-attachment:scroll}
+body .workflow a:before,.schoolShortcuts a.buttonLink:before,.utilityRow button:before,#syncCatalog:before,#browseLibrary:before{content:none!important}
+.inkIcon{display:inline-block;width:20px;height:20px;flex:none;color:inherit;vertical-align:middle;overflow:visible;pointer-events:none}
+button .inkIcon,.buttonLink .inkIcon{margin-right:7px;width:17px;height:17px;vertical-align:-3px}
+.utilityRow button .inkIcon{margin-right:5px}
+.inkIcon rect:not(.sliderA,.sliderB,.sliderC){fill:currentColor;fill-opacity:.085}
+.inkIcon :is(.sliderA,.sliderB,.sliderC,.exitArrow,.pillars,.book,.cursor,.wave,.plus,.arcs){transform-box:fill-box;transform-origin:center;transition:transform .17s ease-out,opacity .15s}
+:is(#openSettings:hover,#openSettings:focus-visible,body:has(#preferences[open]) #openSettings) .sliderA{transform:translateX(8px)}
+:is(#openSettings:hover,#openSettings:focus-visible,body:has(#preferences[open]) #openSettings) .sliderB{transform:translateX(-7px)}
+:is(#openSettings:hover,#openSettings:focus-visible,body:has(#preferences[open]) #openSettings) .sliderC{transform:translateX(4px)}
+#openSettings:active .sliderA,#openSettings:active .sliderC{transform:translateX(2px)}
+#openSettings:active .sliderB{transform:translateX(-2px)}
+#quit:hover .exitArrow{transform:translateX(3px)}
+#quit:active .exitArrow{transform:translateX(1px)}
+#stepCatalog .book{transform-origin:center bottom}
+#stepCatalog:is(:hover,.active) .book{transform:rotate(-13deg)}
+#stepCatalog:active .book{transform:rotate(0deg)}
+#stepConsole:hover .cursor,#stepConsole.active .cursor{animation:blinkCaret 1.1s steps(2) 2}
+#portalLink:hover .pillars{animation:raiseHall .38s ease-out}
+#syncCatalog:enabled:hover .arcs{transform:rotate(110deg)}
+#syncCatalog:active .arcs{transform:rotate(180deg)}
+#testSound:hover .wave{animation:signal .76s ease-in-out infinite alternate}
+#browseLibrary:hover .plus{transform:scale(1.28)}
+#stepMonitor:is(:hover,.active) .trace,#selectionLink:hover .tick,#addVisible:enabled:hover .tick,.processIcon .tick,#processPanel:hover .tick{stroke-dasharray:1;animation:drawStroke .35s ease-out}
+#stepMonitor.running .trace{stroke-dasharray:1;animation:drawStroke 1.55s ease-in-out infinite}
+.workflow a.active .inkIcon{stroke-width:2.35}
+.workflow a.active{box-shadow:inset 3px 0 var(--accent)}
+.workflow a{transition:background-color .1s,color .1s,transform .08s}
+.workflow a:active{transform:translateX(2px)}
+@keyframes pressMark{from{scale:.82}to{scale:1}}
+@keyframes blinkCaret{50%{opacity:.2}}
+@keyframes drawStroke{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes raiseHall{from{transform:scaleY(.5);opacity:.35}}
+@keyframes signal{from{opacity:.35;transform:scale(.8)}to{opacity:1;transform:scale(1.1)}}
+.phase{padding:17px 15px 18px;margin-bottom:24px;border:1px solid #284f84;border-radius:15px;color:#fff;background:radial-gradient(ellipse at 98% 0,#36689c66,transparent 82%),linear-gradient(130deg,#0c2347,#113766);box-shadow:0 6px 16px #0a204018}
+.phaseName{display:flex;align-items:center;gap:10px;font-size:18px;letter-spacing:.03em}
+.phaseName strong{overflow-wrap:anywhere}
+#phaseSymbol{display:grid;place-items:center;width:31px;height:31px;flex:none;border-radius:9px;color:#d7eaff;background:#ffffff16;border:1px solid #ffffff29}
+#phaseDates{display:grid;margin-top:15px;gap:7px;position:relative}
+#phaseDates:before{content:"";position:absolute;left:5px;top:11px;bottom:11px;width:1px;background:#93b5df7a}
+#phaseDates time{display:flex;align-items:center;font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap;gap:10px;color:#e4f0ff}
+#phaseDates time:before{content:"";width:7px;height:7px;border-radius:50%;background:#bbdafe;border:2px solid #2c5181;z-index:1}
+#phaseDates time:last-child:before{background:#113966;border-color:#9cb9de}
+#processPanel .processIcon{border:none;background:none;flex-basis:46px;width:46px;height:46px}
+#processPanel .processIcon svg{width:41px;height:41px;filter:drop-shadow(0 3px 3px #0e305c24)}
+.processIcon .seal{fill:currentColor;stroke:none}
+.processIcon .tick,.processIcon .cut{stroke:var(--surface);stroke-width:3.3}
+.processIcon :is(.hand,.radar){transform-origin:16px 16px}
+.processIcon .hand{animation:orbit 5s steps(12) infinite}
+.processIcon .radar{animation:orbit 2.1s linear infinite}
+#processPanel[data-state=watching]:not(.liveMonitor):before,#processPanel[data-state=watching]:not(.liveMonitor):after{display:none}
+body #processPanel.liveMonitor[data-state]{background:linear-gradient(112deg,#ffdd79,#ffefb7 68%,#fff5d5)!important;border:1px solid #e9c054;color:#543805;box-shadow:0 6px 18px #bc830a12}
+body.darkTheme #processPanel.liveMonitor[data-state]{background:linear-gradient(112deg,#483411,#362b13)!important;color:#ffe090;border-color:#977026}
+body #processPanel.liveMonitor .processIcon{color:inherit}
+body #processPanel.liveMonitor:before{z-index:-1;background:linear-gradient(100deg,transparent,#ffffff45,transparent);pointer-events:none}
+body #processPanel.liveMonitor:after{z-index:-1;background:linear-gradient(90deg,transparent,#b77c04,transparent);pointer-events:none}
+#processPanel .processIcon[data-icon=login]{color:var(--accent)}
+body #processPanel:has([data-icon=login]){border-left-width:1px}
+#processPanel #monitorElapsed{margin-left:auto;font-size:clamp(21px,2.2vw,32px);letter-spacing:.01em;white-space:nowrap;font-variant-numeric:tabular-nums;z-index:1}
+#processPanel #monitorElapsed:before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;margin:0 10px 4px 0;animation:signal .85s ease-in-out infinite alternate}
+body #processPanel.isReading .processIcon:after,body #processPanel.isChecking .processIcon:after{border-width:3px;inset:6px}
+#page-console .semesterFields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.semesterFields>div{display:grid;align-content:start;gap:6px;min-width:0}
+.semesterFields span,.lastStamp{font-size:14px;color:var(--muted)}
+.semesterFields strong{font-weight:650;font-size:17px;color:var(--text);overflow-wrap:anywhere}
+.semesterCard h2{margin:0 0 18px}
+#page-console .queryStatus{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border:1px solid var(--line);background:var(--soft);padding:12px 14px;border-radius:9px;color:var(--muted)}
+#page-console .events{margin:15px 0 0}
+#page-console .events li{padding:9px 13px}
+#page-console .connectionBar p{margin-bottom:0}
+#courses .courseCard{transition:background-color .1s}
+#courses .courseDetailsButton:after{display:inline-block;transition:transform .14s ease-out}
+#courses .courseDetailsButton:hover:after{transform:translateX(3px)}
+#courses .courseMain:after{transition:border-color .12s,background .12s}
+#courses .courseMain:hover:after{border-color:var(--accent)}
+.libraryView .catalogFooter{backdrop-filter:none}
+#catalogSection .facets{justify-content:flex-start}
+#catalogSection .facets label{margin-left:auto}
+body.libraryView #courses .courseCard{content-visibility:visible}
+@media(max-width:1020px){#page-console .semesterFields{grid-template-columns:repeat(2,minmax(0,1fr))}.phase{padding:12px 10px}#phaseDates time{font-size:13px}}
+@media(max-width:720px){
+ .appShell .sidebar{position:relative}
+ .phase{margin:0 0 10px;display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:48px}
+ #phaseDates{margin:0;gap:2px}
+ .phaseName{font-size:15px}
+ .utilityRow{top:auto;bottom:13px}
+ .workflow{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .workflow a{justify-content:center;gap:6px;font-size:14px;padding:10px 5px}
+ .schoolShortcuts{padding-right:145px}
+ .schoolShortcuts .buttonLink{padding-inline:6px}
+ #catalogSection .facets label{margin-left:0}
+}
+@media(max-width:540px){.utilityRow{position:static}.schoolShortcuts{padding:0}.workflow .inkIcon{display:none}#page-console .semesterFields{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+
+#start:before,#stop:before,.searchField span:after{transition:transform .14s ease-out}
+#start:enabled:hover:before{transform:translateX(2px)}
+#stop:enabled:hover:before{transform:scale(1.2);border-radius:2px}
+#start:active:before,#stop:active:before{transform:scale(.82)}
+#courses .courseMain[aria-pressed=true]:after{font-weight:900;box-shadow:inset 0 -2px #0001}
+#courses .courseMain[aria-disabled=false]:active:after{transform:scale(.83)}
+#courses .courseDetailsButton:active:after{transform:translateX(0)}
+#catalogSection .searchField>span{transition:scale .14s ease-out}
+#catalogSection .searchField:focus-within>span{scale:1.12;color:var(--accent)}
+#page-monitor .queueRemove{transition:background-color .12s,scale .12s}
+#page-monitor .queueRemove:active{scale:.86}
+#page-console .lastStamp{font-variant-numeric:tabular-nums}
+#page-console .lastStamp:has(#last:empty){display:none}
+#phaseDates time{line-height:1.55}
+#processPanel.liveMonitor #processTitle,#processPanel.liveMonitor #monitorElapsed{position:relative}
+#processPanel .processIcon .tick{stroke-width:3.6}
+#processPanel .processIcon .seal{filter:drop-shadow(0 1px 1px #0c265526)}
+body .utilityRow #openSettings:is(:hover,:focus-visible),body:has(#preferences[open]) #openSettings{background:var(--accent-soft);color:var(--accent)}
+#phaseSymbol .inkIcon{margin:0}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}

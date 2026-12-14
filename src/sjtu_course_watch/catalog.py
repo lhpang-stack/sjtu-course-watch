@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+from datetime import datetime
 import json
 import math
 import re
@@ -45,6 +46,17 @@ def context(value):
         raise ValueError("无法确认当前账号、学期和轮次，请重新登录并读取目录")
     account = value.get("accountKey")
     identity = {"accountKey": account} if isinstance(account, str) and re.fullmatch("[0-9a-f]{64}", account) else {}
+    # Preserve the school's local time and precision. Discard an invalid pair.
+    try:
+        start, end = (value.get(field) for field in ("startsAt", "endsAt"))
+        if all(isinstance(v, str) and re.fullmatch(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2} [0-9]{1,2}:[0-9]{2}(:[0-9]{2})?", v)
+               for v in (start, end)):
+            def parse(v):
+                return datetime.strptime(v, "%Y-%m-%d %H:%M:%S" if v.count(":") == 2 else "%Y-%m-%d %H:%M")
+            if parse(start) < parse(end):
+                identity.update(startsAt=start, endsAt=end)
+    except ValueError:
+        pass
     return {**identity, "key": value["key"].lower(), "term": text(value.get("term", ""), 100),
             "round": text(value.get("round", ""), 160), "accountLabel": text(value.get("accountLabel", ""), 120)}
 

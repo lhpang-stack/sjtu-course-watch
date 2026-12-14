@@ -366,6 +366,9 @@
     const body = (Array.from(document.querySelectorAll('h5')).map(e=>e.textContent).find(t=>/学年/.test(t)) || document.body?.innerText || '').replace(/\s+/g,' ');
     const termMatch = body.match(/(\d{4}-\d{4})\s*学年\s*([123])\s*学期/);
     const roundMatch = body.match(/学期\s*([^（）\n]{1,40}?)\s*[（(]选课时间[：:]/);
+    // Only pass the two official wall-clock values, never the surrounding page text.
+    const windowMatch = body.match(/选课时间\s*[：:]\s*(\d{4}-\d\d?-\d\d?\s+\d\d?:\d\d(?::\d\d)?)\s*[-–—至~]\s*(\d{4}-\d\d?-\d\d?\s+\d\d?:\d\d(?::\d\d)?)/);
+    const period = windowMatch ? {startsAt:windowMatch[1],endsAt:windowMatch[2]} : {};
     const term = termMatch ? `${termMatch[1]}-${termMatch[2]}` : '';
     const round = usable(roundMatch?.[1]?.trim() || value('xkzgmc'));
     if (!account || !term || !round) throw fail('identity', '学校页面信息尚未就绪：缺少'+[!account?'账号标识':'',!term?'选课学期':'',!round?'选课阶段':''].filter(Boolean).join('、')+'。请点击连接学校，待页面加载后检查连接。');
@@ -377,7 +380,7 @@
     const key = await roundDigest(round);
     const proof = operation.previousRound && operation.previousRound !== round
       ? {previousRoundKey: await roundDigest(operation.previousRound)} : {};
-    return {key, term, round, ...proof, accountKey: await accountDigest(account), accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
+    return {key, term, round, ...period, ...proof, accountKey: await accountDigest(account), accountLabel: account.length > 6 ? account.slice(0,3) + '*****' + account.slice(-3) : '****'};
   }
   function catalogSignature(choices) {
     const entries = choices.map(({id,label}) => {

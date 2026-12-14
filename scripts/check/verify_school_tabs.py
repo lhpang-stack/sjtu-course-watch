@@ -103,12 +103,16 @@ def check_tabs(window, controller):
     controller.catalog.context = CONTEXT.copy()
     controller.catalog.merge(directory(), 1000)
     controller.session.update(status="valid", contextKey=CONTEXT["key"])
-    now = controller.clock()
-    for stamp, fmt in ((now, "%H:%M"), (now - 86400 * 2, "%m-%d %H:%M")):
-        controller.session["checkedAt"] = stamp
-        window.refresh_workspace_title()
-        assert window.portal_status.text().endswith(time.strftime(fmt, time.localtime(stamp)))
-    controller.session["checkedAt"] = now
+    controller.session["checkedAt"] = controller.clock()
+    window.dashboard.page().runJavaScript("location.hash='console';refresh(true)")
+    settle(.5)
+    rendered = []
+    window.dashboard.page().runJavaScript(
+        "document.getElementById('checkedTime').textContent", rendered.append)
+    settle(.25)
+    assert rendered and time.strftime("%H:%M", time.localtime(controller.session["checkedAt"])) in rendered[0]
+    window.dashboard.page().runJavaScript("location.hash='monitor'")
+    settle(.25)
     controller.set_targets({"categoryIds": [], "classIds": [row()["id"]]})
     controller.start()
     run = controller.monitor_run_id

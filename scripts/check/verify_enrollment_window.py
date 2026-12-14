@@ -136,7 +136,7 @@ def test_cycle():
     assert controller.running and not controller.alarm['active'] and controller.observations['CLASS']['selection']==30
     # Check the dashboard over the actual local HTTP service and keep the
     # details open as the next sample arrives.
-    window.dashboard.page().runJavaScript("location.hash='#monitor';refresh(true)")
+    window.dashboard.page().runJavaScript("location.hash='#catalog';refresh(true)")
     wait(lambda: visible("document.querySelector('.courseState')?.textContent==='已满'"))
     window.dashboard.page().runJavaScript("document.querySelector('.courseDetailsButton').click()")
     wait(lambda: visible("document.getElementById('courseDialog').open && document.getElementById('readingSource').textContent==='监测读数'"))
@@ -156,8 +156,8 @@ def test_cycle():
         refresh(true);
     """)
     wait(lambda: visible("document.body.classList.contains('offline') && !document.getElementById('courseDialog').open"))
-    window.dashboard.page().runJavaScript("location.hash='#connection'")
-    wait(lambda: visible("!document.getElementById('page-connection').hidden && document.getElementById('checkSession').disabled && document.getElementById('loginState').textContent==='待确认'"))
+    window.dashboard.page().runJavaScript("location.hash='#console'")
+    wait(lambda: visible("!document.getElementById('page-console').hidden && document.getElementById('checkSession').disabled && document.getElementById('loginState').textContent==='待确认'"))
     window.dashboard.page().runJavaScript("location.hash='#monitor'")
     wait(lambda: visible("!document.getElementById('page-monitor').hidden && !document.getElementById('stop').disabled && document.getElementById('start').disabled"))
     settle()
@@ -243,7 +243,7 @@ def test_cycle():
     window.dashboard.page().runJavaScript("document.getElementById('closeCourseDialog').click()")
     print("PASS teaching changes in queue, cards and details")
     print('Synthetic course: 30/30 full -> 29/30 alert -> confirmed, queue retained')
-    window.dashboard.page().runJavaScript("location.hash='#records'")
+    window.dashboard.page().runJavaScript("location.hash='#console'")
     wait(lambda: visible("!!document.querySelector('.pastAlert summary')"))
     window.dashboard.page().runJavaScript("document.querySelector('.pastAlert summary').click()")
     wait(lambda: visible("document.querySelector('.pastAlert .seatNumbers')?.textContent==='29 / 30'"))
@@ -544,7 +544,7 @@ with tempfile.TemporaryDirectory() as tmp:
             wait(lambda: bool(values), 2)
             return values[0] == '重新检查'
         wait(rendered, 5)
-        for page in ['monitor','connection','records']:
+        for page in ['monitor','console']:
             window.dashboard.page().runJavaScript("location.hash='#"+page+"'")
             settle()
             result = []

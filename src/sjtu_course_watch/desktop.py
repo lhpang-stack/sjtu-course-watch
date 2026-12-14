@@ -14,7 +14,7 @@ from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkProxyFactory
 from PySide6.QtGui import QIcon, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QTabBar, QGridLayout, QWidget
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QVariantAnimation, QEasingCurve
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -119,6 +119,58 @@ def school_load_error(info):
         if 500 <= code <= 599:
             return "学校系统暂不可用，请稍后重新检查。"
     return "学校页面未能打开，请检查网络或系统代理后重新连接。"
+
+
+class ToolMotion(QObject):
+    """Animate toolbar glyphs without moving their clickable areas."""
+    def __init__(self, button, name):
+        super().__init__(button)
+        self.button, self.name = button, name
+        self.motion = QVariantAnimation(self)
+        self.motion.setDuration(145)
+        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.motion.valueChanged.connect(self.draw)
+        self.position = 0.0
+        self.source = None
+        button.installEventFilter(self)
+
+    def set_icon(self, icon):
+        self.source = icon.pixmap(QSize(54, 54))
+        self.draw(self.position)
+
+    def draw(self, position):
+        if self.source is None:
+            return
+        from PySide6.QtGui import QPainter, QPixmap
+        self.position = position
+        canvas = QPixmap(66, 66)
+        canvas.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(33, 33)
+        if self.name == "back":
+            painter.translate(-6 * position, 0)
+        elif self.name == "refresh":
+            painter.rotate(75 * position)
+        else:
+            painter.scale(1 + .14 * position, 1 + .14 * position)
+        painter.drawPixmap(-27, -27, self.source)
+        painter.end()
+        canvas.setDevicePixelRatio(3)
+        self.button.setIcon(QIcon(canvas))
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.MouseButtonPress,
+                    QEvent.Type.MouseButtonRelease, QEvent.Type.EnabledChange):
+            target = 1.0 if obj.isEnabled() and obj.underMouse() and kind != QEvent.Type.Leave else 0.0
+            if kind == QEvent.Type.MouseButtonPress:
+                target = 2.0 if self.name == "refresh" else -.6
+            self.motion.stop()
+            self.motion.setStartValue(self.position)
+            self.motion.setEndValue(target)
+            self.motion.start()
+        return False
 
 
 class SchoolPage(QWebEnginePage):
@@ -251,11 +303,6 @@ class DesktopWindow(QMainWindow):
         self.tabs.currentChanged.connect(self.navigation.setCurrentIndex)
         layout.addWidget(self.navigation, 0, 0)
         layout.setColumnStretch(1, 1)
-        self.portal_status = QLabel(strip)
-        self.portal_status.setObjectName("portalStatus")
-        self.portal_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.portal_status.setFixedHeight(34)
-        layout.addWidget(self.portal_status, 0, 2)
         self.school_toolbar = QToolBar(strip)
         self.school_toolbar.setMovable(False)
         self.school_toolbar.setObjectName("schoolBar")
@@ -295,11 +342,14 @@ class DesktopWindow(QMainWindow):
         alert_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.assistant_action.setVisible(False)
         self.navigation.setCursor(Qt.CursorShape.PointingHandCursor)
-        for action in (self.back_action,self.reload_action,self.close_tab_action):
+        self.tool_motion = {}
+        for action, name in ((self.back_action,"back"),(self.reload_action,"refresh"),(self.close_tab_action,"close")):
             button = self.school_toolbar.widgetForAction(action)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFixedSize(32,32)
+            button.setIconSize(QSize(22,22))
+            self.tool_motion[action] = ToolMotion(button, name)
         self.school_toolbar.widgetForAction(self.check_action).setCursor(Qt.CursorShape.PointingHandCursor)
         self.ui_profile = QWebEngineProfile("assistant-ui", self)
         self.ui_profile.setPersistentStoragePath(str(runtime / "webview/ui"))
@@ -676,40 +726,17 @@ class DesktopWindow(QMainWindow):
         self.workspace_strip.updateGeometry()
 
     def sync_shell(self):
-        self.refresh_workspace_title()
         self.update_toolbar()
         self.sync_theme()
-
-    def refresh_workspace_title(self):
-        with self.controller.lock:
-            state = self.controller.session["status"]
-            checked = self.controller.session.get("checkedAt")
-        labels = {
-            "awaiting_login": ("继续登录", "繼續登入", "Resume sign-in"),
-            "expired": ("需要重新登录", "需要重新登入", "Sign in again"),
-            "valid": ("学校已连接", "學校已連接", "Connected"),
-            "outside_period": ("选课未开放", "選課未開放", "Enrollment closed"),
-            "checking": ("正在检查", "正在檢查", "Checking…"),
-        }
-        if state == "valid" and checked:
-            when = time.localtime(checked)
-            today = time.localtime(self.controller.clock())
-            stamp = time.strftime("%H:%M" if when[:3] == today[:3] else "%m-%d %H:%M", when)
-            labels["valid"] = (f"上次确认 {stamp}", f"上次確認 {stamp}", f"Checked at {stamp}")
-        caption = labels.get(state, ("未连接", "未連線", "Disconnected"))
-        if self.tabs.currentWidget() is not self.dashboard:
-            caption = ("返回助手", "返回助手", "Back to assistant")
-        title = caption[{"zh-CN":0,"zh-TW":1,"en":2}[self.locale]]
-        if self.portal_status.text() != title:
-            self.portal_status.setText(title)
-            self.portal_status.setFixedWidth(self.portal_status.fontMetrics().horizontalAdvance(title)+52)
 
     def decorate_navigation(self, dark):
         for index in range(self.navigation.count()):
             name = "school" if index else "desk"
             self.navigation.setTabIcon(index, self.nav_icon(name, dark))
         for action,name in ((self.back_action,"back"),(self.reload_action,"refresh"),(self.close_tab_action,"close")):
-            action.setIcon(self.nav_icon(name, dark))
+            icon = self.nav_icon(name, dark)
+            action.setIcon(icon)
+            self.tool_motion[action].set_icon(icon)
 
     @staticmethod
     def nav_icon(name, dark):
@@ -745,7 +772,6 @@ class DesktopWindow(QMainWindow):
             self.locale = locale if locale in PORTAL_LABELS else "zh-CN"
             self.layout_workspace()
             locale = self.locale
-            self.refresh_workspace_title()
             portal, close, _, _ = PORTAL_LABELS[locale]
             self.update_toolbar()
             self.close_tab_action.setText(close)
@@ -783,11 +809,11 @@ class DesktopWindow(QMainWindow):
                                margin:0 3px;border:1px solid transparent;border-radius:9px;}}
                 QTabBar::tab:hover {{background:{tint};color:{text};}}
                 QTabBar::tab:selected {{background:{tint};color:{accent};border-color:{border};font-weight:bold;}}
-                QLabel#portalStatus {{color:{accent};background:{tint};border:0;padding:2px 12px;border-radius:16px;}}
 
                 QToolBar {{background:{surface};border:0;padding:0;spacing:5px;}}
                 QToolButton {{color:{text};border:0;padding:6px;border-radius:7px;}}
                 QToolButton:hover {{background:{tint};}}
+                QToolButton:pressed {{background:{border};}}
                 QToolButton:disabled {{color:{muted};}}
                 QToolButton#checkPortal {{padding:8px 12px;background:{tint};color:{muted};border-radius:8px;}}
                 QToolButton#checkPortal:enabled {{background:{tint};color:{accent};border:1px solid {border};}}
@@ -810,9 +836,7 @@ class DesktopWindow(QMainWindow):
         view = self.tabs.currentWidget()
         self.sync_selection_tab()
         self.school_toolbar.setVisible(view is not self.dashboard)
-        self.portal_status.setVisible(view is self.dashboard)
         self.layout_workspace()
-        self.refresh_workspace_title()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
             self.update_toolbar()
             url = view.url()

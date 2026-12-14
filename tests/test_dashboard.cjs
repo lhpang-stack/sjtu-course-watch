@@ -117,6 +117,27 @@ test('desktop course scan has one readable progress indicator and no duplicate s
  assert.equal(h.get('syncCatalog').hidden,false);
  assert.equal(h.get('cancelCatalog').hidden,true);
 });
+test('console is the only destination for legacy tabs and the stage shows verified dates only',async()=>{
+ const h=await harness(),c=catalog();
+ Object.assign(c.context,{round:'试选',startsAt:'2026-12-14 13:00:00',endsAt:'2026-12-16 09:00:00'});
+ await h.render({active:false},{desktop:true,running:false,activity:'idle',catalog:c});
+ assert.equal(h.get('startsAt').textContent,c.context.startsAt);
+ for(const id of ['records','connection','console']){
+  h.run("location.hash='#"+id+"';navigatePage()");
+  assert.equal(h.get('pageTitle').textContent,'控制台');
+  assert.equal(h.get('page-console').hidden,false);
+ }
+ await h.render({active:false},{desktop:true,running:false,activity:'idle',session:{status:'expired'},catalog:c});
+ assert.equal(h.get('phaseDates').hidden,true);
+});
+test('course rows survive selection and polling without replacing sibling nodes',async()=>{
+ const h=await harness();await h.render({active:false},{activity:'idle',running:false});
+ const [first,second]=h.get('courses').children;
+ first.onclick();assert.equal(h.get('courses').children[0],first);
+ assert.equal(h.get('courses').children[1],second);
+ assert.equal(first.children[0]['aria-pressed'],'true');
+ assert.equal(first.children[1].textContent,'查看详情');
+});
 test('settings opens as a separate modal and persists appearance',async()=>{
  const saved={},h=await harness(saved);
  h.get('openSettings').onclick();assert.equal(h.get('preferences').open,true);
@@ -152,9 +173,11 @@ test('prefix and paired building/day filters normalize and do not confuse East U
  const c=catalog();Object.assign(c.courses[0],{code:'CS110',schedule:'星期一第2节\n星期三第6节',location:'东上院211\n上院302'});
  c.courses[1].code='XCS110';
  const h=await harness();await h.render({active:false},{catalog:c,running:false,activity:'idle'});
- h.get('codePrefix').value='ｃＳ';h.get('codePrefix').oninput();
+ h.get('filter').value='ｃＳ';h.get('filter').oninput();
  assert.equal(h.run('visibleRows.length'),1);
- h.get('building').value='上院';h.get('weekday').value='一';h.get('weekday').onchange();
+ h.get('filter').value='cs 周一 上院';h.get('filter').oninput();assert.equal(h.run('visibleRows.length'),0);
+ h.get('filter').value='cs 周一 东上院';h.get('filter').oninput();assert.equal(h.run('visibleRows.length'),1);
+ h.get('filter').value='cs';h.get('building').value='上院';h.get('weekday').value='一';h.get('weekday').onchange();
  assert.equal(h.run('visibleRows.length'),0);
  h.get('weekday').value='三';h.get('weekday').onchange();h.get('addVisible').onclick();
  assert.equal(h.run('resolvedRows().map(x=>x.id).join()'),'a');
@@ -912,10 +935,10 @@ test('identity strip and reuse process show live backend state',async()=>{
 test('page navigation preserves selected classes, alarm and performs no mutations',async()=>{
  const h=await harness();await h.render(alert(),{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});
  const posts=h.requests.filter(r=>r.method==='POST').length;
- for(const page of ['monitor','records','connection']){
+ for(const page of ['monitor','console']){
   h.run("location.hash='#"+page+"';navigatePage()");
   assert.equal(h.get('page-'+page).hidden,false);
-  for(const other of ['monitor','records','connection'].filter(p=>p!==page))assert.equal(h.get('page-'+other).hidden,true);
+  for(const other of ['monitor','console'].filter(p=>p!==page))assert.equal(h.get('page-'+other).hidden,true);
   assert.equal(h.get('refreshDialog').open,true);assert.equal(h.run('chosenClasses.has("a")'),true);
  }
  assert.equal(h.requests.filter(r=>r.method==='POST').length,posts);
@@ -939,10 +962,10 @@ test('connection in progress locks conflicting actions and offers cancellation',
 });
 test('monitor timer interpolates seconds then freezes and restores backend duration',async()=>{
  const h=await harness();await h.render({active:false},{monitorTimer:{elapsedSeconds:12.2,active:true}});
- assert.equal(h.get('monitorElapsed').textContent,'12 秒');
+ assert.equal(h.get('monitorElapsed').textContent,'12 秒');assert.equal(h.get('monitorElapsed').hidden,false);
  h.setTime(1002800);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').textContent,'15 秒');
  await h.render({active:false},{running:false,monitorTimer:{elapsedSeconds:15,active:false}});
- h.setTime(1010000);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').textContent,'15 秒');
+ h.setTime(1010000);h.run('renderMonitorTimer()');assert.equal(h.get('monitorElapsed').hidden,true);assert.equal(h.get('monitorElapsed').textContent,'15 秒');
  await h.render({active:false},{running:true,monitorTimer:{elapsedSeconds:0,active:true}});
  assert.equal(h.get('monitorElapsed').textContent,'0 秒');
 });
@@ -1047,7 +1070,7 @@ test('desktop outside period keeps local preferences and offers a fresh check wi
  assert.equal(h.get('processPanel')['data-state'],'waiting');
  assert.equal(h.get('accountBadge').textContent,'待确认');
  assert.equal(h.get('termBadge').textContent,'待确认');
- assert.equal(h.get('periodState').textContent,'当前不在选课阶段');
+ assert.equal(h.get('roundBadge').textContent,'未开放');assert.equal(h.get('phaseDates').hidden,true);
  assert.equal(h.get('schoolAction').textContent,'重新检查');
  assert.equal(h.get('start').disabled,true);
  assert.equal(h.get('syncCatalog').disabled,true);

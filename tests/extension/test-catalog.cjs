@@ -60,6 +60,13 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
   assert.equal(first.round, '第三轮');
   assert.equal(first.accountLabel, 'syn*****234');
   assert.equal(JSON.stringify(first).includes(account.value), false, 'Raw student identifier must never cross the bridge');
+  const heading=body.innerText;
+  body.innerText=heading.replace('fixture','2026-12-14 13:00:00 - 2026-12-16 09:00:00');
+  const timed=await readContext(operation);
+  assert.equal(timed.startsAt,'2026-12-14 13:00:00');
+  assert.equal(timed.endsAt,'2026-12-16 09:00:00');
+  assert.equal(timed.key,first.key);
+  body.innerText=heading;
   account.value = 'another-synthetic-account-1234';
   assert.notEqual((await readContext(operation)).key, first.key, 'Names/suffixes are not account identity');
   account.value = 'synthetic-account-1234'; body.innerText = '2026-2027 学年 1 学期 第四轮 （选课时间：fixture）';

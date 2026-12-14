@@ -2,7 +2,9 @@
 globalThis.SJTU_MESSAGES={
   "en": {
     "地点待定":"Room pending", "请更新课程列表以核对课表。":"Refresh courses to check the schedule.",
-    "仅看监测队列":"Watchlist only","搜索课程、教师、时间或地点":"Search courses, teachers, times or rooms",
+    "仅看监测队列":"Watchlist only","搜索课程代码、名称、教师、时间或地点":"Search by code, course, teacher, time or room",
+    "查看详情":"Details","控制台":"Console","发现名额后提醒":"Alerts when places open",
+    "开始时间":"Starts","结束时间":"Ends",
     "我的学期":"My semester","试选":"Trial enrollment","在课程库更新课程列表。":"Refresh the list in Courses.",
     "选退课后请在教学信息服务网核对已选课程。浏览器需登录同一账号并刷新。":"Check your enrollment on the official portal. In a browser, sign in with the same account and refresh.",
     "课程库已更新":"Courses updated","监测队列已更新":"Watchlist updated","正在连接":"Connecting",
@@ -175,7 +177,7 @@ globalThis.SJTU_MESSAGES={
     "选课页已显示可用名额，请前往学校页面查看并自行选课。": "The enrollment page shows availability. Visit the school page to enroll yourself.",
     "本次为测试提醒，确认不会改变监测目标或运行状态。": "This test does not change your targets or monitoring status.",
     "本轮已停止继续查询。确认后停止响铃、关闭弹窗并清空本次选择。再次监测时，请重新选择目标并开始。": "Queries have stopped. Confirm to silence the alarm, close this window and clear the selection. Select targets again to restart.",
-    "确认后停止响铃并关闭提醒，请按运行记录或学校连接页的提示处理。": "Confirm to silence and close the alert. Follow the activity log or school connection instructions.",
+    "确认后停止响铃并关闭提醒，请查看控制台。": "Confirm to silence and close the alert. See the console.",
     "正在确认…": "Confirming…",
     "确认收到，停止测试": "Confirm and stop test",
     "确认收到，停止监测": "Confirm and stop monitoring",
