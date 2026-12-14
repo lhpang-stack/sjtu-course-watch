@@ -10,7 +10,7 @@
   }
   async function run(state, hooks) {
     const errors = [];
-    let exhaustedDetails = false;
+    let exhaustedDetails = false, reason;
     for (let visited=0; visited<state.categories.length; visited++) {
       const category=state.categories[state.cursor], taskKey=category.taskKey||category.id, c=state.states.get(taskKey), tried=new Set();
       if(!state.completed.has(taskKey)) {
@@ -29,7 +29,7 @@
               c.failures.delete(course.id);
             } catch(e) {
               if(fatal(e))throw e;
-              c.failures.set(course.id,{course,start,attempts:(previous?.attempts||0)+1,message:String(e.message).slice(0,200)});
+              c.failures.set(course.id,{course,start,reason:e.reason,attempts:(previous?.attempts||0)+1,message:String(e.message).slice(0,200)});
             }
           };
           const flush=async()=>{
@@ -50,9 +50,21 @@
             if(!c.page) {
               const page=await hooks.list(category,context,c.next);
               if(page.courses.some(course=>c.seen.has(course.id)))throw failure('分页重复返回此前课程，已停止该类别，未标记完整。');
+              if(hooks.preview)await hooks.preview(category,page);
               c.page=page;c.done.clear();
             }
-            for(let index=0;index<c.page.courses.length;index++) {
+            if(hooks.batchPublish && hooks.width>1){
+              // Keep in-flight reads bounded. Only commit settled rows, never a failed batch.
+              for(let i=0;i<c.page.courses.length;i+=hooks.width){
+                const group=c.page.courses.slice(i,i+hooks.width).filter(course=>!c.done.has(course.id));
+                if(!group.length)continue;
+                const replies=await Promise.allSettled(group.map(course=>read(course)));
+                replies.forEach((r,n)=>{if(r.status==='fulfilled')c.done.add(group[n].id);});
+                const failed=replies.filter(r=>r.status==='rejected');
+                if(failed.length)throw (failed.find(r=>['auth','rate_limit','outside_period'].includes(r.reason.kind))||failed[0]).reason;
+                if(c.buffer.length>=10 || i===0)await flush();
+              }
+            }else for(let index=0;index<c.page.courses.length;index++) {
               if(c.done.has(c.page.courses[index].id))continue;
               if(hooks.refreshPage?.(c.page)){
                 const fresh=await refreshRetryPage(c.next);
@@ -82,8 +94,8 @@
           }
           await flush();
           if(c.failures.size) {
-            if(hooks.batchPublish && [...c.failures.values()].some(problem=>problem.attempts>=3))
-              exhaustedDetails = true;
+            const exhausted=[...c.failures.values()].find(problem=>problem.attempts>=3);
+            if(hooks.batchPublish && exhausted){exhaustedDetails=true;reason=exhausted.reason;}
             for(const problem of c.failures.values())errors.push({id:category.id,kind:'dom',message:`${category.label}：${problem.message}（${problem.attempts}/3）`});
           } else {
             hooks.check();await hooks.complete(category);hooks.check();state.completed.add(taskKey);
@@ -96,7 +108,7 @@
       state.cursor=(state.cursor+1)%state.categories.length;
     }
     // A spent retry queue cannot make progress on the next scheduler tick.
-    if(exhaustedDetails)return {errors:[{id:'*',kind:'catalog_exhausted',message:'部分课程详情连续三次读取失败，已停止更新并保留队列。请稍后重新更新课程列表。'}],complete:false};
+    if(exhaustedDetails)return {errors:[{id:'*',kind:'catalog_exhausted',reason,message:'部分课程详情连续三次读取失败，已停止更新并保留队列。请稍后重新更新课程列表。'}],complete:false};
     return {errors:errors.slice(0,100),complete:state.completed.size===state.categories.length};
   }
   const api=Object.freeze({create,run});

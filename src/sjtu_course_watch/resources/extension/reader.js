@@ -790,18 +790,33 @@
     const wake = () => {try {checkOperation(operation);} catch {controller.abort();}};
     wakeups.add(wake);
     const deadline = setTimeout(()=>controller.abort(), Math.max(0,operation.deadlineAt-Date.now()));
-    const request = async(kind, params) => {
+    let gate=Promise.resolve(), halted=null;
+    async function reserve(){
+      if(halted)throw halted;
       checkPage(operation); await assertContext(operation);
       const wait = Math.max(0, 250-(Date.now()-lastReadAt));
       if (wait) {
         await bounded(operation,()=>new Promise(resolve=>setTimeout(resolve,wait)));
         await assertContext(operation);
       }
+      if(halted)throw halted;
       assertScope();
+      lastReadAt=Date.now();
+    }
+    const request = async(kind, params) => {
+      gate=gate.then(reserve);
+      await gate;
       let result;
       try { result = await SJTUQueryTransport.request(kind,params,{signal:controller.signal}); }
-      catch(error) {checkOperation(operation);throw error;}
-      finally {lastReadAt=Date.now();}
+      catch(error) {
+        checkOperation(operation);
+        if(['auth','rate_limit','network','outside_period'].includes(error.kind)){
+          if(!halted)halted=error;
+          controller.abort();
+          throw halted;
+        }
+        throw error;
+      }
       checkPage(operation); await assertContext(operation);
       assertScope();
       return result;
@@ -850,7 +865,17 @@
     let result, completionReason='complete';
     try {
       result=await SJTUQueryRunner.run(state,{
-        batchPublish:catalog,
+        batchPublish:catalog,width:catalog?3:1,
+        preview:catalog&&config.previewCatalog?async(category,page)=>{
+          const rows=page.courses.flatMap(course=>course.rows.filter(r=>!responseRun.cache[r.jxb_id]).map(r=>({
+            id:r.jxb_id,code:r.kch,className:plainText(r.jxbmc),name:plainText(r.kcmc),
+            categoryIds:[category.id],categoryLabels:[category.label],observedAt:course.observedAt,
+            selection:SJTUQueryData.integer(r.yxzrs),capacity:null,credits:null,displayState:'unknown',
+            detailsComplete:false,detailFields:{},teachers:'',schedule:'',location:'',department:'',
+            campus:'',teachingLanguage:'',courseType:'',notes:''
+          })));
+          if(rows.length)await publish(category,rows);
+        }:null,
         // A resumed monitor must not pair a new capacity with a previous cycle's list count.
         refreshPage:page=>!catalog && (!currentPages.has(page)||Date.now()/1000-page.observedAt>=20),
         samePage:(previous,fresh)=>pageIdentity(previous)===pageIdentity(fresh),

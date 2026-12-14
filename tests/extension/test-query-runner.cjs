@@ -79,3 +79,24 @@ test('retry after a later page pause reloads the original page and rejects a cha
   assert.equal(result.complete,!replaced);
  }
 });
+
+test('bounded catalog reads commit the first group early and resume without repeating work',async()=>{
+ const {state,hooks}=setup();
+ hooks.width=3;hooks.batchPublish=true;
+ const courses=Array.from({length:9},(_,i)=>({id:String(i)}));
+ hooks.list=async c=>({courses:c.id==='a'?courses:[],terminal:true,next:11});
+ const calls=[],saved=[];
+ let peak=0,active=0,once=true;
+ hooks.details=async(c,ctx,course)=>{
+  calls.push(course.id);peak=Math.max(peak,++active);
+  await new Promise(resolve=>setTimeout(resolve,5));active--;
+  if(once&&course.id==='4'){once=false;throw Object.assign(Error('budget'),{kind:'budget'});}
+  return [course];
+ };
+ hooks.publish=async(c,rows)=>saved.push(...rows.map(r=>r.id));
+ await assert.rejects(run(state,hooks),e=>e.kind==='budget');
+ assert.equal(peak,3);assert.deepEqual(saved,['0','1','2']);
+ assert.equal((await run(state,hooks)).complete,true);
+ assert.deepEqual(saved.sort(),courses.map(c=>c.id));
+ assert.equal(calls.length,10);
+});

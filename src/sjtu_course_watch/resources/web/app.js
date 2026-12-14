@@ -681,6 +681,11 @@ function render(s){
  $('catalogNotice').textContent=catalogError||('正在更新课程列表 · 已读取 '+processed+' 个教学班 · '+(scanSteps[scan?.step]||'正在整理'));
  $('actionStatus').hidden=reading||!!catalogError||waitingForSchool||retrying;
  $('processDetail').textContent=s.activity==='catalog'?'正在更新课程仓库 · 已整理 '+processed+' 个教学班':s.running&&!s.lastError?'持续监测 '+(s.targets?.resolvedCount||0)+' 个目标，发现名额后提醒。':$('statusDetail').textContent;
+ if(reading&&!catalogError&&s.catalog?.courses?.length){
+  const info=(scan?.category?scan.category+' · ':'')+'已载入 '+s.catalog.courses.length+' 个教学班 · 已核对详情 '+processed+' 个教学班';
+  $('catalogNotice').textContent='正在更新课程列表 · '+info;
+  $('processDetail').textContent='正在更新课程仓库 · '+info;
+ }
  if(waitingForSchool||retrying)$('processDetail').textContent=autoRetry?'倒计时结束后自动重试，可随时停止。':'倒计时结束后可手动查询，不会自动开始监测。';
  $('storageError').hidden=!s.storageError;$('storageError').textContent=s.storageError||'';
  renderLastReading(s);$('cadence').textContent=s.lastCycle?'最近一轮耗时 '+Math.round(s.lastCycle.durationSeconds||0)+' 秒':'等待首轮完成';

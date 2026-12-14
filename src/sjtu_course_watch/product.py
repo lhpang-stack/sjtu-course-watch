@@ -467,10 +467,12 @@ class ProductController(Controller):
                 self.catalog = previous
                 raise
         for item in batch.get("courses", []):
+            if item.get("detailsComplete") is False:
+                continue
             if item["id"] not in self.catalog_progress_ids:
                 self.catalog_progress_ids.add(item["id"])
                 self.catalog_progress["reused" if item.get("reuse") else "fetched"] += 1
-        count = len(batch.get("courses", []))
+        count = sum(item.get("detailsComplete") is not False for item in batch.get("courses", []))
         self.pending["catalogBatches"] += 1
         self.pending["accepted_rows"] += count
         self.pending["lastProgressAt"] = self.clock()
@@ -680,6 +682,11 @@ class ProductController(Controller):
                 self.sweep_ids.clear()
             if self.activity == "catalog" and any(e.get("kind") == "catalog_exhausted" for e in errors):
                 message_text = "部分课程详情连续三次读取失败，已停止更新并保留队列。请稍后重新更新课程列表。"
+                reason = next((e.get("reason") for e in errors if e.get("kind") == "catalog_exhausted"), None)
+                if reason in ("missing_fields", "different_count", "missing_id", "invalid_shape", "invalid_id"):
+                    message_text += " " + {"different_count": "详情数量与课程列表不同。", "missing_id": "详情教学班编号与列表不匹配。",
+                                          "invalid_shape": "详情响应结构无法识别。", "invalid_id": "教学班编号格式异常。",
+                                          "missing_fields": "详情未包含可识别的容量或教学信息。"}[reason]
                 self._invalidate_catalog_run(message_text)
                 self._failure("dom", message_text)
                 return True
@@ -775,6 +782,7 @@ class ProductController(Controller):
                 config["expectedContextKey"] = self.catalog.context["key"]
         if self.activity == "catalog":
             config.update(migration)
+            config["previewCatalog"] = True
             config["cachedClasses"] = self.catalog_cache
             config["cachedContextKey"] = self.catalog_cache_context
         if self.activity == "monitor":

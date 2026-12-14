@@ -51,3 +51,11 @@ test('an explicit unusable detail count cannot fall back to an available list ro
   assert.equal(result.displayState,'unknown');
  }
 });
+
+test('missing optional portal columns do not discard a correctly matched class',()=>{
+ const r={...row(1),kch:'PUM1119',jxbmc:'(2026-2027-2)-PUM1119-01',yxzrs:'4'};
+ const c=parseList(response([r]),1).courses[0];
+ const merged=mergeDetails(c,[{jxb_id:r.jxb_id,jxbrl:25,sksj:'星期五第11-13节{1-16周}',jxdd:'东上院302'}],{id:'a',label:'公共选修课'},x=>x,1);
+ assert.equal(merged[0].teachers,'');assert.equal(merged[0].capacity,25);
+ assert.equal(merged[0].selection,4);assert.equal(merged[0].location,'东上院302');
+});

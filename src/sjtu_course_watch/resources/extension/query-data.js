@@ -1,9 +1,9 @@
 /* Pure, response-based school adapter. No browser actions or credentials here. */
 (() => {
   'use strict';
-  const error = message => Object.assign(new Error(message), {kind: 'dom'});
+  const error = (message,reason) => Object.assign(new Error(message), {kind:'dom',reason});
   const id = value => {
-    if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) throw error('查询返回了无法识别的课程或教学班编号。');
+    if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) throw error('查询返回了无法识别的课程或教学班编号。','invalid_id');
     return /^[a-f0-9]{32}$/i.test(value) ? value.toLowerCase() : value;
   };
   const integer = value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1000000 ? value
@@ -30,7 +30,8 @@
     return {courses, terminal: courses.length < size, next: start + size};
   }
   function mergeDetails(course, data, category, plainText, at, stateFor = () => 'unknown') {
-    if (!Array.isArray(data) || data.length !== course.rows.length) throw error('教学班详情数量与列表不一致，保留为未完成。');
+    if (!Array.isArray(data)) throw error('详情响应结构无法识别。','invalid_shape');
+    if (data.length !== course.rows.length) throw error('教学班详情数量与列表不一致，保留为未完成。','different_count');
     const details = new Map();
     for (const item of data) {
       if (!item || typeof item !== 'object') throw error('教学班详情格式无效。');
@@ -42,8 +43,10 @@
       campus: ['xqumc', '校区'], courseType: ['kcxzmc', '课程性质'], teachingLanguage: ['skfsmc', '授课语言'], notes: ['xkbz', '选课备注']};
     return course.rows.map(row => {
       const detail = details.get(row.jxb_id);
-      if (!detail || !['jsxx', 'sksj', 'jxdd', 'kkxymc', 'xqumc', 'kcxzmc', 'skfsmc', 'jxbrl'].every(k => typeof detail[k] === 'string' || typeof detail[k] === 'number')) throw error('教学班详情缺少必要字段或编号无法关联。');
-      const teacherText = String(detail.jsxx).split(';').filter(Boolean).map(t => {
+      if (!detail) throw error('详情教学班编号与列表不匹配。','missing_id');
+      if (!['jxbrl','jsxx','sksj','jxdd'].some(k=>typeof detail[k]==='string'||typeof detail[k]==='number'))
+        throw error('详情未包含可识别的容量或教学信息。','missing_fields');
+      const teacherText = String(detail.jsxx ?? '').split(';').filter(Boolean).map(t => {
         const pieces = t.split('/');
         if (pieces.length < 2) return plainText(t);
         return pieces.slice(1).map(plainText).filter(Boolean).join(' / ');

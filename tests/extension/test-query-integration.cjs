@@ -318,3 +318,17 @@ test('failed detail crossing a budget shares the refreshed page and drops the ol
  assert.ok(records.every(row=>row.displayState==='full'));
  assert.equal(h.requests.filter(r=>r.url.includes('PartDisplay')).length,2);
 });
+
+test('catalog preview is visible before details and never counted as a seat reading',async()=>{
+ const h=harness();
+ const result=await h.scan({mode:'catalog',catalogRunId:'live',previewCatalog:true});
+ assert.equal(result.value.catalog.complete,true);
+ const rows=h.messages.flatMap(m=>m.catalog?.courses||[]);
+ assert.equal(rows.length,2);
+ assert.equal(rows[0].id,rows[1].id);
+ assert.equal(rows[0].detailsComplete,false);
+ assert.equal(rows[0].displayState,'unknown');
+ assert.equal(rows[0].capacity,null);
+ assert.equal(rows[1].detailsComplete,true);
+ assert.equal(h.messages.flatMap(m=>m.observations||[]).length,0);
+});
