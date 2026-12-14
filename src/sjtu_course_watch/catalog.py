@@ -145,7 +145,12 @@ class Catalog:
         self.merge({"categories": value.get("categories", []), "courses": value.get("courses", []),
                     "completedCategoryIds": [c["id"] for c in value.get("categories", []) if c.get("complete") is True],
                     "complete": value.get("status") == "complete"}, value.get("updatedAt"))
-        if self.status != "complete":
+        # A confirmed new term/account can be persisted before its first read.
+        # Only restore that state for a genuinely blank directory. Interrupted
+        # reads and retained rounds still require a complete refresh.
+        if value.get("status") == "empty" and not self.courses and not self.categories:
+            self.status = "empty"
+        elif self.status != "complete":
             self.status = "partial"
 
     def merge(self, batch, now):

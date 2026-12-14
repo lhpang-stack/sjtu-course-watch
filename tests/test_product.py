@@ -37,6 +37,26 @@ class CatalogTests(unittest.TestCase):
         self.catalog = Catalog()
         self.catalog.context = CONTEXT
 
+    def test_new_scope_remains_unread_on_restart(self):
+        restored = Catalog()
+        restored.load(self.catalog.snapshot())
+        self.assertEqual(restored.status, "empty")
+        self.assertEqual(restored.context, CONTEXT)
+        self.assertFalse(restored.courses)
+        with self.assertRaises(ValueError):
+            restored.resolve({"categoryIds": [], "classIds": []})
+
+    def test_interrupted_or_populated_scope_cannot_appear_unread(self):
+        for status in ("partial", "syncing", "error"):
+            restored = Catalog()
+            restored.load({**self.catalog.snapshot(), "status": status})
+            self.assertEqual(restored.status, "partial")
+        self.catalog.merge(directory(), 1000)
+        restored = Catalog()
+        restored.load({**self.catalog.snapshot(), "status": "empty"})
+        self.assertEqual(restored.status, "partial")
+        self.assertEqual(len(restored.courses), 2)
+
     def test_failed_merge_preserves_nested_records_and_completion(self):
         self.catalog.merge(directory([row()], False), 1000)
         before = self.catalog.snapshot()
