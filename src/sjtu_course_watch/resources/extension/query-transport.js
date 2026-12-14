@@ -52,6 +52,8 @@
       if (/系统正在维护|系统维护中|系统暂不可用|服务暂不可用/.test(compact)) throw failure('network', '学校系统暂不可用，请稍后重新检查。');
       if (compact.includes('当前不属于选课阶段')) throw failure('outside_period', '当前不在选课阶段');
       if (kind === 'category') return raw;
+      if (kind === 'detail' && (data === '0' || data === 0))
+        throw failure('auth', '教学信息服务网拒绝了教学班查询，已停止读取。');
       if (data !== undefined) return data;
       throw failure('dom', '学校返回了非预期内容，未将其视为空结果。');
     } catch (e) {

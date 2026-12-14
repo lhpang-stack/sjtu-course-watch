@@ -45,6 +45,7 @@
     }
     const captcha = Array.from(document.querySelectorAll('input')).find(input => visible(input) && /验证码/.test((input.placeholder || '') + (input.getAttribute('aria-label') || '')));
     if (captcha) throw fail('auth', '网站要求验证码，请手动完成验证后继续监测。');
+    if (/非法访问|拒绝访问/.test(notices)) throw fail('auth', '教学信息服务网拒绝了本次查询，已停止读取。');
     if (/请勿频繁|操作过于频繁|访问过于频繁|请求过于频繁|toomanyrequests/i.test(loginText)) {
       throw fail('rate_limit', '网站提示查询过于频繁。请在监测页查看提示，程序会降低频率。');
     }
@@ -133,7 +134,31 @@
     if (operation) operation.uiPending = true;
     element.click();
   }
+  const nativePortal = chrome.runtime.id === 'native-desktop';
+  // In Qt, observe only the portal's own completed queries. A list refresh
+  // cannot acknowledge a detail click. Never retain URLs or request bodies.
+  const finishedQueries = new Map();
+  const paths = new Map([
+    ['/xsxk/zzxkyzb_cxZzxkYzbDisplay.html', 'category'],
+    ['/xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html', 'list'],
+    ['/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html', 'details'],
+  ]);
+  if (nativePortal && typeof PerformanceObserver !== 'undefined') {
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        const url = new URL(entry.name);
+        const kind = paths.get(url.pathname);
+        if (kind && url.origin === location.origin)
+          finishedQueries.set(kind, Math.max(finishedQueries.get(kind) ?? -1, entry.startTime));
+      }
+    }).observe({entryTypes: ['resource']});
+  }
   async function networkMark(operation, duration = 18000) {
+    if (nativePortal) {
+      if (typeof PerformanceObserver === 'undefined') throw fail('dom', '无法确认教学信息服务网查询进度。');
+      const step = operation.scanStatus.step;
+      return {kind: step === 'category' || step === 'details' ? step : 'list', at: performance.now()};
+    }
     const reply = await waitFor(operation, async () => {
       const answer = await runtimeRequest(operation, {type: 'watch_network_mark'});
       if (!answer?.ok) throw fail(answer?.kind || 'network', answer?.message || '无法确认监测页归属，请从控制台重新开始。');
@@ -142,6 +167,7 @@
     return reply.marker;
   }
   async function networkStatus(operation, marker) {
+    if (nativePortal) return {complete: finishedQueries.get(marker.kind) >= marker.at};
     const reply = await runtimeRequest(operation, {type: 'watch_network_status', marker});
     if (!reply?.ok) throw fail(reply?.kind || 'network', reply?.message || '无法确认本次查询请求已完成。');
     return reply;
@@ -181,7 +207,7 @@
       observer.observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'disabled', 'aria-disabled', 'readonly']});
       wakeups.add(check);
       timeout = setTimeout(check, Math.max(0, until - Date.now()));
-      poll = setInterval(check, 1000);
+      poll = setInterval(check, nativePortal ? 100 : 1000);
       check();
     });
   }
@@ -976,7 +1002,9 @@
     if (typeof prior === 'string' && prior.length <= 160 && ['session','catalog'].includes(message.config.mode))
       operation.previousRound = prior;
     activeOperation = operation;
-    (message.config.mode==='session'?checkSession(operation):scanResponses(operation, message.config))
+    const read = message.config.mode === 'session' ? checkSession(operation)
+      : nativePortal ? scanSelection(operation, message.config) : scanResponses(operation, message.config);
+    read
       .then(value => reply({ok: true, value}), async error => {
         const identity = error.kind==='outside_period' && message.config.mode==='session'
           ? await closedIdentity().catch(()=>null) : null;

@@ -1,6 +1,6 @@
 'use strict';
 
-// Legacy DOM scanner regression harness. Production now dispatches scanResponses.
+// Portal DOM scanner regression harness.
 // The actual reader runs in a Node VM. No browser, school requests, or real timers.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -80,6 +80,13 @@ function classDefinition(index, selection = 20) {
 }
 
 function makeHarness(options = {}) {
+  const runtimeId = options.native ? 'native-desktop' : 'deadline-test';
+  let observer;
+  function resource(path) {
+    if (options.native) observer({getEntries: () => [{
+      name: 'https://i.sjtu.edu.cn/xsxk/' + path + '.html', startTime: clock.now,
+    }]});
+  }
   const clock = new FakeClock();
   const calls = [], clicks = [], batches = [], events = [], observers = new Set();
   const pages = options.pages || [[classDefinition(1)], [classDefinition(2)]];
@@ -105,6 +112,7 @@ function makeHarness(options = {}) {
     click() {
       const kind = this === reset ? 'reset' : this === query ? 'query' : this === more ? 'more' : 'category';
       clicks.push({kind, at: clock.now});
+      if (kind === 'query' || kind === 'more') resource('zzxkyzb_cxZzxkYzbPartDisplay');
       const applyDefault = () => {
         if (kind === 'category') { activeId = this.id; rows = []; nextPage = 0; }
         if (kind === 'query') { rows = (categoryPages()[0] || []).map(makeRow); nextPage = 1; }
@@ -161,6 +169,7 @@ function makeHarness(options = {}) {
     let expandedRows = panelContents;
     link.click = () => {
       clicks.push({kind: 'details', at: clock.now});
+      resource('zzxkyzbjk_cxJxbWithKchZzxkYzb');
       if (expanded) {
         expanded = false;
         detailBody.style.display = 'none';
@@ -247,7 +256,7 @@ function makeHarness(options = {}) {
     },
     notify,
     dispatch(message) {
-      return tracked(new Promise(resolve => listener(message, {id: 'deadline-test'}, resolve)));
+      return tracked(new Promise(resolve => listener(message, {id: runtimeId}, resolve)));
     },
     scan(id = 'scan-test', config = {}, deadlineMs = 20_000) {
       return this.dispatch({type: 'watch_scan', role: 'selection', opId: id, deadlineAt: clock.now + deadlineMs,
@@ -257,12 +266,14 @@ function makeHarness(options = {}) {
     clickCount(kind) { return clicks.filter(click => click.kind === kind).length; },
   };
   const context = vm.createContext({
-    document, location: {hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
+    URL, performance: {now: () => clock.now},
+    PerformanceObserver: class {constructor(fn) {observer=fn;} observe() {}},
+    document, location: {origin:'https://i.sjtu.edu.cn', hostname: 'i.sjtu.edu.cn', pathname: '/xsxk/zzxkyzb_cxZzxkYzbIndex.html'},
     Date: clock.Date, TextEncoder, Uint8Array, crypto: {subtle: {digest: async () => new Uint8Array(32).buffer}}, getComputedStyle: element => element.style, HTMLInputElement: Input,
     Event: class { constructor(type) { this.type = type; } }, MutationObserver: Observer,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval, queueMicrotask,
-    chrome: {runtime: {id: 'deadline-test', onMessage: {addListener(callback) { listener = callback; }},
+    chrome: {runtime: {id: runtimeId, onMessage: {addListener(callback) { listener = callback; }},
       sendMessage(message) {
         calls.push({message, at: clock.now});
         try { return Promise.resolve(sendHandler ? sendHandler(message, harness, defaultSend) : defaultSend(message)); }
@@ -271,7 +282,7 @@ function makeHarness(options = {}) {
     }},
   });
   const source = fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension', 'reader.js'), 'utf8')
-    .replace('scanResponses(operation, message.config)', 'scanSelection(operation, message.config)')
+    .replace('scanResponses(operation, message.config)', options.native ? 'unexpectedDirectRequest()' : 'scanSelection(operation, message.config)')
     .replace('  chrome.runtime.onMessage.addListener',
       '  globalThis.testHooks = {scanSelection, waitFor, startCategory, runtimeRequest: typeof runtimeRequest === "function" ? runtimeRequest : null};\n  chrome.runtime.onMessage.addListener');
   vm.runInContext(source, context, {filename: 'reader.js'});
@@ -633,6 +644,16 @@ test('A new catalog run refreshes the list instead of borrowing an earlier compl
   await harness.clock.flush();
   assert.equal(second.value.value.catalog.complete, true);
   assert.equal(harness.clickCount('query'), 2);
+});
+
+test('Desktop reads multiple portal pages without direct requests or extension network messages', async () => {
+  const h = makeHarness({native:true, pages:[[classDefinition(1)], [classDefinition(2)]]});
+  const result = h.scan('desktop', {mode:'catalog', catalogRunId:'desktop'});
+  await h.clock.flush();
+  assert.equal(result.value.value.catalog.complete, true);
+  assert.equal(h.batches.flatMap(batch => batch.catalog.courses).length, 2);
+  assert.equal(h.clickCount('more'), 1);
+  assert.ok(!h.calls.some(({message}) => message.type.startsWith('watch_network')));
 });
 
 test('Catalog accepts an opaque class ID replacing its provisional hash after expansion', async () => {

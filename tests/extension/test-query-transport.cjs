@@ -53,3 +53,8 @@ test('school retries accept delta seconds and HTTP dates without returning heade
   }
  }
 });
+
+test('portal detail denial stops the scan even on HTTP success',async()=>{
+ for(const body of ['"0"','0'])
+   await assert.rejects(request('detail',{}, {fetcher:reply(200,body)}),e=>e.kind==='auth');
+});
