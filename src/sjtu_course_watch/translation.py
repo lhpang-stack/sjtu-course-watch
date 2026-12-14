@@ -81,7 +81,7 @@ class OfflineTranslator:
                          ("weeks ") + weeks]
                 if parity:
                     parts.append(({"单": "odd", "双": "even"})[parity])
-                return " · ".join(parts)
+                return "  ".join(parts)
             source = re.sub(r"星期([一二三四五六日天])第([\d,-]+)节\{([\d,-]+)周(?:[（(]([单双])[）)])?\}", schedule, source)
         # Preserve course identifiers exactly; translate only surrounding prose.
         pieces = CODE.split(source)

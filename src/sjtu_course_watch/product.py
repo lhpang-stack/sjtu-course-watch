@@ -565,7 +565,7 @@ class ProductController(Controller):
         self._cancel_pending("availability", "complete")
         self.activity = "alert"
         first = courses[0]
-        message = f"{first['name']} · {first['teachers'] or '教师待定'} · {first['schedule'] or '时间待定'}，当前 {first['selection']}/{first['capacity']}。"
+        message = f"{first['name']}  {first['teachers'] or '教师待定'}  {first['schedule'] or '时间待定'}，当前 {first['selection']}/{first['capacity']}。"
         if len(courses) > 1:
             message += f" 同批共 {len(courses)} 个目标教学班未满。"
         event = {"id": secrets.token_hex(16), "courses": courses}
@@ -860,7 +860,7 @@ class ProductController(Controller):
                 labels = {"complete": "查询完成", "partial": "分批查询完成", "failed": "查询失败", "cancelled": "查询已取消"}
                 self._event({"kind": "monitor_cycle", "cycleId": self.last_cycle["id"],
                              "title": "部分教学班未确认" if reason == "unconfirmed" else labels.get(outcome, "查询结束"),
-                             "message": f'{self.last_cycle["uniqueTargets"]} 个教学班 · {round(self.last_cycle["durationSeconds"])} 秒',
+                             "message": f'{self.last_cycle["uniqueTargets"]} 个教学班  {round(self.last_cycle["durationSeconds"])} 秒',
                              "outcome": outcome})
 
     def _reading_summary(self, row):

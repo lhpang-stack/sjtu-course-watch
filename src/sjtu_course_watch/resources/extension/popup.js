@@ -8,7 +8,7 @@ async function send(message) {
 async function refresh() {
   try {
     const {status} = await send({type: 'popup_status'});
-    $('status').textContent = status.connected ? (status.busy ? '已连接 · 正在查询' : '已连接本机程序') : (status.paired ? '等待本机程序连接' : '尚未配对');
+    $('status').textContent = status.connected ? (status.busy ? '已连接  正在查询' : '已连接本机程序') : (status.paired ? '等待本机程序连接' : '尚未配对');
     $('status').className = 'status ' + (status.connected ? 'ok' : '');
     $('detail').textContent = status.lastError || (status.lastSampleAt ? '上次读取：' + new Date(status.lastSampleAt * 1000).toLocaleTimeString('zh-CN') : '配对后，请在控制台读取个人课程目录。');
     $('selection').disabled = !status.tabs?.selection;

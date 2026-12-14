@@ -193,3 +193,100 @@ dialog::backdrop{background:#061d2d88;backdrop-filter:blur(5px)}
 @keyframes syncPulse{to{opacity:.3}}
 @media(prefers-reduced-motion:reduce){#catalogNotice.syncLive::before{animation:none}}
 .refreshChoice[hidden]{display:none}
+
+/* Light desktop workspace */
+:root{color-scheme:light;--text:#19332f;--muted:#526965;--accent:#00665b;--accent-soft:#e2f3ed;--accent-line:#a8d3c5;--line:#dce6e0;--soft:#f6f9f6;--bg:#f5f7f3;--shadow:0 3px 8px #173d3004,0 12px 32px #173d3005}
+body:not(.darkTheme){background:linear-gradient(162deg,#eaf3ee,transparent 41%) fixed,var(--bg)}
+main{padding:clamp(20px,2.7vw,44px);max-width:1540px}
+header{margin-bottom:20px}h1{font-size:clamp(26px,2.4vw,36px)}h2{font-size:19px}
+.sidebar{padding:26px 16px 18px;background:#fffefa}
+.brandRow{margin:2px 0 25px 6px;padding-right:32px}.brand{font-size:17px;gap:6px}
+.sidebarTools{position:absolute;top:23px;right:10px;margin:0}
+.sidebarTools .selectOptions{left:auto;right:0}
+.themeToggle{background:transparent;border:0;color:var(--accent)}
+.profileCard{border:1px solid #cfe2d8;border-radius:14px;padding:16px 18px;gap:15px;background:linear-gradient(130deg,#edf7f1,#e8f1e9);box-shadow:none}
+.profileCard:after{opacity:.75;background:repeating-radial-gradient(ellipse at 135% 124%,transparent 0 9px,#13786718 9.4px 10px)}
+.profileCard span{font-size:12px;color:#506f62}.profileCard strong{font-size:16px;color:#143e35}
+.workflow a{padding:12px 14px;border-radius:10px;color:#39554e;transition:background .18s,color .18s}
+.workflow a.active{background:#e3f2eb;color:#085d50;box-shadow:none}
+.workflow a.active:after{content:"";width:6px;height:6px;margin-left:auto;border-radius:50%;background:var(--accent)}
+#stepCatalog{--glyph:url(nav-desk.svg)}#stepRecords{--glyph:url(mark-1.svg)}#stepConnect{--glyph:url(mark-2.svg)}
+#selectionLink,#browseLibrary,#syncCatalog,.processPanel #schoolAction{background:#d9eee6;color:#09594f;border-color:#aed6c9}
+#selectionLink:before,#syncCatalog:before,.processPanel #schoolAction:before,#browseLibrary:before{content:"";display:inline-block;vertical-align:-3px;width:17px;height:17px;background:currentColor;mask:url(nav-school.svg) center/contain no-repeat;margin-right:8px}
+#syncCatalog:before{mask-image:url(nav-refresh.svg)}#browseLibrary:before{mask-image:url(nav-desk.svg)}
+.schoolShortcuts{gap:6px}.schoolShortcuts .buttonLink,#quit{font-size:14px}
+#quit,.schoolShortcuts .buttonLink:not(#selectionLink){background:transparent;color:var(--muted);border-color:transparent}
+#quit:hover{background:var(--red-soft);color:var(--red)}
+#start:enabled,#checkSession:enabled,#checkSession:enabled:hover{background:#d1ebdf;color:#0a5144;border-color:#a6d2bd}
+.processPanel{border-radius:16px;gap:18px;min-height:92px;padding:20px 24px}
+.processPanel strong{font-size:18px}
+#processPanel:not([data-state=error]):not([data-state=watching]){color:#134d43;border-color:#bddcd0;background:linear-gradient(105deg,#e2f4ec 0%,#f3f8ef 100%)}
+.processIcon{width:40px;height:40px;flex-basis:40px;color:inherit;background:#ffffffa6;border:1px solid #a4cfc1}
+.processIcon svg{width:25px;height:25px}
+:is(.isChecking,.isReading) .processIcon svg{display:none}
+:is(.isChecking,.isReading) .processIcon{position:relative}
+:is(.isChecking,.isReading) .processIcon:after{content:"";position:absolute;inset:5px;border:2px solid #c7e1d9;border-top-color:#086357;border-right-color:#086357;border-radius:50%;animation:orbit .94s linear infinite}
+:is(.isChecking,.isReading) .processIcon:before{content:"";width:7px;height:7px;background:#087465;border-radius:50%}
+#readFraction{margin-left:auto;white-space:nowrap;font-size:clamp(20px,2.5vw,30px);font-variant-numeric:tabular-nums}
+#processPanel.isReading:after{content:"";position:absolute;bottom:0;left:0;height:4px;width:var(--progress);background:linear-gradient(90deg,#007567,#58b09c);transition:width .32s ease}
+#processPanel.isReading:has(#readFraction[hidden]):after{width:34%;animation:travel 1.6s linear infinite}
+#processDetail{font-size:14px;color:inherit;margin-top:3px}
+body:not(.libraryView) #catalogSection,.libraryView #page-monitor>:not(#catalogSection){display:none}
+.catalogFooter{display:flex;align-items:center;justify-content:space-between;margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.libraryView #catalogSection{margin-top:0}.libraryView .sectionHeading h2{display:none}
+.libraryView .catalogActions,.libraryView .catalogActions button{font-size:14px}
+#page-monitor .monitorPreferences{background:#fffefa}
+#page-monitor .card,.overview>div{border-radius:16px}
+.overview{gap:16px}.overview strong{font-size:29px}
+.queueCard .emptyState{padding:28px 8px;color:#45645c;background:#f8faf7;border:1px dashed #ccddd4}
+.courseCard.selected{box-shadow:inset 3px 0 #137663}
+button:active:enabled,.buttonLink:active,.workflow a:active{transform:scale(.976)}
+button,.buttonLink{transition:transform .14s,box-shadow .2s,background-color .2s,border-color .2s}
+button:enabled:hover,.buttonLink:hover{box-shadow:0 4px 12px #17584c12;border-color:#93c6b4}
+.pageView:not([hidden]),dialog[open],.selectOptions:not([hidden]),.alert:not([hidden]){animation:arrive .24s ease-out}
+.courseCard.selected .courseName,.queueRow{animation:arrive .18s ease-out}
+@keyframes arrive{from{opacity:.2;transform:translateY(5px)}to{opacity:1;transform:none}}
+@keyframes orbit{to{transform:rotate(1turn)}}
+@keyframes travel{from{transform:translateX(-105%)}to{transform:translateX(300%)}}
+@media(max-width:950px){.brand:before{display:none}.brandRow{margin-bottom:20px}.brand{font-size:16px}.sidebar{padding:18px 12px}.sidebarTools{top:12px}.processPanel{padding:16px;gap:12px}}
+@media(max-width:720px){.sidebar{padding:12px 18px}.brandRow{margin-bottom:10px}.profileCard{display:flex;justify-content:space-between;padding:9px 14px;margin-bottom:10px;gap:5px}.profileCard strong{font-size:14px}.workflow{grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}.workflow a{padding:9px 4px;font-size:13px;justify-content:center}.workflow a.active:after{display:none}.schoolShortcuts{display:flex;flex-wrap:wrap;gap:4px;padding-top:8px}.schoolShortcuts .buttonLink,#quit{padding:5px 9px;min-height:32px;font-size:13px}#quit{position:absolute;right:15px;bottom:12px;margin:0}.appShell .sidebar{position:relative}.overview{gap:8px}.overview strong{font-size:20px}.overview>div{padding:12px}.processPanel strong{font-size:16px}}
+@media(max-width:520px){.workflow a:before{display:none}#quit{position:static}.profileCard{flex-wrap:wrap}.workflow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+
+#actionStatus:not([hidden]):not(:empty){position:fixed;bottom:26px;right:26px;z-index:50;margin:0;max-width:min(440px,85vw);display:flex;align-items:center;gap:10px;background:#f3fcf6;color:#104f41;border:1px solid #aad5bf;box-shadow:0 12px 35px #193e3220;pointer-events:none;font-size:15px}
+#actionStatus:not(:empty):before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px #1b816511}
+#actionStatus.failed:not([hidden]):not(:empty){color:#8f322b;background:#fff8f4;border-color:#ebc6bb}
+#actionStatus:empty,#processDetail:empty{display:none}
+#processPanel.isReading{background:radial-gradient(ellipse at 50% 155%,transparent 0 37%,#417e6d10 37.5%,transparent 38%),linear-gradient(120deg,#def3e9,#f7fbf2)!important}
+#processPanel.isReading:before{content:"";position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(ellipse 60% 150% at 72% 210%,transparent 0 13px,#116d5913 14px,transparent 15px);mask-image:linear-gradient(90deg,transparent 24%,#000 65%,transparent 91%)}
+.processIcon svg{animation:arrive .22s ease-out}
+.libraryView .catalogFooter{position:sticky;bottom:0;background:#fffffff2;backdrop-filter:blur(12px);padding:12px 0;z-index:3}
+.libraryView .catalogFooter strong{color:var(--accent)}
+#processPanel[data-state=error] .processIcon{border-color:currentColor}
+#processPanel.isChecking:before{display:none}
+#processPanel.isReading .processIcon:after{animation-duration:1.2s}
+#processPanel.isReading #processDetail{font-variant-numeric:tabular-nums}
+#selectionLink:hover,#browseLibrary:hover,#syncCatalog:hover:enabled{background:#cde8db}
+
+.courses>.emptyState,#courses>.emptyState{grid-column:1/-1}
+.libraryView .catalogWorkspace:has(#categories[hidden]) .categoryPane{display:none}
+.libraryView .categoryPane:has(#categories[hidden]){display:none}
+body.libraryView #page-monitor .catalogFooter{display:flex}
+body.libraryView #page-monitor .catalogFooter>strong{font-size:16px}
+
+body.noIdentity .profileCard{display:none}
+body.libraryView #actionStatus:not(:empty){bottom:98px}
+body.libraryView .courseCard{border-radius:14px;position:relative}
+.courseName{font-size:16px;line-height:1.55}
+.courseMain{padding:17px 18px 10px}
+.teacherTime{font-size:14px;gap:5px}
+.teacherTime span{display:flex;gap:9px;align-items:flex-start}
+.teacherTime svg{flex:none;margin-top:4px;color:var(--accent)}
+.courseMain[aria-disabled=false]:after{content:"";width:16px;height:16px;margin-top:3px;border-radius:5px;flex:none;background:white;border:1px solid #91ad9f}
+.courseMain[aria-pressed=true]:after{content:"✓";background:#c7eddf;color:#094a3e;border-color:#60a491;font-size:14px;text-align:center;line-height:16px}
+.courseCard>.courseDetailsButton{font-size:14px;border-color:transparent;margin:0 0 8px 12px;padding:4px 6px;min-height:30px;background:transparent}
+.courseCard>.courseDetailsButton:after{content:"  ›";font-size:16px}
+.courseCard>.courseDetailsButton:hover{background:var(--accent-soft)}
+.courseCard:has(.courseMain[aria-disabled=false]):hover{border-color:#8bc5ad;box-shadow:0 5px 14px #0a49310a}
+.courseCard:has(.courseMain[aria-disabled=false]):active{transform:scale(.995)}
+@media(max-width:720px){.brandRow{padding-right:40px}.schoolShortcuts{padding-right:74px}}

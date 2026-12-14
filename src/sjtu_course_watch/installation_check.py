@@ -10,11 +10,11 @@ from .startup_ui import read_locale
 
 
 _LABELS = {
-    "zh-CN": ("SJTU选课助手 · 本机自检", "内置浏览器、本机连接和离线翻译检查通过。未连接学校，也未测试铃声。",
+    "zh-CN": ("SJTU选课助手  本机自检", "内置浏览器、本机连接和离线翻译检查通过。未连接学校，也未测试铃声。",
               "本机自检未通过。请确认程序文件完整，再重新运行自检。"),
-    "zh-TW": ("SJTU選課助手 · 本機自檢", "內建瀏覽器、本機連線和離線翻譯檢查通過。未連線至學校，也未測試鈴聲。",
+    "zh-TW": ("SJTU選課助手  本機自檢", "內建瀏覽器、本機連線和離線翻譯檢查通過。未連線至學校，也未測試鈴聲。",
               "本機自檢未通過。請確認程式檔案完整，再重新執行自檢。"),
-    "en": ("SJTU Course Watch · Offline check", "The embedded browser, local connection and offline translation passed. School access and audio were not tested.",
+    "en": ("SJTU Course Watch  Offline check", "The embedded browser, local connection and offline translation passed. School access and audio were not tested.",
            "Offline check failed. Check that the application files are complete and try again."),
 }
 

@@ -82,6 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
         for lang in ('zh-CN','zh-TW','en'):
             js("SJTUI18n.change('"+lang+"')")
             search('DEMO')
+            js("location.hash='#monitor'")
+            pump(.2)
             js("document.querySelector('.queueRow').scrollIntoView({block:'center'})")
             for width in (1280, 1024, 915, 680):
                 window.resize(width,800)
@@ -89,7 +91,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert js("document.documentElement.scrollWidth <= innerWidth"), (lang,width)
                 assert js("['.queueCard','.monitorQueue','.queueRow'].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})"), (lang,width)
                 assert js("['.queueDetails','.queueRemove'].every(s=>{const r=document.querySelector(s).getBoundingClientRect();return r.width>0&&r.right<=document.querySelector('.queueCard').getBoundingClientRect().right})"), (lang,width)
+                js("location.hash='#catalog'")
+                pump(.15)
+                assert js("document.getElementById('filter').getClientRects().length>0")
                 assert js("Array.from(document.querySelectorAll('#searchTools button,#topPages button')).every(e=>e.scrollWidth<=e.clientWidth+2)"), (lang,width)
+                js("location.hash='#monitor'")
+                pump(.15)
         assert not controller.running and window.school.url().isEmpty()
         print("PASS 120 synthetic classes, shortcut events, paging, combined search, selected-only, reset and 12 layouts")
     finally:

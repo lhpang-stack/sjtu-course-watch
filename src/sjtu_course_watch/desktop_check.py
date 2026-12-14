@@ -62,10 +62,10 @@ def run_check(output):
                     check("dashboard cannot access school native channel", isinstance(value, list) and value[1] == "undefined")
                     def shell_checked():
                         check("native tabs follow English interface", window.tabs.tabText(1) == "School enrollment")
-                        check("native chrome follows dark theme", window.chrome_state == ["en", True])
+                        check("native chrome uses light background", window.chrome_state == ["en", False])
                         ui_done.set()
                     window.dashboard.page().runJavaScript(
-                        "SJTUI18n.change('en');document.body.classList.add('darkTheme')")
+                        "SJTUI18n.change('en')")
                     QTimer.singleShot(1500, shell_checked)
                 window.dashboard.page().runJavaScript("JSON.stringify([document.getElementById('pageTitle')?.textContent,typeof qt])", inspected)
             window.dashboard.loadFinished.connect(loaded)

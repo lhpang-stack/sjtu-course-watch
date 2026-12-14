@@ -115,7 +115,7 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
   control.closest = () => ({getAttribute:()=> 'loadJxbxxZzxk(this)'});
   operation.scanStatus = {category:'合成类别',step:'details'};
   const assertClickReason = (element, reason) => assert.throws(() => safeClick(element,'details',operation),
-    error => error.kind === 'dom' && error.message.includes('合成类别 · 展开详情控件') && error.message.includes(reason));
+    error => error.kind === 'dom' && error.message.includes('合成类别  展开详情控件') && error.message.includes(reason));
   assertClickReason(null,'不存在');
   control.isConnected = false; assertClickReason(control,'已脱离当前页面'); control.isConnected = true;
   control.style.display = 'none'; assertClickReason(control,'当前不可见'); control.style.display = 'block';

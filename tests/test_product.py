@@ -243,7 +243,7 @@ class ProductTests(unittest.TestCase):
         cycles = [e for e in self.controller.events if e.get("kind") == "monitor_cycle"]
         self.assertEqual(len(cycles), 1)
         self.assertEqual(cycles[0]["title"], "查询完成")
-        self.assertEqual(cycles[0]["message"], "1 个教学班 · 7 秒")
+        self.assertEqual(cycles[0]["message"], "1 个教学班  7 秒")
         self.controller.receive_result(self.peer, message)
         self.assertEqual(len([e for e in self.controller.events if e.get("kind") == "monitor_cycle"]), 1)
 

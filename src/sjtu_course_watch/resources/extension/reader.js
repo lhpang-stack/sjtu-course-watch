@@ -119,7 +119,7 @@
     checkPage(operation);
     const action = {query: '查询', reset: '重置条件', category: '切换类别', more: '加载更多', details: '展开详情'}[intent] || '未知操作';
     const category = operation?.scanStatus?.category;
-    const prefix = `${category ? category + ' · ' : ''}${action}控件`;
+    const prefix = `${category ? category + '  ' : ''}${action}控件`;
     const reason = !element ? '不存在' : !element.isConnected ? '已脱离当前页面' : !visible(element) ? '当前不可见'
       : element.disabled ? '已被页面禁用' : element.getAttribute('aria-disabled') === 'true' ? '被页面标为不可操作' : null;
     if (reason) throw fail('dom', `${prefix}${reason}，本次未点击。`);
@@ -506,7 +506,7 @@
     return matches[0] || null;
   }
   function detailDiagnostic(category, key, title, originalPanel) {
-    const prefix = `${category.label.slice(0, 40)} · 课程“${title.slice(0, 60)}”详情未就绪`;
+    const prefix = `${category.label.slice(0, 40)}  课程“${title.slice(0, 60)}”详情未就绪`;
     let panel;
     try { panel = currentPanel(category, key, true); }
     catch (error) { return `${prefix}：${error.message}`; }

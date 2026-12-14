@@ -138,7 +138,20 @@ def check_tabs(window, controller):
         expected = SELECTION_URL if selector == "#selectionLink" else PORTAL_URL
         assert expected in offline.urls, offline.urls
         assert window.close_tab_action.isVisible()
-        assert window.reload_action.isEnabled() and not window.check_action.isEnabled()
+        if selector == "#selectionLink":
+            assert window.verify_action.isVisible() and not window.reload_action.isVisible()
+            with patch.object(manual, "setUrl") as navigate:
+                window.open_official(SELECTION_URL)
+                assert window.tabs.currentWidget() is manual and window.tabs.count() == 3
+                navigate.assert_not_called()
+                window.verify_action.trigger()
+                navigate.assert_called_once_with(QUrl(SELECTION_URL))
+                controller.school_retry_at = controller.monotonic() + 30
+                window.verify_official()
+                assert navigate.call_count == 1
+                controller.school_retry_at = controller.monotonic()
+        else:
+            assert window.reload_action.isEnabled() and not window.check_action.isEnabled()
         assert manual.page().profile() == window.school_profile
         assert manual.page().webChannel() is None and manual.page().scripts().count() == 0
         assert window.school.url().toString() == SELECTION_URL

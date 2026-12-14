@@ -143,7 +143,7 @@ class DashboardPage(QWebEnginePage):
         # dashboard storage, POST bodies, arbitrary URLs or redirect tokens.
         url = request.requestedUrl().toString()
         if url in (SELECTION_URL, PORTAL_URL):
-            self.host.extra_school_view(manual=True).setUrl(QUrl(url))
+            self.host.open_official(url)
 
 
 EXIT_LABELS = {
@@ -228,9 +228,9 @@ class DesktopWindow(QMainWindow):
         # One stable navigation row. The portal changes the tools, never the page height.
         strip = QWidget(self)
         strip.setObjectName("workspace")
-        strip.setFixedHeight(56)
+        strip.setFixedHeight(60)
         layout = QHBoxLayout(strip)
-        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setContentsMargins(16, 0, 16, 0)
         layout.setSpacing(10)
         self.navigation = QTabBar(strip)
         self.navigation.setExpanding(False)
@@ -240,13 +240,14 @@ class DesktopWindow(QMainWindow):
         self.navigation.setElideMode(Qt.TextElideMode.ElideRight)
         self.navigation.setIconSize(QSize(18,18))
         self.navigation.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        self.navigation.currentChanged.connect(self.tabs.setCurrentIndex)
+        self.navigation.currentChanged.connect(self.select_workspace)
         self.tabs.currentChanged.connect(self.navigation.setCurrentIndex)
         layout.addWidget(self.navigation)
         layout.addStretch(1)
-        self.portal_status = QPushButton(strip)
+        self.portal_status = QLabel(strip)
         self.portal_status.setObjectName("portalStatus")
-        self.portal_status.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.portal_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.portal_status.setFixedHeight(34)
         layout.addWidget(self.portal_status)
         self.school_toolbar = QToolBar(strip)
         self.school_toolbar.setMovable(False)
@@ -263,11 +264,15 @@ class DesktopWindow(QMainWindow):
         self.origin_label.setMargin(0)
         self.origin_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.origin_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        self.origin_label.setMinimumWidth(108)
+        self.origin_label.setMinimumWidth(96)
         self.school_toolbar.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.origin_action = self.school_toolbar.insertWidget(self.back_action, self.origin_label)
         self.check_action = self.school_toolbar.addAction("检查选课状态")
         self.check_action.triggered.connect(self.check_from_school)
+        self.verify_action = self.school_toolbar.addAction("核对已选")
+        self.verify_action.setVisible(False)
+        self.verify_action.triggered.connect(self.verify_official)
+        self.school_toolbar.widgetForAction(self.verify_action).setObjectName("verifyOfficial")
         self.close_tab_action = self.school_toolbar.addAction("关闭此页")
         self.close_tab_action.triggered.connect(lambda: self.close_school_tab(self.tabs.currentWidget()))
         self.back_action.triggered.connect(self.school_back)
@@ -335,6 +340,7 @@ class DesktopWindow(QMainWindow):
         self.school = QWebEngineView(self)
         self.school.setPage(SchoolPage(self.school_profile, self))
         self.school.urlChanged.connect(self.show_school_origin)
+        self.track_school_load(self.school)
         self.school.loadStarted.connect(self.school_navigating)
         self.school.page().loadingChanged.connect(self.school_loading)
         self.school.page().renderProcessTerminated.connect(self.school_crashed)
@@ -342,7 +348,6 @@ class DesktopWindow(QMainWindow):
         for index in (0,1):
             self.navigation.addTab(self.tabs.tabText(index))
         self.decorate_navigation(False)
-        self.portal_status.clicked.connect(self.switch_workspace)
         self.reader_channel = ReaderChannel(self)
         self.channel = QWebChannel(self.school.page())
         self.channel.registerObject("reader", self.reader_channel)
@@ -422,6 +427,53 @@ class DesktopWindow(QMainWindow):
         if self.ui_timer.isActive():
             self.dashboard.setUrl(self.dashboard_url)
 
+    def track_school_load(self, view):
+        def progress(percent):
+            if view is self.tabs.currentWidget() and percent < 100:
+                self.origin_label.setText(f"{view.url().host()}   {percent}%")
+
+        def finished(ok):
+            if view is not self.tabs.currentWidget():
+                return
+            self.show_school_origin()
+            if not ok:
+                self.origin_label.setText({"zh-CN":"加载失败", "zh-TW":"載入失敗", "en":"Load failed"}[self.locale])
+
+        view.loadProgress.connect(progress)
+        view.loadFinished.connect(finished)
+
+    def select_workspace(self, index):
+        # Never turn the document being read into a manual form mid-query.
+        if (index == 1 and self.tabs.currentIndex() != index
+                and self.controller.activity in {"catalog", "monitor"}):
+            self.open_official(SELECTION_URL)
+            return
+        self.tabs.setCurrentIndex(index)
+
+    def open_official(self, url):
+        if url not in (SELECTION_URL, PORTAL_URL):
+            return
+        # Switching to an existing form preserves unfinished user actions.
+        for view in self.extra_views:
+            if not getattr(view.page(), "manual", False):
+                continue
+            current = view.url().toString()
+            if current == url or (url == SELECTION_URL and is_selection_url(current)):
+                self.tabs.setCurrentWidget(view)
+                return
+        view = self.extra_school_view(manual=True)
+        view.setUrl(QUrl(url))
+
+    def verify_official(self):
+        # Fresh GET of the official page, never replay a form POST or infer
+        # enrollment from the local timetable, availability, or a click.
+        view = self.tabs.currentWidget()
+        if (view not in self.extra_views or not getattr(view.page(), "manual", False) or view.page().isLoading()
+                or not is_selection_url(view.url().toString())
+                or self.controller.school_retry_at > self.controller.monotonic()):
+            return
+        view.setUrl(QUrl(SELECTION_URL))
+
     def open_empty_school(self, index):
         if self.tabs.widget(index) is self.school and self.school.url().isEmpty() and not self.active:
             self.check_from_school()
@@ -462,15 +514,14 @@ class DesktopWindow(QMainWindow):
         self.back_action.setEnabled(can_navigate and view.history().canGoBack())
         self.reload_action.setEnabled(can_navigate and not waiting_selection)
         self.check_action.setEnabled(checking_allowed and not view.page().isLoading())
+        manual_selection = view in self.extra_views and getattr(view.page(), "manual", False) and is_selection_url(view.url().toString())
+        self.verify_action.setText({"zh-CN":"核对已选","zh-TW":"核對已選","en":"Review enrollment"}[self.locale])
+        self.verify_action.setToolTip({"zh-CN":"重新打开学校选课页，核对已选课程","zh-TW":"重新開啟學校選課頁，核對已選課程","en":"Reopen the official page to check your enrolled courses"}[self.locale])
+        self.verify_action.setVisible(manual_selection)
+        self.verify_action.setEnabled(not remaining and not view.page().isLoading())
+        self.reload_action.setVisible(not manual_selection)
+        self.check_action.setVisible(not manual_selection)
         self.close_tab_action.setVisible(view in self.extra_views)
-
-    def switch_workspace(self):
-        if self.tabs.currentWidget() is not self.dashboard:
-            self.tabs.setCurrentWidget(self.dashboard)
-        elif self.controller.session["status"] == "awaiting_login" or self.school.url().isEmpty():
-            self.dashboard.page().runJavaScript("document.getElementById('schoolAction')?.click()")
-        else:
-            self.tabs.setCurrentWidget(self.school)
 
     def sync_shell(self):
         self.refresh_workspace_title()
@@ -485,7 +536,7 @@ class DesktopWindow(QMainWindow):
             "outside_period": ("选课未开放", "選課未開放", "Enrollment closed"),
             "checking": ("正在检查", "正在檢查", "Checking…"),
         }
-        caption = labels.get(state, ("学校连接", "學校連接", "School connection"))
+        caption = labels.get(state, ("未连接", "未連線", "Disconnected"))
         if self.tabs.currentWidget() is not self.dashboard:
             caption = ("返回助手", "返回助手", "Back to assistant")
         title = caption[{"zh-CN":0,"zh-TW":1,"en":2}[self.locale]]
@@ -546,6 +597,8 @@ class DesktopWindow(QMainWindow):
                 page = self.tabs.widget(index).page()
                 self.tabs.setTabText(index, portal if getattr(page, "manual", False) else labels[min(index, 2)])
                 self.navigation.setTabText(index, self.tabs.tabText(index))
+                if getattr(page, 'manual', False):
+                    self.set_manual_label(self.tabs.widget(index))
             self.decorate_navigation(dark)
             toolbar_labels = {"zh-CN": ["返回", "刷新学校页面"], "zh-TW": ["返回", "重新整理學校頁面"],
                 "en": ["Back", "Reload school page"]}[locale]
@@ -564,15 +617,18 @@ class DesktopWindow(QMainWindow):
                                margin:0 3px;border:1px solid transparent;border-radius:9px;}}
                 QTabBar::tab:hover {{background:{tint};color:{text};}}
                 QTabBar::tab:selected {{background:{tint};color:{accent};border-color:{border};font-weight:bold;}}
-                QPushButton#portalStatus {{color:{accent};background:{tint};border:0;padding:7px 12px;border-radius:15px;}}
-                QPushButton#portalStatus:hover {{border:1px solid {accent};}}
+                QLabel#portalStatus {{color:{accent};background:{tint};border:0;padding:2px 12px;border-radius:16px;}}
+
                 QToolBar {{background:{surface};border:0;padding:0;spacing:5px;}}
                 QToolButton {{color:{text};border:0;padding:6px;border-radius:7px;}}
                 QToolButton:hover {{background:{tint};}}
                 QToolButton:disabled {{color:{muted};}}
                 QToolButton#checkPortal {{padding:8px 12px;background:{tint};color:{muted};border-radius:8px;}}
-                QToolButton#checkPortal:enabled {{background:#096b5e;color:white;}}
-                QToolButton#checkPortal:hover:enabled {{background:#075347;}}
+                QToolButton#checkPortal:enabled {{background:{tint};color:{accent};border:1px solid {border};}}
+                QToolButton#checkPortal:hover:enabled {{background:#cce6db;}}
+                QToolButton#verifyOfficial {{background:{tint};color:{accent};padding:8px 14px;border-radius:10px;border:1px solid {border};}}
+                QToolButton#verifyOfficial:hover {{background:#cce6db;}}
+                QTabBar::tab:selected {{padding:9px 15px;}}
                 QStatusBar {{background:{tint};color:{accent};padding:4px 12px;border-top:1px solid {border};}}
                 QLabel {{color:{muted};}}
                 QLabel#origin {{color:{muted};border-right:1px solid {border};padding:1px 16px 1px 0;font-size:14px;}}
@@ -593,6 +649,18 @@ class DesktopWindow(QMainWindow):
             origin = url.scheme() + "://" + url.host() if url.host() else "—"
             self.origin_label.setText(origin)
             self.origin_label.setToolTip(origin)
+            if view in self.extra_views and getattr(view.page(), "manual", False):
+                self.set_manual_label(view)
+
+    def set_manual_label(self, view):
+        index = self.tabs.indexOf(view)
+        if index < 0:
+            return
+        label = ({"zh-CN":"选课与退课", "zh-TW":"選課與退課", "en":"Add or drop"}
+                 [self.locale] if is_selection_url(view.url().toString()) else PORTAL_LABELS[self.locale][0])
+        if self.navigation.tabText(index) != label:
+            self.tabs.setTabText(index, label)
+            self.navigation.setTabText(index, label)
 
     def extra_school_view(self, manual, login_run=None):
         view = QWebEngineView(self)
@@ -602,6 +670,7 @@ class DesktopWindow(QMainWindow):
         view.setPage(page)
         view.urlChanged.connect(self.show_school_origin)
         self.extra_views.append(view)
+        self.track_school_load(view)
         label = PORTAL_LABELS[self.locale][0] if manual else {
             "zh-CN": "学校登录", "zh-TW": "學校登入",
             "en": "School sign-in"}[self.locale]
@@ -624,7 +693,7 @@ class DesktopWindow(QMainWindow):
         return view
 
     def manual_navigation(self, view, url):
-        if view not in self.extra_views or not view.page().manual:
+        if view not in self.extra_views or not getattr(view.page(), "manual", False):
             return
         page = view.page()
         if is_login_page(url):
@@ -647,7 +716,7 @@ class DesktopWindow(QMainWindow):
         if view not in self.extra_views:
             return
         if self.tabs.currentWidget() is view:
-            self.tabs.setCurrentWidget(self.dashboard if view.page().manual else self.school)
+            self.tabs.setCurrentWidget(self.dashboard if getattr(view.page(), "manual", False) else self.school)
         self.extra_views.remove(view)
         index = self.tabs.indexOf(view)
         self.navigation.blockSignals(True)
@@ -659,7 +728,7 @@ class DesktopWindow(QMainWindow):
         view.deleteLater()
 
     def login_popup_loaded(self, view, ok):
-        if (not ok or not self.follow_login or view not in self.extra_views or view.page().manual
+        if (not ok or not self.follow_login or view not in self.extra_views or getattr(view.page(), "manual", False)
                 or view.page().login_run != self.controller.session_run_id):
             return
         # Popups share the ephemeral school profile. Only the main school
@@ -708,7 +777,7 @@ class DesktopWindow(QMainWindow):
                 if (self.controller.alarm["active"] or self.controller.activity != "idle"
                         or message["eventId"] != self.controller.alarm.get("eventId")):
                     return
-            self.extra_school_view(manual=True).setUrl(QUrl(SELECTION_URL))
+            self.open_official(SELECTION_URL)
         elif message["type"] == "close_window":
             self.close()
         elif message["type"] == "focus_login":
@@ -718,7 +787,7 @@ class DesktopWindow(QMainWindow):
                     return
             # Focus an existing tab without reloading a QR code or in-progress form.
             for view in reversed(self.extra_views):
-                if (not view.page().manual and view.page().login_run == message["run"]
+                if (not getattr(view.page(), "manual", False) and view.page().login_run == message["run"]
                         and is_login_page(view.url())):
                     self.tabs.setCurrentWidget(view)
                     return

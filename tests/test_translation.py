@@ -35,9 +35,9 @@ class TranslationTests(unittest.TestCase):
     def test_schedule_preserves_periods_and_weeks(self):
         translator = FakeTranslator()
         self.assertEqual(translator.translate([{"text": "星期五第9-10节{1-16周}", "kind": "schedule"}], "en"),
-                         ["Fri · periods 9-10 · weeks 1-16"])
+                         ["Fri  periods 9-10  weeks 1-16"])
         self.assertEqual(translator.translate([{"text": "星期三第1-2节{1-15周(单)}", "kind": "schedule"}], "en"),
-                         ["Wed · periods 1-2 · weeks 1-15 · odd"])
+                         ["Wed  periods 1-2  weeks 1-15  odd"])
 
     def test_oversized_and_unexpected_requests_rejected_before_inference(self):
         translator = FakeTranslator()

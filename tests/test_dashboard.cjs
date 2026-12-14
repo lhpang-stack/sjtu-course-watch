@@ -104,6 +104,27 @@ async function harness(savedStorage={},initialState=null) {
 const tests=[];
 const test=(name,fn)=>tests.push({name,fn});
 
+test('desktop course scan has one readable progress indicator and no duplicate start actions', async()=>{
+ const h=await harness();
+ await h.render({active:false},{desktop:true,activity:'catalog',session:{status:'valid'},running:false,catalog:catalog(),pending:{scanStatus:{category:'通识课',step:'publish',read:42,total:114}}});
+ assert.equal(h.get('processTitle').textContent,'通识课');
+ assert.equal(h.get('readFraction').textContent,'42 / 114');
+ assert.equal(h.get('catalogNotice').hidden,true);
+ assert.equal(h.get('syncCatalog').hidden,true);
+ assert.equal(h.get('cancelCatalog').hidden,false);
+ await h.render({active:false},{desktop:true,activity:'idle',session:{status:'valid'},running:false,catalog:catalog()});
+ assert.equal(h.get('readFraction').hidden,true);
+ assert.equal(h.get('syncCatalog').hidden,false);
+ assert.equal(h.get('cancelCatalog').hidden,true);
+});
+test('Light workspace ignores legacy dark preferences and exposes language picker',async()=>{
+ const h=await harness({'sjtu-theme':'dark'});
+ assert.equal(h.get('themeToggle').onclick,undefined);
+ h.get('languageSettingOptions').hidden=true;
+ h.get('languageSettingButton').onclick();
+ assert.equal(h.get('languageSettingOptions').hidden,false);
+ assert.equal(h.get('languageSettingOptions').children.length,3);
+});
 test('interval autosaves valid values and rejects empty or out of range input',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle'});
  h.get('interval').value='8';await h.get('interval').onchange();assert.equal(h.serverState().config.intervalSeconds,8);
@@ -128,9 +149,7 @@ test('category outer padding browses but checkbox click does not',async()=>{
  let c=h.get('categories').children[0];c.onclick({target:c});assert.equal(h.get('browseCategory').value,'general');assert.equal(h.run('chosenCategories.size'),0);
  c=h.get('categories').children[1];c.onclick({target:c.children[0]});assert.equal(h.get('browseCategory').value,'general');
 });
-test('theme toggle changes accessible action without any server mutation',async()=>{
- const h=await harness(),n=h.requests.length;h.get('themeToggle').onclick();h.get('themeSettingOptions').children[2].onclick();assert.equal(h.get('themeToggle')['aria-pressed'],'true');h.get('themeToggle').onclick();h.get('themeSettingOptions').children[1].onclick();assert.equal(h.get('themeToggle')['aria-pressed'],'false');assert.equal(h.requests.length,n);
-});
+
 test('native success keeps browser silent; native soundError starts ready fallback',async()=>{
   const h=await harness();await h.enable();
   await h.render(alert({nativeSounding:true,soundError:null}));assert.equal(h.audio.paused,true);
@@ -390,7 +409,7 @@ test('confirmation replaces an older polling request immediately',async()=>{
 test('partial progress after an error is labeled resumed, not completed',async()=>{
  const h=await harness();await h.render({active:false},{lastError:{kind:'network',at:990,message:'查询超时'},recovery:{errorAt:990,readingResumedAt:999,completedAt:null},pending:{accepted_rows:42,elapsedSeconds:12,scanStatus:{category:'主修课程',step:'more'}}});
  assert.equal(h.get('status').textContent,'已恢复读取');assert.match(h.get('statusDetail').textContent,/等待本轮收尾/);
- assert.match(h.get('sampleState').textContent,/主修课程 · 读取下一批课程 · 42 条结果 · 12 秒/);
+ assert.match(h.get('sampleState').textContent,/主修课程  读取下一批课程  42 条结果  12 秒/);
 });
 test('repeated error is not hidden by an older recovery; retry time is visible',async()=>{
  const h=await harness();await h.render({active:false},{lastError:{kind:'network',at:1000,message:'再次超时'},recovery:{errorAt:990,readingResumedAt:999},retryInSeconds:16.2});
@@ -570,7 +589,7 @@ test('unknown counts never appear as available in directory cards',async()=>{
 });
 test('school metadata is rendered as literal text without HTML insertion',async()=>{
  const h=await harness(),unsafe=catalog();unsafe.courses[0].name='<img src=x onerror=alert(1)>';unsafe.courses[0].detailFields={'课程说明':'<script>bad()</script>'};
- await h.render({active:false},{running:false,activity:'idle',catalog:unsafe});const title=h.get('courses').children[0].children[0].children[0].children[0].children[0];assert.equal(title.textContent,unsafe.courses[0].code+' · '+unsafe.courses[0].name);assert.equal(title.children.length,0);
+ await h.render({active:false},{running:false,activity:'idle',catalog:unsafe});const title=h.get('courses').children[0].children[0].children[0].children[0].children[0];assert.equal(title.textContent,unsafe.courses[0].code+'  '+unsafe.courses[0].name);assert.equal(title.children.length,0);
 });
 
 test('cached timetable time stays separate from newer enrollment readings',async()=>{
@@ -579,7 +598,7 @@ test('cached timetable time stays separate from newer enrollment readings',async
  await h.render({active:false},{catalog:c});
  h.get('courses').children[0].children[1].onclick();
  assert.equal(h.get('detailHint').hidden,false);
- assert.equal(h.get('detailOrigin').textContent,'课程详情 · 本机缓存');
+ assert.equal(h.get('detailOrigin').textContent,'课程详情  本机缓存');
  const original=h.get('detailTime').textContent;
  assert.notEqual(original,h.get('readingTime').textContent);
  await h.render({active:false},{observations:[{id:'a',selectionAt:1000,selection:34,capacity:35}]});
@@ -650,9 +669,7 @@ test('card keyboard focus stays on the same choice after selection',async()=>{
  const h=await harness();await h.render({active:false},{running:false,activity:'idle'});const check=h.get('courses').children[1].children[0];check.onkeydown({key:' ',preventDefault(){}});
  assert.equal(h.get('courses').children[1].children[0].focusCalls,1);
 });
-test('theme setting and toolbar stay synchronized without server mutations',async()=>{
- const h=await harness();const n=h.requests.length;h.get('themeSetting').value='dark';h.get('themeSetting').onchange();assert.equal(h.get('themeToggle')['aria-pressed'],'true');h.get('themeToggle').onclick();h.get('themeSettingOptions').children[1].onclick();assert.equal(h.get('themeSetting').value,'light');assert.equal(h.requests.length,n);
-});
+
 test('details button keeps selection, filters redundant fields and strips titles',async()=>{
  const h=await harness(),c=catalog();c.courses[0].teachers='张三 / 副教授；李四 / 实验师';c.courses[0].notes='保留备注';c.courses[0].detailFields={'选课备注':'删除','教学模式':'删除','待释放容量':'0','实际释放时间':'0','目录读取时间':'删除','详情来源':'删除','教学地点':'删除','上课教师':'删除'};
  await h.render({active:false},{running:false,activity:'idle',catalog:c});h.get('courses').children[0].children[1].onclick();assert.equal(h.run('chosenClasses.size'),0);assert.equal(h.get('courseDialog').open,true);
@@ -894,18 +911,8 @@ test('connection polls do not change the user guide expansion state',async()=>{
  await h.render({active:false},{connected:false});await h.render({active:false},{connected:true});
  assert.equal(h.get('pairingGuide').open,true);assert.equal(h.get('setup').open,true);
 });
-test('system theme follows live changes and toolbar override is explicit',async()=>{
- const h=await harness({'sjtu-theme':'system'});assert.equal(h.get('themeSetting').value,'system');
- h.systemThemeMock.matches=true;h.systemThemeMock.listener();assert.equal(h.get('themeToggle')['aria-pressed'],'true');
- h.get('themeToggle').onclick();h.get('themeSettingOptions').children[1].onclick();assert.equal(h.get('themeSetting').value,'light');
- h.systemThemeMock.matches=false;h.systemThemeMock.listener();assert.equal(h.get('themeSetting').value,'light');
- h.get('themeSetting').value='system';h.get('themeSetting').onchange();assert.equal(h.get('themeToggle')['aria-pressed'],'false');
-});
-test('custom menu selects theme, closes and returns focus',async()=>{
- const h=await harness();h.get('themeSettingOptions').hidden=true;h.get('themeToggle').onclick();assert.equal(h.get('themeSettingOptions').hidden,false);
- h.get('themeSettingOptions').children[2].onclick();assert.equal(h.get('themeSetting').value,'dark');
- assert.equal(h.get('themeSettingOptions').hidden,true);assert.equal(h.get('themeToggle')['aria-expanded'],'false');assert.ok(h.get('themeToggle').focusCalls);
-});
+
+
 test('a missing monitored class shows its previous reading as historical until confirmed',async()=>{
  const h=await harness(),s={running:true,activity:'monitor',targets:{categoryIds:[],classIds:['a'],resolvedCount:1},
   observations:[{id:'a',selection:20,capacity:20,selectionAt:1000,displayState:'full'}]};
