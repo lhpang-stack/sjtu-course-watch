@@ -59,7 +59,12 @@ with tempfile.TemporaryDirectory() as tmp:
             if time.monotonic() > deadline:
                 raise TimeoutError('No synthetic cards')
             pump(.1)
-        js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',metaKey:true}))")
+        for page in ("records", "connection", "monitor"):
+            js("location.hash='#"+page+"'")
+            pump(.12)
+            js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'f',metaKey:true}))")
+            pump(.12)
+            assert js("location.hash === '#catalog' && document.activeElement.id === 'filter'")
         assert js("document.activeElement.id") == 'filter'
         js("document.getElementById('topNext').click()")
         assert js("document.querySelector('.courseName').textContent.startsWith('DEMO1041')")

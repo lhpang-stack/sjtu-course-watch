@@ -153,7 +153,27 @@ def check_tabs(window, controller):
             window.navigation.setCurrentIndex(1)
             assert window.tabs.currentWidget() is existing and not loads
             assert offline.urls.count(SELECTION_URL) == before
-            window.close_school_tab(existing)
+            if sys.platform == "darwin":
+                from PySide6.QtCore import Qt
+                from PySide6.QtTest import QTest
+                window.activateWindow()
+                settle(.1)
+                def command(key):
+                    QTest.keyClick(window, key, Qt.KeyboardModifier.ControlModifier)
+                    settle(.1)
+                command(Qt.Key.Key_1)
+                assert window.tabs.currentWidget() is window.dashboard
+                command(Qt.Key.Key_W)
+                assert window.isVisible() and existing in window.extra_views
+                command(Qt.Key.Key_2)
+                assert window.tabs.currentWidget() is existing and not loads
+                with patch.object(existing.page(), "isLoading", return_value=True):
+                    command(Qt.Key.Key_W)
+                    assert existing in window.extra_views
+                command(Qt.Key.Key_W)
+                assert existing not in window.extra_views
+            else:
+                window.close_school_tab(existing)
             assert window.tabs.currentWidget() is window.dashboard
             assert window.navigation.currentIndex() == 0 and window.tabs.count() == 2
     assert controller.running and controller.monitor_run_id == run
@@ -166,7 +186,12 @@ def check_tabs(window, controller):
         manual = window.tabs.currentWidget()
         assert manual in window.extra_views and manual is not window.school
         expected = SELECTION_URL if selector == "#selectionLink" else PORTAL_URL
+        deadline = time.monotonic() + 8
+        while (expected not in offline.urls or manual.page().isLoading()) and time.monotonic() < deadline:
+            settle(.05)
         assert expected in offline.urls, offline.urls
+        assert not manual.page().isLoading()
+        window.update_toolbar()
         assert window.close_tab_action.isVisible()
         if selector == "#selectionLink":
             assert window.verify_action.isVisible() and not window.reload_action.isVisible()
@@ -206,6 +231,10 @@ def check_tabs(window, controller):
     assert not controller.running and not controller.pending and controller.targets["resolvedCount"] == 1
     assert controller.session["status"] != "valid" and controller.alarm["kind"] == "disconnected"
     assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
+    if sys.platform == "darwin":
+        window.workspace_shortcut(-1)
+        assert window.tabs.currentWidget() is manual
+        assert manual in window.extra_views
     print("PASS login redirect invalidates the old identity and preserves the queue")
     window.update_toolbar()
     assert window.tabs.currentWidget() is manual and window.assistant_action.text() == "查看提醒"

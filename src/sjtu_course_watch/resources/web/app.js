@@ -901,7 +901,7 @@ function turnPage(step){
 $('previousPage').onclick=$('topPrevious').onclick=()=>turnPage(-1);
 $('nextPage').onclick=$('topNext').onclick=()=>turnPage(1);
 document.addEventListener?.('keydown',event=>{
- if(activePage!=='monitor'||$('courseDialog').open||$('refreshDialog').open||event.isComposing)return;
+ if($('courseDialog').open||$('refreshDialog').open||event.isComposing||event.defaultPrevented)return;
  if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='f'){
   event.preventDefault();if(location.hash!=='#catalog'){location.hash='#catalog';navigatePage();}$('filter').focus();$('filter').select?.();
  }

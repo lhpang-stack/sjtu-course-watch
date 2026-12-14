@@ -7,11 +7,12 @@ import json
 import math
 import os
 import threading
+import sys
 import time
 
 from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot, QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkProxyFactory
-from PySide6.QtGui import QIcon, QFont
+from PySide6.QtGui import QIcon, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QTabBar, QHBoxLayout, QWidget
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWebChannel import QWebChannel
@@ -373,6 +374,44 @@ class DesktopWindow(QMainWindow):
         self.ui_timer.start()
         self.peer.connect()
         self.tabs.currentChanged.connect(self.open_empty_school)
+        if sys.platform == "darwin":
+            # Qt maps ControlModifier to Command on macOS. Avoid overriding
+            # editing commands or passing shortcuts into the school document.
+            for sequence, route in (("Ctrl+1", 0), ("Ctrl+2", 1), ("Ctrl+W", -1)):
+                shortcut = QShortcut(QKeySequence(sequence), self)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(lambda index=route: self.workspace_shortcut(index))
+
+    def workspace_shortcut(self, index):
+        if self.exit_prompt is not None or QApplication.activeModalWidget():
+            return
+        view = self.tabs.currentWidget()
+        if index == -1:
+            # The two permanent pages, authentication windows and a form that
+            # is still waiting for a server response must not be closed.
+            if (view in self.extra_views and getattr(view.page(), "manual", False)
+                    and not view.page().isLoading() and not is_login_page(view.url())
+                    and not getattr(view.page(), "login_pending", False)
+                    and not self.controller.alarm["active"]):
+                self.close_school_tab(view)
+                self.dashboard.setFocus()
+            return
+        if index == 1:
+            if self.controller.alarm["active"]:
+                return
+            # Prefer an existing sign-in popup or a manual course form.
+            for candidate in reversed(self.extra_views):
+                if is_login_page(candidate.url()):
+                    self.tabs.setCurrentWidget(candidate)
+                    candidate.setFocus()
+                    return
+            for candidate in reversed(self.extra_views):
+                if getattr(candidate.page(), "manual", False) and is_selection_url(candidate.url().toString()):
+                    self.tabs.setCurrentWidget(candidate)
+                    candidate.setFocus()
+                    return
+        self.navigation.setCurrentIndex(index)
+        self.tabs.currentWidget().setFocus()
 
     def dashboard_loading(self):
         self.dashboard_generation += 1
@@ -608,6 +647,10 @@ class DesktopWindow(QMainWindow):
                 if getattr(page, 'manual', False):
                     self.set_manual_label(self.tabs.widget(index))
             self.decorate_navigation(dark)
+            if sys.platform == "darwin":
+                for index in (0, 1):
+                    self.navigation.setTabToolTip(index, f"{labels[index]}   ⌘{index+1}")
+                self.close_tab_action.setToolTip(f"{close}   ⌘W")
             toolbar_labels = {"zh-CN": ["返回", "刷新学校页面"], "zh-TW": ["返回", "重新整理學校頁面"],
                 "en": ["Back", "Reload school page"]}[locale]
             self.back_action.setText(toolbar_labels[0])
