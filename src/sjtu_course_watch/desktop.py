@@ -275,6 +275,7 @@ class DesktopWindow(QMainWindow):
         self.check_action = self.school_toolbar.addAction("检查选课状态")
         self.check_action.triggered.connect(self.check_from_school)
         self.verify_action = self.school_toolbar.addAction("核对已选")
+        self.tabs.currentChanged.connect(self.clear_review)
         self.verify_action.setVisible(False)
         self.verify_action.triggered.connect(self.verify_official)
         self.school_toolbar.widgetForAction(self.verify_action).setObjectName("verifyOfficial")
@@ -526,7 +527,71 @@ class DesktopWindow(QMainWindow):
                 or not is_selection_url(view.url().toString())
                 or self.controller.school_retry_at > self.controller.monotonic()):
             return
+        view.review_generation = view.home_generation + 1
         view.setUrl(QUrl(SELECTION_URL))
+
+    def clear_review(self, *args):
+        message = getattr(self, "review_bar_message", None)
+        if message and self.statusBar().currentMessage() == message:
+            self.statusBar().clearMessage()
+        self.review_bar_message = None
+
+    def review_loaded(self, view, ok):
+        if view not in self.extra_views or view.review_generation != view.home_generation:
+            return
+        view.review_generation = None
+        generation = view.home_generation
+        if not ok or not is_selection_url(view.url().toString()):
+            return
+
+        def current():
+            return (view in self.extra_views and self.tabs.currentWidget() is view
+                    and view.home_generation == generation and not view.page().isLoading()
+                    and is_selection_url(view.url().toString()))
+
+        def inspect(attempt=0):
+            if not current():
+                return
+            # Only read rendered totals. Never click a school control or collect
+            # student data. A trial selection is not a confirmed enrollment.
+            view.page().runJavaScript(r"""
+                (() => {
+                    const read = id => document.getElementById(id)?.textContent.trim() || "";
+                    const n = read("yxkcs"), credits = read("yxxfs");
+                    const rows = document.querySelectorAll(':is(#choosedBox, .choosedBox) [id^="right_"]:not([id^="right_ul_"])');
+                    if (!/^\d{1,3}$/.test(n) || !/^\d{1,3}(?:\.\d{1,2})?$/.test(credits)
+                        || !read("xkxn") || !read("xkxq") || !rows.length || rows.length !== Number(n))
+                        return "";
+                    return n + "|" + credits;
+                })()
+            """, WORLD, lambda value: report(value, attempt))
+
+        def report(value, attempt):
+            if not current():
+                return
+            if not value and attempt < 5:
+                QTimer.singleShot(250 * (attempt + 1), lambda: inspect(attempt + 1))
+                return
+            if value:
+                n, credits = value.split("|")
+                messages = {"zh-CN": f"官网已选 {n} 门，{credits} 学分。请查看右侧选课信息确认结果。",
+                            "zh-TW": f"官網已選 {n} 門，{credits} 學分。請查看右側選課資訊確認結果。",
+                            "en": f"Portal selections: {n}    Credits: {credits}    Check results in the right panel."}
+            else:
+                messages = {"zh-CN": "未核实清单，请查看右侧选课信息。",
+                            "zh-TW": "未核實清單，請查看右側選課資訊。",
+                            "en": "List unverified. Check the selection panel on the right."}
+            bar = self.statusBar()
+            if not bar.property("autoHide"):
+                bar.setProperty("autoHide", True)
+                bar.setSizeGripEnabled(False)
+                bar.messageChanged.connect(lambda message: bar.setVisible(bool(message)))
+
+            bar.show()
+            bar.showMessage(messages[self.locale], 8000)
+            self.review_bar_message = messages[self.locale]
+
+        inspect()
 
     def open_empty_school(self, index):
         if self.tabs.widget(index) is self.school and self.school.url().isEmpty() and not self.active:
@@ -773,9 +838,13 @@ class DesktopWindow(QMainWindow):
         if manual:
             page.login_pending = False
             view.home_generation = 0
+            view.review_generation = None
+            view.loadFinished.connect(lambda ok: self.review_loaded(view, ok))
 
             def invalidate_home():
                 view.home_generation += 1
+                if self.tabs.currentWidget() is view:
+                    self.clear_review()
 
             view.loadStarted.connect(invalidate_home)
             view.urlChanged.connect(lambda url: self.manual_navigation(view, url))

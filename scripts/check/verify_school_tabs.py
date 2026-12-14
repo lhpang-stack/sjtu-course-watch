@@ -211,6 +211,25 @@ def check_tabs(window, controller):
                 window.verify_official()
                 assert navigate.call_count == 1
                 controller.school_retry_at = controller.monotonic()
+            fixture = """<span id="xkxn">2026</span><span id="xkxq">2</span>
+                <span id="yxkcs">1</span><span id="yxxfs">2.5</span>
+                <div class="choosedBox"><div id="right_TEST"><ul id="right_ul_TEST"></ul></div></div>"""
+            manual.setHtml(fixture, QUrl(SELECTION_URL))
+            wait_document(window, manual, "https://i.sjtu.edu.cn")
+            settle(.3)
+            assert "官网已选 1 门，2.5 学分" in window.statusBar().currentMessage()
+            manual.setHtml(fixture, QUrl(SELECTION_URL))
+            settle(.4)
+            assert not window.statusBar().currentMessage()
+            manual.review_generation = manual.home_generation + 1
+            manual.setHtml(fixture.replace('class="choosedBox"', 'id="choosedBox"'), QUrl(SELECTION_URL))
+            settle(.6)
+            assert "官网已选 1 门，2.5 学分" in window.statusBar().currentMessage()
+            manual.review_generation = manual.home_generation + 1
+            manual.setHtml(fixture.replace('>1</span>', '>2</span>'), QUrl(SELECTION_URL))
+            settle(4.5)
+            assert "未核实" in window.statusBar().currentMessage()
+            print("PASS review totals require matching rows, clear on navigation and reject partial lists")
         else:
             assert window.reload_action.isEnabled() and not window.check_action.isEnabled()
         assert manual.page().profile() == window.school_profile
