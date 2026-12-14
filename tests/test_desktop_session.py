@@ -104,6 +104,28 @@ class DesktopRecoveryTests(unittest.TestCase):
         self.assertFalse(self.c.observations)
         self.recheck()
 
+    def test_login_marker_clears_on_cancel_and_only_valid_result_restores_selection(self):
+        self.c.check_session("open")
+        self.c.tick()
+        old = self.c.pending["id"]
+        self.assertTrue(self.c.await_login(old))
+        self.assertEqual(self.c.state()["workPage"], {"state": "login"})
+        self.c.stop()
+        self.assertIsNone(self.c.state()["workPage"])
+        self.c.check_session("open")
+        self.c.tick()
+        self.assertTrue(self.c.await_login(self.c.pending["id"]))
+        self.c.check_session()
+        self.assertIsNone(self.c.state()["workPage"])
+        self.c.tick()
+        self.assertFalse(self.c.receive_result(self.peer, self.result(old)))
+        self.assertIsNone(self.c.state()["workPage"])
+        self.assertTrue(self.c.receive_result(self.peer, {"id": self.c.pending["id"],
+            "context": CONTEXT, "completionReason": "complete"}))
+        self.assertEqual(self.c.session["status"], "valid")
+        self.assertEqual(self.c.state()["workPage"], {"state": "selection"})
+        self.assertEqual(self.c.session["checkedAt"], self.wall())
+
     def test_resume_focuses_existing_login_without_restarting_the_check(self):
         self.c.check_session()
         self.c.tick()

@@ -120,6 +120,7 @@ class DesktopSession(ProductController):
     def stop(self):
         with self.lock:
             if self.session["status"] == "awaiting_login":
+                self.work_page = None
                 self.session.update(status="unknown", message="已取消连接检查，课程库与目标草稿保留。")
                 if self.peer:
                     self.peer.send_json({"type": "cancel_login", "run": self.session_run_id})

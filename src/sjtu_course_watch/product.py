@@ -136,6 +136,7 @@ class ProductController(Controller):
             self._ready()
             self.session_run_id = secrets.token_hex(16)
             self.session_action = action
+            self.work_page = None
             self.activity = "session"
             self.observations.clear()
             self.session.pop("accountLabel", None)
@@ -184,6 +185,7 @@ class ProductController(Controller):
             retained = changed and self._change_catalog_scope(ctx, message["context"].get("previousRoundKey"))
             self.catalog.context = ctx
             self._persist_catalog()
+            self.work_page = {"state": "selection"}
             self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
                             "retainedRound": bool(retained),
                             "message": "同学期新轮次已开放，已保留课程库。请更新列表后重新选择监测目标。" if retained else
@@ -424,6 +426,7 @@ class ProductController(Controller):
         if self.activity == "catalog":
             self.catalog_context_confirmed = True
         self.catalog.context = ctx
+        self.work_page = {"state": "selection"}
         self.session = {"status": "valid", "contextKey": ctx["key"], "checkedAt": self.clock(),
                         "message": "当前登录已通过学校页面读取确认。"}
         return True
@@ -443,6 +446,7 @@ class ProductController(Controller):
         self.activity = "idle"
         kind = auth.get("kind")
         self.auth_paused = kind == "auth"
+        self.work_page = None
         status = "expired" if kind == "auth" else "upgrade_required" if kind == "version" else "identity_error"
         self.session.update(status=status, checkedAt=self.clock(), message=str(auth.get("message", "学校连接需重新检查"))[:300])
         self._failure(kind, self.session["message"])

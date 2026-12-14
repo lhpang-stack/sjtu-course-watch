@@ -604,13 +604,20 @@ class DesktopWindow(QMainWindow):
         self.sync_theme()
 
     def refresh_workspace_title(self):
-        state = self.controller.session["status"]
+        with self.controller.lock:
+            state = self.controller.session["status"]
+            checked = self.controller.session.get("checkedAt")
         labels = {
             "awaiting_login": ("继续登录", "繼續登入", "Resume sign-in"),
             "valid": ("学校已连接", "學校已連接", "Connected"),
             "outside_period": ("选课未开放", "選課未開放", "Enrollment closed"),
             "checking": ("正在检查", "正在檢查", "Checking…"),
         }
+        if state == "valid" and checked:
+            when = time.localtime(checked)
+            today = time.localtime(self.controller.clock())
+            stamp = time.strftime("%H:%M" if when[:3] == today[:3] else "%m-%d %H:%M", when)
+            labels["valid"] = (f"上次确认 {stamp}", f"上次確認 {stamp}", f"Checked at {stamp}")
         caption = labels.get(state, ("未连接", "未連線", "Disconnected"))
         if self.tabs.currentWidget() is not self.dashboard:
             caption = ("返回助手", "返回助手", "Back to assistant")
@@ -929,7 +936,8 @@ class DesktopWindow(QMainWindow):
                 self.controller.school_interrupted("查询页面已切换。请重新连接学校并核对监测队列。")
             if (self.controller.activity == "idle"
                     and self.controller.session["status"] in {"valid", "outside_period"}):
-                self.controller.session.update(status="unknown", contextKey=None,
+                self.controller.work_page = None
+                self.controller.session.update(status="unknown", contextKey=None, checkedAt=None,
                     message="请先连接学校，确认当前选课阶段。")
                 self.controller.observations.clear()
 
