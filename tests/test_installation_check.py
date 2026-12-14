@@ -9,6 +9,25 @@ from sjtu_course_watch.installation_check import _REQUIRED, _diagnosis, check_in
 
 
 class InstallationCheckTests(unittest.TestCase):
+    def test_light_desktop_report_is_accepted_but_missing_or_legacy_shell_is_not(self):
+        # Independent sample of the native report, not generated from _REQUIRED.
+        names = [
+            "native transport connected", "school credentials are not persisted",
+            "isolated reader installed", "school page untouched during check",
+            "offline models bundled", "native traditional translation bundled",
+            "only the English model is bundled", "English inference works locally",
+            "English preserves course identifiers", "embedded dashboard loads without external browser",
+            "dashboard renders monitoring view", "dashboard cannot access school native channel",
+            "native tabs follow English interface",
+        ]
+        report = dict(product="sjtu-course-watch", passed=True, schoolRequestsMade=False,
+                      checks=[dict(name=name, passed=True) for name in names])
+        self.assertEqual(_diagnosis(report, 0), "incomplete")
+        report["checks"].append(dict(name="native chrome follows dark theme", passed=True))
+        self.assertEqual(_diagnosis(report, 0), "incomplete")
+        report["checks"][-1]["name"] = "native chrome uses light background"
+        self.assertIsNone(_diagnosis(report, 0))
+
     def test_isolated_child_and_strict_success(self):
         valid = dict(product="sjtu-course-watch", passed=True, schoolRequestsMade=False,
                      checks=[{"name": name, "passed": True} for group in _REQUIRED.values() for name in group])

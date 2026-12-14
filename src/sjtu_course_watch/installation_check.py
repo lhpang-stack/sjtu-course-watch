@@ -19,12 +19,14 @@ _LABELS = {
 }
 
 
+LIGHT_SHELL_CHECK = "native chrome uses light background"
+
 _REQUIRED = {
     "connection": {"native transport connected", "isolated reader installed",
                    "school credentials are not persisted", "school page untouched during check"},
     "dashboard": {"embedded dashboard loads without external browser", "dashboard renders monitoring view",
                   "dashboard cannot access school native channel", "native tabs follow English interface",
-                  "native chrome follows dark theme"},
+                  LIGHT_SHELL_CHECK},
     "translation": {"offline models bundled", "native traditional translation bundled",
                     "English inference works locally", "English preserves course identifiers",
                     "only the English model is bundled"},

@@ -8,6 +8,7 @@ import time
 
 from .desktop import QApplication, QTimer, DesktopController, DesktopWindow
 from .server import NativeAlarm, WatchServer
+from .installation_check import LIGHT_SHELL_CHECK, _diagnosis
 
 
 def run_check(output):
@@ -62,7 +63,7 @@ def run_check(output):
                     check("dashboard cannot access school native channel", isinstance(value, list) and value[1] == "undefined")
                     def shell_checked():
                         check("native tabs follow English interface", window.tabs.tabText(1) == "School enrollment")
-                        check("native chrome uses light background", window.chrome_state == ["en", False])
+                        check(LIGHT_SHELL_CHECK, window.chrome_state == ["en", False])
                         ui_done.set()
                     window.dashboard.page().runJavaScript(
                         "SJTUI18n.change('en')")
@@ -110,5 +111,10 @@ def run_check(output):
         if thread:
             thread.join(timeout=3)
         report["passed"] = bool(report["checks"]) and all(item["passed"] for item in report["checks"])
+        # A partial report must also fail packaging, even when every reported
+        # result is positive. Use the installed self-check's required set.
+        if report["passed"] and _diagnosis(report, 0):
+            report["passed"] = False
+            check("incomplete desktop self-check report", False)
         Path(output).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0 if report["passed"] else 1
