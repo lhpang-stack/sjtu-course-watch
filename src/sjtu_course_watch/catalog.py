@@ -174,7 +174,10 @@ class Catalog:
                 raise ValueError("课程类别重复，请重新更新课程列表。")
             declared[key] = label
             categories[key] = {"id": key, "label": label, "complete": categories.get(key, {}).get("complete", False)}
-        refresh_seen = copy.deepcopy(self.refresh_seen)
+        # Values are sets of immutable class IDs. Clone only categories
+        # touched in this batch, leaving the previous checkpoint intact.
+        refresh_seen = None if self.refresh_seen is None else self.refresh_seen.copy()
+        copied_categories = set()
         if refresh_seen is not None:
             # Every reader batch advertises the entire sweep, including empty
             # categories. A fresh sweep may remove a category, a late batch cannot.
@@ -205,6 +208,9 @@ class Catalog:
                 for category_id in item["categoryIds"]:
                     if category_id not in refresh_seen:
                         raise ValueError("教学班不属于本轮课程类别，请重新更新课程列表。")
+                    if category_id not in copied_categories:
+                        refresh_seen[category_id] = refresh_seen[category_id].copy()
+                        copied_categories.add(category_id)
                     refresh_seen[category_id].add(item["id"])
             if not set(item["categoryIds"]) <= categories.keys():
                 raise ValueError("教学班引用了未发现的分类")

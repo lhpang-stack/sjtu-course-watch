@@ -440,13 +440,30 @@
     const current = await readContext(operation);
     if (current.key !== operation.context.key) throw fail('context', '学校账号、学期或轮次已改变，请重新同步个人课程目录。');
   }
-  async function publishRows(operation, rows, category, tally, batchScope) {
+  // Snapshot each timetable while its panel is still expanded. Keep the first
+  // result immediate, then coalesce fast cards across the local Qt bridge.
+  // No extra network requests. Advance the resume cursor only on acknowledgement.
+  function timetableBuffer(commit, acknowledge) {
+    let cards=[], items=[], last=0;
+    async function flush(){
+      if(!cards.length)return;
+      await commit(items,cards.length);
+      for(const card of cards)acknowledge(card);
+      cards=[];items=[];last=Date.now();
+    }
+    async function add(card, records){
+      cards.push(card);items.push(...records);
+      if(!last || cards.length>=6 || items.length>=16 || Date.now()-last>=650)await flush();
+    }
+    return {add,flush};
+  }
+  async function publishRows(operation, rows, category, tally, batchScope, snapshots=false) {
     await setStep(operation, category, 'publish');
     await assertContext(operation);
     const observations = [], courses = [];
     for (const row of rows) {
       if (operation.compact) {
-        const item = timetableRow(row, category);
+        const item = snapshots ? row : timetableRow(row, category);
         if (!item.detailsComplete) throw fail('dom', '课表信息未就绪。');
         tally.seen.add(item.id);
         courses.push(item);
@@ -751,6 +768,13 @@
             operation.progress = {read: continuation.done.size, total: currentPanels().length};
             await setStep(operation, category, 'query');
           }
+          const buffer = operation.compact && timetableBuffer(async (records,count)=>{
+            operation.progress.read = continuation.done.size + count;
+            await publishRows(operation,records,category,tally,batchScope,true);
+          },({key,roster})=>{
+            continuation.done.add(key);
+            if(roster)readCards.set(key,roster);
+          });
           while (true) {
             const panels = currentPanels();
             if (currentRows().some(row => !panels.includes(row.closest('.panel')))) throw fail('dom', '课程列表与详情卡片结构不匹配，不能确认目录完整。');
@@ -759,7 +783,10 @@
             for (const key of keys) {
               if (!key) throw fail('dom', '课程卡片缺少稳定标识，目录完整性无法核验。');
               if (continuation.done.has(key)) continue;
-              if (operation.compact && Date.now() >= yieldAt) throw fail('budget', '继续读取课表。');
+              if (operation.compact && Date.now() >= yieldAt) {
+                await buffer.flush();
+                throw fail('budget', '继续读取课表。');
+              }
               const panel = currentPanel(category, key);
               const roster = readCards ? panelRoster(panel) : null;
               if (roster && readCards.get(key) === roster) {
@@ -772,12 +799,19 @@
                   !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
               const rows = await expandDetails(operation, panel, category);
               const verifiedRoster = readCards ? rowsRoster(rows) : null;
-              if (operation.compact) operation.progress.read = continuation.done.size + 1;
-              await publishRows(operation, rows, category, tally, batchScope);
-              continuation.done.add(key);
-              if (verifiedRoster) readCards.set(key, verifiedRoster);
-              continuation.anchor = currentPanel(category, continuation.anchorKey);
+              if (buffer) {
+                const records = rows.map(row=>timetableRow(row,category));
+                if(records.some(item=>!item.detailsComplete))throw fail('dom','课表信息未就绪。');
+                await buffer.add({key,roster:verifiedRoster},records);
+              } else {
+                await publishRows(operation, rows, category, tally, batchScope);
+                continuation.done.add(key);
+                if (verifiedRoster) readCards.set(key, verifiedRoster);
+              }
+              if (!operation.compact || !continuation.anchor?.isConnected || panelKey(continuation.anchor)!==continuation.anchorKey)
+                continuation.anchor = currentPanel(category, continuation.anchorKey);
             }
+            if(buffer)await buffer.flush();
             if (!moreButton()) break;
             await appendCategory(operation, category);
           }

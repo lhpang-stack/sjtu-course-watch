@@ -14,19 +14,19 @@ def rounded(x, y, left, top, right, bottom, radius):
 def pixel(x, y):
     if not rounded(x, y, 32, 32, 992, 992, 205):
         return (0, 0, 0, 0)
-    color = (23, 106, 89, 255)
+    color = (15, 46, 91, 255)
     if rounded(x, y, 208, 215, 816, 815, 68):
-        color = (251, 251, 241, 255)
+        color = (248, 251, 255, 255)
     if rounded(x, y, 270, 277, 303, 753, 16):
-        color = (178, 210, 193, 255)
+        color = (149, 186, 231, 255)
     for top, right in ((365, 700), (493, 657), (621, 715)):
         if rounded(x, y, 363, top, right, top + 43, 18):
-            color = (23, 106, 89, 255)
+            color = (15, 46, 91, 255)
     distance = (x - 769) ** 2 + (y - 247) ** 2
     if distance <= 116 ** 2:
-        color = (251, 251, 241, 255)
+        color = (248, 251, 255, 255)
     if distance <= 92 ** 2:
-        color = (233, 123, 69, 255)
+        color = (58, 131, 230, 255)
     return color
 
 

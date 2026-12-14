@@ -57,6 +57,8 @@ def run_stage(stage, runtime):
 
     try:
         window.show()
+        expect("!!globalThis.sjtuDashboardReady")
+        evaluate("location.hash='catalog'")
         expect("document.querySelectorAll('#courses .courseMain').length === 2")
         if stage == "resume":
             expect("!document.getElementById('recoveryNotice').hidden && document.querySelectorAll('#recoveryItems li').length===2")

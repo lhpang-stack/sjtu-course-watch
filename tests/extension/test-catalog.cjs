@@ -13,7 +13,7 @@ const context = vm.createContext({document, location: {hostname: 'i.sjtu.edu.cn'
   getComputedStyle: e => e.style, MutationObserver: class {observe() {} disconnect() {}},
   chrome: {runtime: {id: 'catalog-test', onMessage: {addListener() {}}, sendMessage: async () => ({ok:true})}}});
 const source = fs.readFileSync(path.join(__dirname, '../../src/sjtu_course_watch/resources/extension', 'reader.js'), 'utf8').replace('  chrome.runtime.onMessage.addListener',
-  '  globalThis.hooks = {readContext, buildTasks, courseRow, observedRow, safeClick};\n  chrome.runtime.onMessage.addListener');
+  '  globalThis.hooks = {timetableBuffer, readContext, buildTasks, courseRow, observedRow, safeClick};\n  chrome.runtime.onMessage.addListener');
 vm.runInContext(source, context);
 const {readContext, buildTasks, courseRow, observedRow, safeClick} = context.hooks;
 function cell(textContent, visible = true) {
@@ -29,6 +29,25 @@ function makeRow({state = 'numeric', count = '12', capacity = '20', teachers = '
     closest: selector => selector === '.panel' ? {querySelector: () => cell('测试课程')} : null};
 }
 (async () => {
+  const published=[], cursor=[];
+  let refuse=false;
+  const buffer=context.hooks.timetableBuffer(async (rows,count)=>{
+    if(refuse)throw Error('interrupted');
+    published.push({count,rows:[...rows]});
+  },id=>cursor.push(id));
+  await buffer.add(1,['a','b']);
+  assert.deepEqual(cursor,[1]);
+  await buffer.add(2,['c']);
+  assert.deepEqual(cursor,[1]);
+  refuse=true;
+  await assert.rejects(buffer.flush(),/interrupted/);
+  assert.deepEqual(cursor,[1]);
+  refuse=false;
+  await buffer.flush();
+  for(let i=3;i<=8;i++)await buffer.add(i,[i]);
+  assert.deepEqual(cursor,[1,2,3,4,5,6,7,8]);
+  assert.deepEqual(published.map(x=>x.count),[1,1,6]);
+  assert.deepEqual(published.flatMap(x=>x.rows),['a','b','c',3,4,5,6,7,8]);
   const operation = {id: 'fixture', deadlineAt: Date.now()+60000};
   for(const placeholder of ['0','---','undefined','NULL','加载中…']){
     account.value=placeholder;

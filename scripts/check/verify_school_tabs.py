@@ -91,6 +91,7 @@ def check_home(window, controller):
 def check_tabs(window, controller):
     settle(1.5)
     assert window.school.url().isEmpty()
+    assert [window.navigation.tabText(i) for i in (0, 1)] == ["SJTU选课助手", "自主选课"]
     window.tabs.setCurrentWidget(window.school)
     assert controller.activity == "session" and not controller.running
     controller.stop()
@@ -145,6 +146,9 @@ def check_tabs(window, controller):
             assert existing in window.extra_views and existing.page().manual
             existing.setHtml("<input value='pending'>", QUrl(SELECTION_URL))
             wait_document(window, existing, "https://i.sjtu.edu.cn")
+            assert not window.navigation.isTabVisible(1)
+            assert window.navigation.tabText(window.tabs.indexOf(existing)) == "自主选课"
+            assert window.navigation.isTabVisible(window.tabs.indexOf(existing))
             # Ignore unrelated resources (e.g. a late favicon). No navigation
             # or reload of the manual document is permitted here.
             loads = []
@@ -182,6 +186,7 @@ def check_tabs(window, controller):
                 window.close_school_tab(existing)
             assert window.tabs.currentWidget() is window.dashboard
             assert window.navigation.currentIndex() == 0 and window.tabs.count() == 2
+            assert window.navigation.isTabVisible(1)
     assert controller.running and controller.monitor_run_id == run
     print("PASS repeated portal navigation keeps the active manual form and tab selection aligned")
     for selector in ("#selectionLink", ".schoolShortcuts a:last-child"):
@@ -288,7 +293,7 @@ def check_tabs(window, controller):
     settle()
     controller.school_retry_at = controller.monotonic() + 725
     for lang, label in (("en","University portal"),
-                        ("zh-TW","學校頁面"), ("zh-CN","学校页面")):
+                        ("zh-TW","教學資訊服務網"), ("zh-CN","教学信息服务网")):
         window.dashboard.page().runJavaScript("SJTUI18n.change('" + lang + "')")
         settle(.15)
         window.sync_shell()

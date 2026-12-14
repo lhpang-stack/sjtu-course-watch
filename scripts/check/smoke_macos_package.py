@@ -113,7 +113,7 @@ def main():
                 require('class="monitorQueue"' in html and 'id="processIcon"' in html and "系统日程" in html, "Queue and status UI missing")
                 require('id="monitorElapsed"' in html and 'id="pairingGuide"' in html, "Timer or pairing guide missing")
                 require(state.get("monitorTimer") == {"active": False, "elapsedSeconds": 0}, "Fresh timer must be idle")
-                require('id="headerMonitorActions"' in html and 'id="languageSettingOptions"' in html, "Header controls or custom menu missing")
+                require('id="headerMonitorActions"' in html and all(f'id="{name}"' in html for name in ('preferences','appearance','addVisible','pageSize','weekday','building','codePrefix')), "Settings or course controls missing")
                 require('class="card monitorControls"' not in html and 'id="systemVersion"' not in html and 'id="componentVersions"' not in html, "Removed UI returned")
                 require('<details class="technical"' not in html, "Diagnostics must remain expanded")
                 require(verify_alarm(request(base, "/assets/alarm.wav")), "Alarm resource missing, silent or incomplete")
