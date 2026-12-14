@@ -238,8 +238,21 @@ def check_tabs(window, controller):
     print("PASS login redirect invalidates the old identity and preserves the queue")
     window.update_toolbar()
     assert window.tabs.currentWidget() is manual and window.assistant_action.text() == "查看提醒"
+    for width in (680, 1280, 680):
+        window.resize(width, 760)
+        settle(.2)
+        assert window.tools_below_tabs == (width == 680)
+        assert window.navigation.tabRect(0).left() >= 0
+        assert window.navigation.tabRect(2).right() < window.navigation.width()
+        assert not window.navigation.geometry().intersects(window.school_toolbar.geometry())
+        assert window.school_toolbar.widgetForAction(window.assistant_action).isVisible()
+        assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
+        assert window.tabs.currentWidget() is manual and controller.alarm["active"]
+    print("PASS narrow and wide portal layouts retain alert, origin, current tab and login form")
     window.assistant_action.trigger()
     assert window.tabs.currentWidget() is window.dashboard and controller.alarm["active"]
+    assert not window.tools_below_tabs and window.workspace_strip.height() == 60
+    window.resize(1280, 880)
     seen = decide(window)
     assert not window.close() and seen and controller.alarm["active"]
     controller.acknowledge()

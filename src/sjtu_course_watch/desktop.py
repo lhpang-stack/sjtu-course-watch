@@ -13,7 +13,7 @@ import time
 from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot, QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkProxyFactory
 from PySide6.QtGui import QIcon, QFont, QKeySequence, QShortcut
-from PySide6.QtWidgets import QPushButton, QSizePolicy, QTabBar, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QPushButton, QSizePolicy, QTabBar, QGridLayout, QWidget
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineLoadingInfo
@@ -226,13 +226,17 @@ class DesktopWindow(QMainWindow):
         self.setFont(font)
         self.tabs.tabBar().hide()
         self.setCentralWidget(self.tabs)
-        # One stable navigation row. The portal changes the tools, never the page height.
+        # Keep the portal tools beside the tabs only when both fit.
         strip = QWidget(self)
         strip.setObjectName("workspace")
         strip.setFixedHeight(60)
-        layout = QHBoxLayout(strip)
+        self.workspace_strip = strip
+        self.tools_below_tabs = False
+        layout = QGridLayout(strip)
+        self.workspace_layout = layout
         layout.setContentsMargins(16, 0, 16, 0)
-        layout.setSpacing(10)
+        layout.setHorizontalSpacing(10)
+        layout.setVerticalSpacing(0)
         self.navigation = QTabBar(strip)
         self.navigation.setExpanding(False)
         self.navigation.setMinimumWidth(168)
@@ -243,19 +247,19 @@ class DesktopWindow(QMainWindow):
         self.navigation.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.navigation.currentChanged.connect(self.select_workspace)
         self.tabs.currentChanged.connect(self.navigation.setCurrentIndex)
-        layout.addWidget(self.navigation)
-        layout.addStretch(1)
+        layout.addWidget(self.navigation, 0, 0)
+        layout.setColumnStretch(1, 1)
         self.portal_status = QLabel(strip)
         self.portal_status.setObjectName("portalStatus")
         self.portal_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.portal_status.setFixedHeight(34)
-        layout.addWidget(self.portal_status)
+        layout.addWidget(self.portal_status, 0, 2)
         self.school_toolbar = QToolBar(strip)
         self.school_toolbar.setMovable(False)
         self.school_toolbar.setObjectName("schoolBar")
         self.school_toolbar.setIconSize(QSize(18,18))
         self.school_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        layout.addWidget(self.school_toolbar)
+        layout.addWidget(self.school_toolbar, 0, 2)
         self.setMenuWidget(strip)
         self.assistant_action = self.school_toolbar.addAction("返回助手")
         self.assistant_action.triggered.connect(lambda: self.tabs.setCurrentWidget(self.dashboard))
@@ -282,6 +286,9 @@ class DesktopWindow(QMainWindow):
         self.school_toolbar.hide()
         self.origin_label.setObjectName("origin")
         self.school_toolbar.widgetForAction(self.check_action).setObjectName("checkPortal")
+        alert_button = self.school_toolbar.widgetForAction(self.assistant_action)
+        alert_button.setObjectName("viewAlert")
+        alert_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.assistant_action.setVisible(False)
         self.navigation.setCursor(Qt.CursorShape.PointingHandCursor)
         for action in (self.back_action,self.reload_action,self.close_tab_action):
@@ -570,6 +577,27 @@ class DesktopWindow(QMainWindow):
         self.check_action.setVisible(not manual_selection)
         self.close_tab_action.setVisible(view in self.extra_views)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "close_tab_action"):
+            self.layout_workspace()
+
+    def layout_workspace(self):
+        # Keep the complete origin visible and reserve space for a pending
+        # alert, without moving controls under the cursor when an alert arrives.
+        narrow = self.width() < (1080 if self.locale == "en" else 940)
+        below = narrow and self.tabs.currentWidget() is not self.dashboard
+        if below == self.tools_below_tabs:
+            return
+        self.tools_below_tabs = below
+        self.workspace_layout.removeWidget(self.school_toolbar)
+        if below:
+            self.workspace_layout.addWidget(self.school_toolbar, 1, 0, 1, 3)
+        else:
+            self.workspace_layout.addWidget(self.school_toolbar, 0, 2)
+        self.workspace_strip.setFixedHeight(106 if below else 60)
+        self.workspace_strip.updateGeometry()
+
     def sync_shell(self):
         self.refresh_workspace_title()
         self.update_toolbar()
@@ -629,6 +657,7 @@ class DesktopWindow(QMainWindow):
             self.chrome_state = value
             locale, dark = value
             self.locale = locale if locale in PORTAL_LABELS else "zh-CN"
+            self.layout_workspace()
             locale = self.locale
             self.refresh_workspace_title()
             portal, close, _, _ = PORTAL_LABELS[locale]
@@ -677,6 +706,9 @@ class DesktopWindow(QMainWindow):
                 QToolButton#checkPortal {{padding:8px 12px;background:{tint};color:{muted};border-radius:8px;}}
                 QToolButton#checkPortal:enabled {{background:{tint};color:{accent};border:1px solid {border};}}
                 QToolButton#checkPortal:hover:enabled {{background:#cce6db;}}
+                QToolButton#viewAlert {{color:#783c05;background:#fff0cf;border:1px solid #dbab5a;
+                    font-weight:bold;border-radius:9px;padding:7px 13px;}}
+                QToolButton#viewAlert:hover {{background:#ffe2a2;}}
                 QToolButton#verifyOfficial {{background:{tint};color:{accent};padding:8px 14px;border-radius:10px;border:1px solid {border};}}
                 QToolButton#verifyOfficial:hover {{background:#cce6db;}}
                 QTabBar::tab:selected {{padding:9px 15px;}}
@@ -692,6 +724,7 @@ class DesktopWindow(QMainWindow):
         view = self.tabs.currentWidget()
         self.school_toolbar.setVisible(view is not self.dashboard)
         self.portal_status.setVisible(view is self.dashboard)
+        self.layout_workspace()
         self.refresh_workspace_title()
         if view is not self.dashboard and isinstance(view, QWebEngineView):
             self.update_toolbar()
