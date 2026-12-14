@@ -849,6 +849,8 @@ test('identity strip and reuse process show live backend state',async()=>{
  assert.match(h.get('processDetail').textContent,/正在更新课程仓库/);assert.match(h.get('catalogNotice').textContent,/正在更新课程列表/);
  assert.match(h.get('catalogNotice').textContent,/128 个教学班/);
  assert.match(h.get('processDetail').textContent,/128 个教学班/);
+ await h.render({active:false},{activity:'catalog',running:false,catalog:c,pending:{scanStatus:{category:'公选',step:'publish',read:12,total:32}}});
+ assert.match(h.get('catalogNotice').textContent,/公选\s+12 \/ 32/);
 });
 test('page navigation preserves selected classes, alarm and performs no mutations',async()=>{
  const h=await harness();await h.render(alert(),{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});

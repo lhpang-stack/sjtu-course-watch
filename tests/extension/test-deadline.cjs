@@ -162,7 +162,7 @@ function makeHarness(options = {}) {
       querySelectorAll: () => panelContents};
     const row = {
       id: 'tr_' + definition.id, isConnected: true, style: {display: expanded ? 'block' : 'none', visibility: 'visible'}, getClientRects() { return this.style.display === 'none' ? [] : [{}]; }, header,
-      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': capacity, 'td.jsxmzc': new Element('td.jsxmzc', definition.teachers ?? 'Teacher'), 'td.sksj': new Element('td.sksj', definition.schedule ?? 'Monday')})[selector] || null,
+      querySelector: selector => ({'font.jxbrs': count, 'td.rsxx': numeric, 'td.full': full, 'td.jxbmc': className, 'font.jxbrl': capacity, 'td.jsxmzc': new Element('td.jsxmzc', definition.teachers ?? 'Teacher'), 'td.jxdd': new Element('td.jxdd','Room 1'), 'td.sksj': new Element('td.sksj', definition.schedule ?? 'Monday')})[selector] || null,
       closest: selector => selector === '.panel' ? panel : null,
     };
     let panelContents = [row];
@@ -653,6 +653,9 @@ test('Desktop reads multiple portal pages without direct requests or extension n
   assert.equal(result.value.value.catalog.complete, true);
   assert.equal(h.batches.flatMap(batch => batch.catalog.courses).length, 2);
   assert.equal(h.clickCount('more'), 1);
+  const rows=h.batches.flatMap(batch=>batch.catalog.courses);
+  assert.ok(rows.every(row=>row.location==='Room 1' && row.teachers==='Teacher' && !('selection' in row) && !('detailFields' in row)));
+  assert.deepEqual(h.batches.filter(batch=>batch.catalog.courses.length).map(batch=>[batch.scanStatus.read,batch.scanStatus.total]),[[1,2],[2,2]]);
   assert.ok(!h.calls.some(({message}) => message.type.startsWith('watch_network')));
 });
 

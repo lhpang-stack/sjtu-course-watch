@@ -43,7 +43,7 @@
     if (/(?:登录|会话|session).{0,12}(?:过期|失效|超时)|请.{0,6}重新登录|未登录|登录已超时/i.test(loginText)) {
       throw fail('auth', '网站提示登录或会话已失效。请重新登录后继续。');
     }
-    const captcha = Array.from(document.querySelectorAll('input')).find(input => visible(input) && /验证码/.test((input.placeholder || '') + (input.getAttribute('aria-label') || '')));
+    const captcha = Array.from(document.querySelectorAll('input[placeholder],input[aria-label]')).find(input => /验证码/.test((input.placeholder || '') + (input.getAttribute('aria-label') || '')) && visible(input));
     if (captcha) throw fail('auth', '网站要求验证码，请手动完成验证后继续监测。');
     if (/非法访问|拒绝访问/.test(notices)) throw fail('auth', '教学信息服务网拒绝了本次查询，已停止读取。');
     if (/请勿频繁|操作过于频繁|访问过于频繁|请求过于频繁|toomanyrequests/i.test(loginText)) {
@@ -96,7 +96,8 @@
   }
   async function setStep(operation, category, step) {
     checkPage(operation);
-    operation.scanStatus = {category: category?.label || '', step};
+    operation.scanStatus = {category: category?.label || '', step, ...operation.progress};
+    if (operation.compact && (step === 'publish' || step === 'details')) return;
     const answer = await runtimeRequest(operation, {type: 'watch_scan_status', scanStatus: operation.scanStatus});
     if (!answer?.ok) throw fail(answer?.kind || 'network', answer?.message || '无法报告本轮查询状态。');
   }
@@ -145,12 +146,18 @@
   ]);
   if (nativePortal && typeof PerformanceObserver !== 'undefined') {
     new PerformanceObserver(list => {
+      let changed = false;
       for (const entry of list.getEntries()) {
         const url = new URL(entry.name);
         const kind = paths.get(url.pathname);
-        if (kind && url.origin === location.origin)
+        if (kind && url.origin === location.origin) {
           finishedQueries.set(kind, Math.max(finishedQueries.get(kind) ?? -1, entry.startTime));
+          changed = true;
+        }
       }
+      // Qt may throttle polling in an inactive tab. Notify pending waits as
+      // soon as the resource finishes, even if the DOM mutation arrived first.
+      if (changed) for (const wake of [...wakeups]) wake();
     }).observe({entryTypes: ['resource']});
   }
   async function networkMark(operation, duration = 18000) {
@@ -298,6 +305,19 @@
   const COURSE_FIELDS = Object.freeze({teachers: ['jsxmzc', '上课教师'], schedule: ['sksj', '上课时间'],
     location: ['jxdd', '教学地点'], department: ['kkxymc', '开课学院'], campus: ['xqumc', '校区'],
     notes: ['xkbz', '选课备注'], courseType: ['kcxz', '课程性质'], teachingLanguage: ['skfsmc', '授课语言']});
+  // The initial portal list has no timetable. Read only the three teaching
+  // cells and title once the portal renders them. IDs bind monitoring targets.
+  function timetableRow(row, category) {
+    const className = text(row.querySelector('td.jxbmc'));
+    const code = classIdentity(className);
+    const name = text(row.closest('.panel')?.querySelector('.kcmc a'));
+    const cells = ['jsxmzc', 'sksj', 'jxdd'].map(key => row.querySelector('td.' + key));
+    const [teachers, schedule, location] = cells.map(cell => String(cell?.innerText ?? cell?.textContent ?? '').trim());
+    return {id: rowId(row), code, name, className, teachers, schedule, location,
+      categoryIds: [category.id], observedAt: Date.now()/1000,
+      detailsComplete: !!code && !!name && visible(row) && cells.every(Boolean) &&
+        ![teachers,schedule,location].some(value => /^(undefined|null)$/.test(value))};
+  }
   function courseRow(row, category) {
     const observation = observedRow(row, category);
     const result = {...observation, categoryIds: [category.id], categoryLabels: [category.label],
@@ -425,6 +445,13 @@
     await assertContext(operation);
     const observations = [], courses = [];
     for (const row of rows) {
+      if (operation.compact) {
+        const item = timetableRow(row, category);
+        if (!item.detailsComplete) throw fail('dom', '课表信息未就绪。');
+        tally.seen.add(item.id);
+        courses.push(item);
+        continue;
+      }
       const observation = observedRow(row, category);
       tally.seen.add(observation.id);
       if (!observation.code) throw fail('dom', '教学班标识缺失，无法确认本分类目录完整。');
@@ -515,8 +542,8 @@
     const mark = () => bounded(operation, () => networkMark(operation, remaining()), detailUntil, timeoutError);
     const readyRows = (current, requireCapacity = false) => {
       const rows = panelRows(current);
-      return rows.length && rows.every(row => visible(row) && courseRow(row, category).detailsComplete &&
-        (!requireCapacity || count(row.querySelector('font.jxbrl'), true) !== null)) ? rows : null;
+      return rows.length && rows.every(row => visible(row) && (operation.compact ? timetableRow(row, category) : courseRow(row, category)).detailsComplete &&
+        (operation.compact || !requireCapacity || count(row.querySelector('font.jxbrl'), true) !== null)) ? rows : null;
     };
     const collapsed = current => {
       const link = current.querySelector('.kc_head a.expand_close');
@@ -623,6 +650,7 @@
     try {
       safeClick(more, 'more', operation);
       const result = await waitFreshList(operation, marker, tracker, category, true);
+      if (operation.compact) operation.uiPending = false;
       return result.empty ? [] : result;
     } finally { tracker.stop(); }
   }
@@ -660,6 +688,10 @@
     const budget = Math.min(150000, Math.max(10000, (config.sampleTimeoutSeconds || 180) * 1000 - 30000));
     operation.deadlineAt = Math.min(operation.deadlineAt ?? Infinity, Date.now() + budget);
     operation.mode = config.mode;
+    operation.compact = nativePortal && config.mode === 'catalog';
+    // Yield between cards while the bridge is still responsive. The next
+    // sample keeps the same run, document, category, and acknowledged cursor.
+    const yieldAt = Date.now() + Math.min(60000, budget * 0.7);
     const tally = {seen: new Set(), categories: new Set(), partial: false, errors: []};
     const batchScope = () => ({categories: [...tally.categories], rowsSeen: tally.seen.size, enrolledExcluded: 0, partial: true});
     let completionReason = 'complete', exhausted = false, tasks = [];
@@ -694,6 +726,7 @@
         if (config.mode === 'catalog' && !catalogRun.readCards.has(task.key)) catalogRun.readCards.set(task.key, new Map());
         const readCards = config.mode === 'catalog' ? catalogRun.readCards.get(task.key) : null;
         operation.targetIds = task.targetIds;
+        operation.progress = null;
         try {
           // A fresh list query invalidates continuation. Only our acknowledged
           // detail reads may rebind the anchor after replacing a course card.
@@ -704,6 +737,20 @@
             const anchor = currentPanels()[0];
             continuation = {key: task.key, anchor, anchorKey: anchor ? panelKey(anchor) : null, done: new Set()};
           }
+          if (operation.compact) {
+            operation.uiPending = false;
+            // Count the complete category, never use a page size as the total.
+            while (moreButton()) {
+              if (Date.now() >= yieldAt) throw fail('budget', '继续统计课程。');
+              const before = currentPanels().length;
+              await appendCategory(operation, category);
+              operation.uiPending = false;
+              if (moreButton() && currentPanels().length <= before)
+                throw fail('dom', '课程分页没有增加，不能确认课程总数。');
+            }
+            operation.progress = {read: continuation.done.size, total: currentPanels().length};
+            await setStep(operation, category, 'query');
+          }
           while (true) {
             const panels = currentPanels();
             if (currentRows().some(row => !panels.includes(row.closest('.panel')))) throw fail('dom', '课程列表与详情卡片结构不匹配，不能确认目录完整。');
@@ -712,10 +759,12 @@
             for (const key of keys) {
               if (!key) throw fail('dom', '课程卡片缺少稳定标识，目录完整性无法核验。');
               if (continuation.done.has(key)) continue;
+              if (operation.compact && Date.now() >= yieldAt) throw fail('budget', '继续读取课表。');
               const panel = currentPanel(category, key);
               const roster = readCards ? panelRoster(panel) : null;
               if (roster && readCards.get(key) === roster) {
                 continuation.done.add(key);
+                if (operation.compact) operation.progress.read = continuation.done.size;
                 continue;
               }
               // Point targets may share a course query; expand and publish only cards with those class IDs.
@@ -723,6 +772,7 @@
                   !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
               const rows = await expandDetails(operation, panel, category);
               const verifiedRoster = readCards ? rowsRoster(rows) : null;
+              if (operation.compact) operation.progress.read = continuation.done.size + 1;
               await publishRows(operation, rows, category, tally, batchScope);
               continuation.done.add(key);
               if (verifiedRoster) readCards.set(key, verifiedRoster);

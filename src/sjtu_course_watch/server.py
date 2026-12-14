@@ -112,7 +112,11 @@ def normalize_scan_status(value):
     category = value.get("category", "")
     if not isinstance(category, str):
         return None
-    return {"category": category[:100], "step": value["step"]}
+    status = {"category": category[:100], "step": value["step"]}
+    read, total = value.get("read"), value.get("total")
+    if type(read) is int and type(total) is int and 0 <= read <= total <= 1000000:
+        status.update(read=read, total=total)
+    return status
 
 
 def atomic_json(path, value, *, compact=False):

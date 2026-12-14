@@ -673,7 +673,7 @@ function render(s){
  const retrying=ready&&autoRetry&&!s.pending&&s.retryInSeconds>0&&!!s.lastError;
  countdown.hidden=!(waitingForSchool||retrying);
  countdown.textContent=countdown.hidden?'':waitClock(autoRetry?Math.max(s.retryInSeconds||0,s.schoolWaitSeconds||0):s.schoolWaitSeconds);
- const scan=s.pending?.scanStatus;
+ const scan=s.pending?.scanStatus||(s.activity==='catalog'&&s.lastCycle?.completionReason==='budget'&&s.catalogProgress?.fetched?s.lastCycle.scanStatus:null);
  const reading=s.activity==='catalog',catalogError=typeof s.catalog?.error==='string'?s.catalog.error:s.catalog?.error?.message;
  const progress=s.catalogProgress;
  const processed=progress?(progress.reused||0)+(progress.fetched||0):(s.pending?.accepted_rows||0);
@@ -685,6 +685,18 @@ function render(s){
   const info=(scan?.category?scan.category+' · ':'')+'已载入 '+s.catalog.courses.length+' 个教学班 · 已核对详情 '+processed+' 个教学班';
   $('catalogNotice').textContent='正在更新课程列表 · '+info;
   $('processDetail').textContent='正在更新课程仓库 · '+info;
+ }
+ const notice=$('catalogNotice');
+ notice.classList.toggle('syncLive',reading&&!catalogError);
+ if(!reading||!Number.isInteger(scan?.total))notice.style?.setProperty('--progress','0%');
+ if(reading&&!catalogError&&scan?.category&&(Number.isInteger(scan.total)||['category','reset','query','more'].includes(scan.step))){
+  const lang=globalThis.SJTUI18n?.locale()||'zh-CN';
+  const counted=Number.isInteger(scan.total)&&Number.isInteger(scan.read);
+  const verb=lang==='en'?(counted?'Reading':'Counting courses'):lang==='zh-TW'?(counted?'正在讀取':'正在統計課程'):(counted?'正在读取':'正在统计课程');
+  const line=verb+' · '+scan.category+(counted?'   '+scan.read+' / '+scan.total:' …');
+  notice.textContent=line;
+  $('processDetail').textContent=line;
+  notice.style?.setProperty('--progress',counted?(scan.total?100*scan.read/scan.total:100)+'%':'0%');
  }
  if(waitingForSchool||retrying)$('processDetail').textContent=autoRetry?'倒计时结束后自动重试，可随时停止。':'倒计时结束后可手动查询，不会自动开始监测。';
  $('storageError').hidden=!s.storageError;$('storageError').textContent=s.storageError||'';

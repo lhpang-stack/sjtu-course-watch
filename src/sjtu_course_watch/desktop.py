@@ -5,6 +5,7 @@ import hashlib
 import re
 import json
 import math
+import os
 import threading
 import time
 
@@ -1030,6 +1031,12 @@ def _show_existing(window, channel):
 
 
 def run_desktop(runtime, port, no_audio=False):
+    # The school tab remains the active data source while the dashboard is
+    # visible. Avoid Chromium batching its timers into minute-long wakeups.
+    flag = "--disable-background-timer-throttling"
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if flag not in flags.split():
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + flag).strip()
     application = QApplication.instance() or QApplication([])
     application.setApplicationName("SJTU Course Watch")
     name = channel_name(runtime)
