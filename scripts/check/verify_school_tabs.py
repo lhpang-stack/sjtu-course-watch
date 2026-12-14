@@ -128,6 +128,36 @@ def check_tabs(window, controller):
     assert not window.close_tab_action.isVisible()
     window.assistant_action.trigger()
     assert window.tabs.currentWidget() == window.dashboard
+    for activity in ("monitor", "catalog"):
+        with patch.object(controller, "activity", activity):
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+            with patch.object(QWebEngineView, "setUrl") as opened:
+                window.navigation.setCurrentIndex(1)
+                opened.assert_called_once_with(QUrl(SELECTION_URL))
+            settle(.2)
+            existing = window.tabs.currentWidget()
+            assert existing in window.extra_views and existing.page().manual
+            existing.setHtml("<input value='pending'>", QUrl(SELECTION_URL))
+            wait_document(window, existing, "https://i.sjtu.edu.cn")
+            # Ignore unrelated resources (e.g. a late favicon). No navigation
+            # or reload of the manual document is permitted here.
+            loads = []
+            existing.loadStarted.connect(lambda: loads.append(True))
+            before = offline.urls.count(SELECTION_URL)
+            window.navigation.setCurrentIndex(1)
+            settle(.1)
+            assert window.tabs.currentWidget() is existing and not loads
+            assert offline.urls.count(SELECTION_URL) == before
+            assert window.navigation.currentIndex() == window.tabs.currentIndex(), "Active tab no longer matches visible form"
+            window.navigation.setCurrentIndex(0)
+            window.navigation.setCurrentIndex(1)
+            assert window.tabs.currentWidget() is existing and not loads
+            assert offline.urls.count(SELECTION_URL) == before
+            window.close_school_tab(existing)
+            assert window.tabs.currentWidget() is window.dashboard
+            assert window.navigation.currentIndex() == 0 and window.tabs.count() == 2
+    assert controller.running and controller.monitor_run_id == run
+    print("PASS repeated portal navigation keeps the active manual form and tab selection aligned")
     for selector in ("#selectionLink", ".schoolShortcuts a:last-child"):
         window.dashboard.page().runJavaScript("document.querySelector('" + selector + "').click()")
         settle()

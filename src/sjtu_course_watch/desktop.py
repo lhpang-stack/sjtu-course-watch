@@ -447,6 +447,14 @@ class DesktopWindow(QMainWindow):
         if (index == 1 and self.tabs.currentIndex() != index
                 and self.controller.activity in {"catalog", "monitor"}):
             self.open_official(SELECTION_URL)
+            # Focusing an already visible form emits no currentChanged signal.
+            # Restore the tab indicator without recursively routing a second click.
+            if self.navigation.currentIndex() != self.tabs.currentIndex():
+                previous = self.navigation.blockSignals(True)
+                try:
+                    self.navigation.setCurrentIndex(self.tabs.currentIndex())
+                finally:
+                    self.navigation.blockSignals(previous)
             return
         self.tabs.setCurrentIndex(index)
 
