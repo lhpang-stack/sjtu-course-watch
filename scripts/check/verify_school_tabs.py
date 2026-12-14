@@ -276,6 +276,7 @@ def check_tabs(window, controller):
         settle(.3)
         assert window.tabs.tabText(window.tabs.currentIndex()) == label
         assert not window.check_action.isEnabled() and window.reload_action.isEnabled()
+        assert window.reload_action.isVisible() and window.check_action.isVisible()
         prefix = {"zh-CN":"等待检查", "zh-TW":"等待檢查", "en":"Wait"}[lang]
         assert window.check_action.text().startswith(prefix + " 00:12:")
         window.check_action.trigger()
@@ -285,8 +286,10 @@ def check_tabs(window, controller):
     assert not window.reload_action.isEnabled() and not window.check_action.isEnabled()
     controller.school_retry_at = controller.monotonic()
     window.update_toolbar()
-    assert window.check_action.isEnabled() and window.reload_action.isEnabled()
+    assert window.check_action.isEnabled() and not window.reload_action.isEnabled()
     assert window.check_action.text()=="检查选课状态"
+    assert window.check_action.isVisible() and not window.reload_action.isVisible()
+    print("PASS primary selection page offers one status refresh action")
     window.tabs.setCurrentWidget(manual)
     print("PASS trilingual toolbar wait expires without requesting school data")
     assert window.check_action.isEnabled()
