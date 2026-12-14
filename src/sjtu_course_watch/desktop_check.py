@@ -62,7 +62,7 @@ def run_check(output):
                     check("dashboard renders monitoring view", isinstance(value, list) and value[0] == "监测中心")
                     check("dashboard cannot access school native channel", isinstance(value, list) and value[1] == "undefined")
                     def shell_checked():
-                        check("native tabs follow English interface", window.tabs.tabText(1) == "School enrollment")
+                        check("native tabs follow English interface", window.tabs.tabText(1) == "Course enrollment" and window.navigation.tabText(1) == "Course enrollment")
                         check(LIGHT_SHELL_CHECK, window.chrome_state == ["en", False])
                         ui_done.set()
                     window.dashboard.page().runJavaScript(
