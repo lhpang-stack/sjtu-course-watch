@@ -138,6 +138,19 @@ test('course rows survive selection and polling without replacing sibling nodes'
  assert.equal(first.children[0]['aria-pressed'],'true');
  assert.equal(first.children[1].textContent,'查看详情');
 });
+test('Help opens offline, and GitHub and desktop questions and answers agree',async()=>{
+ const h=await harness(), n=h.requests.length;
+ h.run("location.hash='#help';navigatePage()");
+ assert.equal(h.get('page-help').hidden,false);assert.equal(h.get('pageTitle').textContent,'帮助');
+ assert.equal(h.get('page-monitor').hidden,true);assert.equal(h.requests.length,n);
+ const html=fs.readFileSync(path.join(__dirname,'../src/sjtu_course_watch/resources/web/index.html'),'utf8');
+ const md=fs.readFileSync(path.join(__dirname,'../docs/guides/HELP.md'),'utf8');
+ const qa=[...html.split('id="page-help"')[1].matchAll(/<summary>(.*?)<\/summary><p>(.*?)<\/p>/g)].map(m=>m.slice(1));
+ assert.ok(qa.length>=12);
+ assert.deepEqual(qa,[...md.matchAll(/^### (.+)\n\n(.+)$/gm)].map(m=>m.slice(1)));
+ const dict={};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/sjtu_course_watch/resources/web/locales.js'),'utf8'),dict);
+ for(const value of qa.flat())assert.ok(dict.SJTU_MESSAGES.en[value]);
+});
 test('settings opens as a separate modal and persists appearance',async()=>{
  const saved={},h=await harness(saved);
  h.get('openSettings').onclick();assert.equal(h.get('preferences').open,true);
@@ -1010,7 +1023,7 @@ test('connected school button checks without reopening the work page',async()=>{
 });
 test('removed page bookmarks fall back to monitoring without changing targets',async()=>{
  const h=await harness();await h.render({active:false},{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});
- for(const page of ['account','settings','help']){h.run("location.hash='#"+page+"';navigatePage()");assert.equal(h.get('page-monitor').hidden,false);assert.equal(h.run('chosenClasses.has("a")'),true);}
+ for(const page of ['account','settings','legacy']){h.run("location.hash='#"+page+"';navigatePage()");assert.equal(h.get('page-monitor').hidden,false);assert.equal(h.run('chosenClasses.has("a")'),true);}
 });
 test('settings uses local preferences and yields to an alert',async()=>{
  const h=await harness(),n=h.requests.length;

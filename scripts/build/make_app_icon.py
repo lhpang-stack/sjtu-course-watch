@@ -14,19 +14,30 @@ def rounded(x, y, left, top, right, bottom, radius):
 def pixel(x, y):
     if not rounded(x, y, 32, 32, 992, 992, 205):
         return (0, 0, 0, 0)
-    color = (15, 46, 91, 255)
-    if rounded(x, y, 208, 215, 816, 815, 68):
-        color = (248, 251, 255, 255)
-    if rounded(x, y, 270, 277, 303, 753, 16):
-        color = (149, 186, 231, 255)
-    for top, right in ((365, 700), (493, 657), (621, 715)):
-        if rounded(x, y, 363, top, right, top + 43, 18):
-            color = (15, 46, 91, 255)
-    distance = (x - 769) ** 2 + (y - 247) ** 2
-    if distance <= 116 ** 2:
-        color = (248, 251, 255, 255)
-    if distance <= 92 ** 2:
-        color = (58, 131, 230, 255)
+    light = int((2048 - x - y) / 36)
+    color = (7 + light // 3, 26 + light, 61 + 2 * light, 255)
+    if y < 512 and not rounded(x, y, 41, 43, 983, 983, 198):
+        color = (95, 148, 213, 255)
+    if rounded(x, y, 197, 224, 827, 839, 76):
+        color = (6, 26, 60, 255)
+    if rounded(x, y, 197, 195, 827, 814, 76):
+        color = (158, 186, 224, 255)
+    if rounded(x, y, 197, 192, 827, 793, 76):
+        shade = int((y - 192) / 19)
+        color = (255 - shade, 255 - shade // 2, 255, 255)
+    if rounded(x, y, 260, 269, 301, 719, 20):
+        color = (76, 137, 214, 255)
+    for top, right in ((333, 699), (473, 593), (613, 538)):
+        if rounded(x, y, 363, top, right, top + 54, 25):
+            color = (19, 54, 104, 255)
+    distance = (x - 734) ** 2 + (y - 687) ** 2
+    if distance <= 171 ** 2:
+        color = (245, 250, 255, 255)
+    if distance <= 147 ** 2:
+        glow = int((840 - y) / 4)
+        color = (20, 70 + glow, 156 + glow, 255)
+        if rounded(x, y, 715, 581, 753, 705, 19) or rounded(x, y, 715, 668, 828, 706, 19):
+            color = (255, 255, 255, 255)
     return color
 
 

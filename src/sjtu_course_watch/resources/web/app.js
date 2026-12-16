@@ -489,10 +489,10 @@ function renderCourses(){
  $('topPageLabel').textContent=(catalogPage+1)+' / '+pages;
  $('topPrevious').disabled=catalogPage===0;$('topNext').disabled=catalogPage>=pages-1;
 }
-const pages={monitor:['监测中心','','stepMonitor'],console:['控制台','','stepConsole']};
+const pages={monitor:['监测中心','','stepMonitor'],console:['控制台','','stepConsole'],help:['帮助','','stepHelp']};
 function navigatePage(){
  const name=(location.hash||'#monitor').slice(1);
- activePage=['console','connection','records'].includes(name)?'console':'monitor';
+ activePage=name==='help'?'help':['console','connection','records'].includes(name)?'console':'monitor';
  const library=name==='catalog';
  document.body.classList.toggle('libraryView',library);
  $('stepCatalog').classList.toggle('active',library);
@@ -613,7 +613,7 @@ function setProcessState(kind,title){
  const art=kind==='error'&&['unknown','expired'].includes(state?.session?.status)&&!failures?'login':kind;
  panel.setAttribute('data-state',kind);
  if(icon.getAttribute?.('data-icon')!==art){
-  icon.innerHTML='<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+statusArt[art]+'</svg>';
+  icon.innerHTML='<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><defs><linearGradient id="medallion" x2="0" y2="1"><stop stop-color="#477fc1"/><stop offset=".48" stop-color="#1b4a86"/><stop offset="1" stop-color="#092958"/></linearGradient></defs>'+statusArt[art]+'</svg>';
   icon.setAttribute('data-icon',art);
  }
  if(title&&$('processTitle').textContent!==title)$('processTitle').textContent=title;
@@ -690,7 +690,7 @@ function renderSession(s){
  const outside=session.status==='outside_period',confirmed=session.status==='valid';
  $('sessionCard').hidden=!native;
  $('loginGuide').hidden=native;
- $('processPanel').hidden=native&&!s.running&&!s.alarm?.active&&s.activity==='idle'&&
+ $('processPanel').hidden=activePage==='help'||native&&!s.running&&!s.alarm?.active&&s.activity==='idle'&&
   (activePage==='console'||(location.hash==='#catalog'&&confirmed&&catalogReady()&&!s.lastError&&!s.schoolWaitSeconds&&!s.catalog.error));
  $('loginState').textContent=waiting?'等待完成登录':(confirmed||(outside&&session.accountLabel))?'已确认':session.status==='expired'?'需要学校登录':session.status==='checking'?'正在检查…':'待确认';
 
@@ -855,7 +855,7 @@ function renderOffline(){
  $('bridge').textContent='本机程序未连接';$('bridge').className='pill bad';
  $('status').textContent='监测状态待确认';
  setProcessState('error','本机程序连接中断');
- $('processPanel').hidden=false;$('processDetail').hidden=false;
+ $('processPanel').hidden=activePage==='help';$('processDetail').hidden=false;
  for(const id of ['statusDetail','processDetail','connectionDetail','sampleState'])$(id).textContent=retry;
  $('phaseDates').hidden=true;
  for(const id of ['loginState','accountBadge','termBadge','roundBadge'])$(id).textContent='待确认';
@@ -947,7 +947,7 @@ let previousView=location.hash||'#monitor',motion;
 window.addEventListener('hashchange',()=>{
  const next=location.hash||'#monitor';
  if(previousView===next)return;
- const order=['#monitor','#catalog','#console'];
+ const order=['#monitor','#catalog','#console','#help'];
  const offset=order.indexOf(next)>=order.indexOf(previousView)?8:-8;
  previousView=next;
  motion?.cancel();
@@ -995,7 +995,9 @@ $('nextPage').onclick=$('topNext').onclick=()=>turnPage(1);
 document.addEventListener?.('keydown',event=>{
  if($('preferences').open||$('courseDialog').open||$('refreshDialog').open||event.isComposing||event.defaultPrevented)return;
  if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='f'){
-  event.preventDefault();if(location.hash!=='#catalog'){location.hash='#catalog';navigatePage();}$('filter').focus();$('filter').select?.();
+  event.preventDefault();
+  if(activePage==='help'){$('helpQuery').focus();$('helpQuery').select?.();return;}
+  if(location.hash!=='#catalog'){location.hash='#catalog';navigatePage();}$('filter').focus();$('filter').select?.();
  }
 });
 let intervalDirty=false,intervalSaving=false,intervalTimer=null;
@@ -1030,6 +1032,34 @@ document.addEventListener?.('click',event=>{
  if(!glyph)return;
  glyph.animate?.([{scale:1},{scale:.86,offset:.35},{scale:1}],{duration:150,easing:'ease-out'});
 },true);
+const helpDefaults=new Map();
+function filterHelp(){
+ const query=normalizeSearch($('helpQuery').value);
+ const terms=query.split(/\s+/).filter(Boolean);
+ let total=0;
+ for(const group of $('page-help').querySelectorAll?.('.guideGroup')||[]){
+  let count=0;
+  const title=group.querySelector('h2').textContent;
+  for(const item of group.querySelectorAll('details')){
+   const haystack=normalizeSearch(title+' '+item.textContent);
+   item.hidden=!terms.every(t=>haystack.includes(t));
+   if(query){
+    if(!helpDefaults.has(item))helpDefaults.set(item,item.open);
+    item.open=!item.hidden;
+   }else if(helpDefaults.has(item))item.open=helpDefaults.get(item);
+   if(!item.hidden)count++;
+  }
+  group.hidden=count===0;
+  total+=count;
+ }
+ if(!query)helpDefaults.clear();
+ $('clearHelp').hidden=!query;
+ $('helpEmpty').hidden=total>0;
+}
+$('helpQuery').oninput=filterHelp;
+$('clearHelp').onclick=()=>{$('helpQuery').value='';filterHelp();$('helpQuery').focus();};
+$('helpQuery').onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing)$('clearHelp').onclick();};
+$('helpSettings').onclick=()=>$('openSettings').onclick();
 const systemDark=window.matchMedia('(prefers-color-scheme: dark)');
 function applyAppearance(){
  const mode=$('appearance').value;
@@ -1046,5 +1076,5 @@ $('closeCourseDialog').onclick=()=>$('courseDialog').close();
 
 
 
-if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{renderMonitorTimer();categoryRenderKey=null;monitorRenderKey=null;if(state)renderCatalog();});
+if(document.addEventListener)document.addEventListener('sjtu-language-change',()=>{if($('helpQuery').value)filterHelp();renderMonitorTimer();categoryRenderKey=null;monitorRenderKey=null;if(state)renderCatalog();});
 globalThis.sjtuDashboardReady=true;
