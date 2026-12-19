@@ -298,23 +298,39 @@
     const code = classIdentity(className);
     const selection = count(row.querySelector('font.jxbrs'));
     const state = displayState(row, selection);
+    const capacity = visibleCapacity(row, state) ?? count(row.querySelector('font.jxbrl'), true);
     return {id, code, className, name: text(row.closest('.panel')?.querySelector('.kcmc a')) || code,
-      selection, capacity: visibleCapacity(row, state), displayState: state,
+      selection, capacity, displayState: state,
       selectionAt: Date.now() / 1000, category: category.label, categoryId: category.id};
   }
   const COURSE_FIELDS = Object.freeze({teachers: ['jsxmzc', '上课教师'], schedule: ['sksj', '上课时间'],
     location: ['jxdd', '教学地点'], department: ['kkxymc', '开课学院'], campus: ['xqumc', '校区'],
     notes: ['xkbz', '选课备注'], courseType: ['kcxz', '课程性质'], teachingLanguage: ['skfsmc', '授课语言']});
-  // The initial portal list has no timetable. Read only the three teaching
-  // cells and title once the portal renders them. IDs bind monitoring targets.
+  // The initial portal list has no timetable. Read teaching cells plus any already-loaded
+  // seat counts, credits, and details without extra requests.
   function timetableRow(row, category) {
     const className = text(row.querySelector('td.jxbmc'));
     const code = classIdentity(className);
     const name = text(row.closest('.panel')?.querySelector('.kcmc a'));
     const cells = ['jsxmzc', 'sksj', 'jxdd'].map(key => row.querySelector('td.' + key));
     const [teachers, schedule, location] = cells.map(cell => String(cell?.innerText ?? cell?.textContent ?? '').trim());
+    const selection = count(row.querySelector('font.jxbrs'));
+    const state = displayState(row, selection);
+    const capacity = count(row.querySelector('font.jxbrl'), true) ?? visibleCapacity(row, state);
+    const creditsText = text(row.querySelector('td.jxbxf'));
+    const credits = /^\d+(?:\.\d+)?$/.test(creditsText) ? Number(creditsText) : null;
+    const extra = {}, detailFields = {};
+    for (const [key, [selector, label]] of Object.entries(COURSE_FIELDS)) {
+      if (['teachers', 'schedule', 'location'].includes(key)) continue;
+      const cell = row.querySelector('td.' + selector);
+      const val = String(cell?.innerText ?? cell?.textContent ?? '').trim().slice(0, 4000);
+      extra[key] = ['undefined', 'null'].includes(val) ? '' : val;
+      if (extra[key]) detailFields[label] = extra[key];
+    }
+    const observedAt = Date.now() / 1000;
     return {id: rowId(row), code, name, className, teachers, schedule, location,
-      categoryIds: [category.id], observedAt: Date.now()/1000,
+      ...extra, credits, selection, capacity, displayState: state, detailFields,
+      categoryIds: [category.id], categoryLabels: [category.label], observedAt,
       detailsComplete: !!code && !!name && visible(row) && cells.every(Boolean) &&
         ![teachers,schedule,location].some(value => /^(undefined|null)$/.test(value))};
   }
@@ -797,9 +813,14 @@
                 if (operation.compact) operation.progress.read = continuation.done.size;
                 continue;
               }
-              // Point targets may share a course query; expand and publish only cards with those class IDs.
-              if (task.targetIds && !panelRows(panel).some(row => classIdentity(text(row.querySelector('td.jxbmc'))) === task.keyword) &&
-                  !clean(panel.querySelector('.kcmc')?.textContent).startsWith('(' + task.keyword + ')')) { continuation.done.add(key); continue; }
+              // Point targets may share a course query; expand and publish only cards matching the course code.
+              if (task.targetIds) {
+                const headerRaw = clean(panel.querySelector('.kcmc')?.textContent).replace(/（/g, '(').replace(/）/g, ')');
+                const codeEsc = task.keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const headerHit = new RegExp('(^|[^A-Za-z0-9])' + codeEsc + '([^A-Za-z0-9]|$)', 'i').test(headerRaw);
+                const rowHit = panelRows(panel).some(row => classIdentity(text(row.querySelector('td.jxbmc'))) === task.keyword);
+                if (!rowHit && !headerHit) { continuation.done.add(key); continue; }
+              }
               const rows = await expandDetails(operation, panel, category);
               const verifiedRoster = readCards ? rowsRoster(rows) : null;
               if (buffer) {

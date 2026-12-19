@@ -654,7 +654,7 @@ test('Desktop reads multiple portal pages without direct requests or extension n
   assert.equal(h.batches.flatMap(batch => batch.catalog.courses).length, 2);
   assert.equal(h.clickCount('more'), 1);
   const rows=h.batches.flatMap(batch=>batch.catalog.courses);
-  assert.ok(rows.every(row=>row.location==='Room 1' && row.teachers==='Teacher' && !('selection' in row) && !('detailFields' in row)));
+  assert.ok(rows.every(row=>row.location==='Room 1' && row.teachers==='Teacher' && row.detailsComplete===true));
   assert.deepEqual(h.batches.filter(batch=>batch.catalog.courses.length).map(batch=>[batch.scanStatus.read,batch.scanStatus.total]),[[1,2],[2,2]]);
   assert.ok(!h.calls.some(({message}) => message.type.startsWith('watch_network')));
 });

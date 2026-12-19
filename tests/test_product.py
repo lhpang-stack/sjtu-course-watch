@@ -448,6 +448,20 @@ class ProductTests(unittest.TestCase):
                 self.assertFalse(self.controller.alarm["active"])
                 self.controller.stop()
 
+    def test_count_confirmed_unknown_round_observations_succeed_without_alarm(self):
+        # Lottery ("海选") rounds report live selection & capacity with displayState="unknown".
+        # They must confirm coverage cleanly without firing false errors or alarms.
+        self.start(categories=["tab-a"])
+        obs = self.observation(1, selection=42, capacity=35, displayState="unknown")
+        self.controller.receive_result(self.peer, self.message(observations=[obs]))
+        state = self.controller.state()
+        self.assertFalse(state["alarm"]["active"])
+        self.assertEqual(state["unconfirmedIds"], [])
+        self.assertEqual(state["lastCycle"]["outcome"], "complete")
+        self.assertIsNone(state["lastError"])
+        self.assertEqual(state["observations"][0]["selection"], 42)
+        self.assertEqual(state["observations"][0]["capacity"], 35)
+
     def previous_alert(self):
         self.start()
         self.controller.receive_result(self.peer, self.message(observations=[self.observation()]))

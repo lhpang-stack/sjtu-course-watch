@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import secrets
 import signal
@@ -39,23 +40,84 @@ BRIDGE_PROTOCOL = PROTOCOL
 SELECTION_URL = "https://i.sjtu.edu.cn/xsxk/zzxkyzb_cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
 DEFAULT_CONFIG = {
     "mode": "selection_drop", "categoriesAll": True,
-    "intervalSeconds": 5, "sampleTimeoutSeconds": 180,
+    "intervalSeconds": 5, "jitterPercent": 20, "sampleTimeoutSeconds": 180,
     "selectionUrl": SELECTION_URL,
 }
-DEFAULT_ALARM_SETTINGS = {"volumePercent": 85}
+DEFAULT_ALARM_SETTINGS = {
+    "volumePercent": 80,
+    "muted": False,
+    "repeatCount": 0,
+    "systemNotification": True,
+    "quietHoursEnabled": False,
+    "quietHoursStart": "23:00",
+    "quietHoursEnd": "07:00",
+}
 
 
 def number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def validate_alarm_settings(patch):
-    if not isinstance(patch, dict) or set(patch) != {"volumePercent"}:
-        raise ValueError("铃声设置只接受 volumePercent")
-    volume = patch["volumePercent"]
+def parse_clock_minutes(value):
+    if not isinstance(value, str):
+        raise ValueError("免打扰时间须为 HH:MM 格式（00:00–23:59）")
+    match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", value.strip())
+    if not match:
+        raise ValueError("免打扰时间须为 HH:MM 格式（00:00–23:59）")
+    return int(match.group(1)) * 60 + int(match.group(2))
+
+
+def in_quiet_hours(settings, timestamp):
+    if not isinstance(settings, dict) or not settings.get("quietHoursEnabled"):
+        return False
+    start = parse_clock_minutes(settings.get("quietHoursStart", DEFAULT_ALARM_SETTINGS["quietHoursStart"]))
+    end = parse_clock_minutes(settings.get("quietHoursEnd", DEFAULT_ALARM_SETTINGS["quietHoursEnd"]))
+    if start == end:
+        return False
+    local = time.localtime(timestamp)
+    minute = local.tm_hour * 60 + local.tm_min
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end
+
+
+def apply_jitter(delay, jitter_percent, *, minimum=2, rng=random.uniform):
+    if jitter_percent <= 0 or delay <= 0:
+        return delay
+    spread = delay * (jitter_percent / 100.0)
+    return max(minimum, delay + rng(-spread, spread))
+
+
+def validate_alarm_settings(patch, previous=None):
+    if not isinstance(patch, dict) or not patch or set(patch) - set(DEFAULT_ALARM_SETTINGS):
+        raise ValueError("铃声设置包含不支持的字段")
+    settings = copy.deepcopy(previous if previous is not None else DEFAULT_ALARM_SETTINGS)
+    settings.update(patch)
+    volume = settings["volumePercent"]
     if not number(volume) or int(volume) != volume or not 0 <= volume <= 100:
         raise ValueError("铃声音量必须是 0–100 的整数")
-    return {"volumePercent": int(volume)}
+    if not isinstance(settings["muted"], bool):
+        raise ValueError("静音开关必须是布尔值")
+    repeat = settings["repeatCount"]
+    if not number(repeat) or int(repeat) != repeat or not 0 <= repeat <= 20:
+        raise ValueError("铃声重复次数必须是 0–20 的整数")
+    if not isinstance(settings["systemNotification"], bool):
+        raise ValueError("系统通知开关必须是布尔值")
+    if not isinstance(settings["quietHoursEnabled"], bool):
+        raise ValueError("免打扰开关必须是布尔值")
+    start = settings["quietHoursStart"]
+    end = settings["quietHoursEnd"]
+    parse_clock_minutes(start)
+    parse_clock_minutes(end)
+    return {
+        "volumePercent": int(volume),
+        "muted": settings["muted"],
+        "repeatCount": int(repeat),
+        "systemNotification": settings["systemNotification"],
+        "quietHoursEnabled": settings["quietHoursEnabled"],
+        "quietHoursStart": start.strip(),
+        "quietHoursEnd": end.strip(),
+    }
 
 
 def validate_config(previous, patch):
@@ -67,6 +129,10 @@ def validate_config(previous, patch):
         value = config[key]
         if not number(value) or not low <= value <= high:
             raise ValueError(f"{key} 必须在 {low}–{high} 之间")
+    jitter = config.get("jitterPercent", DEFAULT_CONFIG["jitterPercent"])
+    if not number(jitter) or int(jitter) != jitter or not 0 <= jitter <= 50:
+        raise ValueError("jitterPercent 必须是 0–50 的整数")
+    config["jitterPercent"] = int(jitter)
     if config["selectionUrl"] != SELECTION_URL:
         raise ValueError("仅支持指定的交大自主选课页面")
     if config["mode"] != "selection_drop" or not isinstance(config["categoriesAll"], bool):
@@ -151,13 +217,18 @@ class NativeAlarm:
     def __init__(self, no_audio=False, sound_path=None):
         self.no_audio = no_audio
         self.sound_path = Path(sound_path or ROOT / "audio" / "alarm.wav")
-        self.volume_percent = 85
+        self.volume_percent = DEFAULT_ALARM_SETTINGS["volumePercent"]
+        self.muted = DEFAULT_ALARM_SETTINGS["muted"]
+        self.repeat_count = DEFAULT_ALARM_SETTINGS["repeatCount"]
+        self.system_notification = DEFAULT_ALARM_SETTINGS["systemNotification"]
+        self.played_count = 0
         self.active = threading.Event()
         self.closed = threading.Event()
         self.process_lock = threading.RLock()
         self.audio_process = None
         self.notification_process = None
         self.notification_formatter = None
+        self.desktop_notifier = None
         self.notification_generation = 0
         self.notification_error = None
         self.sound_error = None
@@ -165,13 +236,16 @@ class NativeAlarm:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="watch-alarm")
         self.thread.start()
 
+    def _effective_volume(self):
+        return 0 if self.muted else self.volume_percent
+
     def activate(self, title, message):
         self.resume()
         with self.process_lock:
             self._stop_notification()
             self.notification_error = None
             # Automated --no-audio runs must not show native notifications.
-            if not self.no_audio:
+            if not self.no_audio and self.system_notification:
                 generation = self.notification_generation
                 if self.notification_formatter:
                     threading.Thread(target=self._translated_notification, args=(title, message, generation),
@@ -186,8 +260,17 @@ class NativeAlarm:
     def _post_notification(self, title, message, generation):
         from .platform_services import start_notification
         with self.process_lock:
-            if generation != self.notification_generation or not self.active.is_set() or self.closed.is_set():
+            if (generation != self.notification_generation or not self.active.is_set()
+                    or self.closed.is_set() or not self.system_notification):
                 return
+            desktop_notifier = self.desktop_notifier
+            if desktop_notifier is not None:
+                try:
+                    if desktop_notifier(title, message):
+                        return
+                except Exception as exc:
+                    self.notification_error = f"系统通知未能启动（{type(exc).__name__}）。"
+                    return
             try:
                 self.notification_process = start_notification(title, message)
             except OSError as exc:
@@ -208,12 +291,37 @@ class NativeAlarm:
     def set_volume(self, percent):
         with self.process_lock:
             self.volume_percent = percent
+            self.played_count = 0
             self.generation += 1
             self.sound_error = None
         self._stop_audio()
 
+    def set_settings(self, settings):
+        audio_changed = False
+        with self.process_lock:
+            new_volume = settings["volumePercent"]
+            new_muted = settings["muted"]
+            new_repeat = settings["repeatCount"]
+            new_notify = settings["systemNotification"]
+            if (new_volume != self.volume_percent or new_muted != self.muted
+                    or new_repeat != self.repeat_count):
+                audio_changed = True
+                self.volume_percent = new_volume
+                self.muted = new_muted
+                self.repeat_count = new_repeat
+                self.played_count = 0
+                self.generation += 1
+                self.sound_error = None
+            self.system_notification = new_notify
+            if not new_notify:
+                self._stop_notification()
+                self.notification_error = None
+        if audio_changed:
+            self._stop_audio()
+
     def resume(self):
         with self.process_lock:
+            self.played_count = 0
             self.sound_error = None
         self.active.set()
 
@@ -231,16 +339,19 @@ class NativeAlarm:
         with self.process_lock:
             if self.notification_process and self.notification_process.poll() not in (None, 0):
                 self.notification_error = "系统通知未能显示，请检查系统通知设置。"
+            repeat_completed = self.repeat_count > 0 and self.played_count >= self.repeat_count
             playing = False
-            if (self.active.is_set() and not self.no_audio and self.volume_percent > 0
-                    and self.sound_error is None and not self.closed.is_set() and self.audio_process is not None):
+            if (self.active.is_set() and not self.no_audio and self._effective_volume() > 0
+                    and not repeat_completed and self.sound_error is None
+                    and not self.closed.is_set() and self.audio_process is not None):
                 try:
                     playing = self.audio_process.poll() is None
                 except OSError:
                     # Windows waveOut may fail while releasing a completed buffer.
                     self.sound_error = "无法确认铃声播放状态，请检查音频设备。"
             return {"sounding": playing, "soundError": self.sound_error,
-                    "notificationError": self.notification_error}
+                    "notificationError": self.notification_error,
+                    "repeatCompleted": repeat_completed}
 
     def _stop_audio(self):
         with self.process_lock:
@@ -270,7 +381,12 @@ class NativeAlarm:
                 self._set_error("本地服务使用 --no-audio 启动，声音已禁用。")
                 self.closed.wait(0.25)
                 continue
-            if self.volume_percent == 0:
+            if self._effective_volume() == 0:
+                self.closed.wait(0.25)
+                continue
+            with self.process_lock:
+                repeat_done = self.repeat_count > 0 and self.played_count >= self.repeat_count
+            if repeat_done:
                 self.closed.wait(0.25)
                 continue
             if sys.platform not in {"darwin", "win32"}:
@@ -284,10 +400,12 @@ class NativeAlarm:
             process = None
             try:
                 with self.process_lock:
-                    if not self.active.is_set() or self.closed.is_set():
+                    effective_volume = self._effective_volume()
+                    if (not self.active.is_set() or self.closed.is_set() or effective_volume == 0
+                            or (self.repeat_count > 0 and self.played_count >= self.repeat_count)):
                         continue
                     from .platform_services import start_audio
-                    self.audio_process = start_audio(self.sound_path, self.volume_percent)
+                    self.audio_process = start_audio(self.sound_path, effective_volume)
                     process = self.audio_process
                     generation = self.generation
                     self.sound_error = None
@@ -297,7 +415,11 @@ class NativeAlarm:
                     process.kill()
                     process.wait(timeout=2)
                     raise OSError("音频播放超时")
-                if result != 0 and self.active.is_set() and not self.closed.is_set() and generation == self.generation:
+                if result == 0 and self.active.is_set() and not self.closed.is_set():
+                    with self.process_lock:
+                        if generation == self.generation:
+                            self.played_count += 1
+                elif result != 0 and self.active.is_set() and not self.closed.is_set() and generation == self.generation:
                     diagnostic = process.stderr.read(4096).decode("utf-8", errors="replace").strip()[:300] if process.stderr else ""
                     self._set_error(f"原生铃声播放失败（afplay 返回 {result}）：{diagnostic or '音频输出不可用'}")
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -320,10 +442,10 @@ class NativeAlarm:
 
 
 class Controller:
-    def __init__(self, runtime=None, notifier=None, clock=time.time, monotonic=time.monotonic):
+    def __init__(self, runtime=None, notifier=None, clock=time.time, monotonic=time.monotonic, rng=random.uniform):
         self.lock = threading.RLock()
         self.runtime = Path(runtime) if runtime else None
-        self.clock, self.monotonic = clock, monotonic
+        self.clock, self.monotonic, self.rng = clock, monotonic, rng
         self.notifier = notifier or NativeAlarm()
         self.alarm_settings = copy.deepcopy(DEFAULT_ALARM_SETTINGS)
         self.config = copy.deepcopy(DEFAULT_CONFIG)
@@ -348,8 +470,10 @@ class Controller:
                 atomic_json(self.runtime / "alarm-settings.json", self.alarm_settings)
             else:
                 self.alarm_settings = settings
-        if hasattr(self.notifier, "set_volume"):
-            self.notifier.set_volume(self.alarm_settings["volumePercent"])
+        if hasattr(self.notifier, "set_settings"):
+            self.notifier.set_settings(self.alarm_settings)
+        elif hasattr(self.notifier, "set_volume"):
+            self.notifier.set_volume(0 if self.alarm_settings["muted"] else self.alarm_settings["volumePercent"])
         self.detector = self._new_detector()
         self.detector_state = self.detector.process([], now=self.clock())
         self.peer = None
@@ -405,7 +529,11 @@ class Controller:
     @staticmethod
     def _empty_alarm():
         return {"active": False, "kind": None, "title": "", "message": "", "at": None,
-                      "snoozedUntil": None, "sounding": False, "nativeSounding": False, "soundError": None}
+                      "snoozedUntil": None, "sounding": False, "nativeSounding": False,
+                      "soundError": None, "quietHoursActive": False}
+
+    def _jittered_delay(self, delay, *, minimum=2):
+        return apply_jitter(delay, self.config.get("jitterPercent", 0), minimum=minimum, rng=self.rng)
 
     def authenticated(self, token):
         return isinstance(token, str) and len(token) <= 128 and hmac.compare_digest(token, self.token)
@@ -444,7 +572,15 @@ class Controller:
             self.alarm["eventId"] = details["id"]
         if details and details.get("failureId"):
             self.alarm["failureId"] = details["failureId"]
-        self.notifier.activate(title, message)
+        quiet_suppressed = kind != "test" and in_quiet_hours(self.alarm_settings, self.clock())
+        self.alarm["quietHoursActive"] = quiet_suppressed
+        if quiet_suppressed:
+            if hasattr(self.notifier, "pause"):
+                self.notifier.pause()
+            else:
+                self.notifier.acknowledge()
+        else:
+            self.notifier.activate(title, message)
         self._sync_alarm_status()
 
     def _failure(self, kind, message):
@@ -647,12 +783,14 @@ class Controller:
 
     def set_alarm_settings(self, patch):
         with self.lock:
-            settings = validate_alarm_settings(patch)
+            settings = validate_alarm_settings(patch, previous=self.alarm_settings)
             if self.runtime:
                 _save_setting(self.runtime / "alarm-settings.json", settings)
             self.alarm_settings = settings
-            if hasattr(self.notifier, "set_volume"):
-                self.notifier.set_volume(settings["volumePercent"])
+            if hasattr(self.notifier, "set_settings"):
+                self.notifier.set_settings(settings)
+            elif hasattr(self.notifier, "set_volume"):
+                self.notifier.set_volume(0 if settings["muted"] else settings["volumePercent"])
             self._sync_alarm_status()
 
     def snooze(self, seconds=60):
@@ -682,12 +820,24 @@ class Controller:
             self._sync_alarm_status()
 
     def _sync_alarm_status(self):
+        quiet_now = in_quiet_hours(self.alarm_settings, self.clock())
+        quiet_suppressed = quiet_now and self.alarm.get("kind") != "test"
+        if self.alarm["active"] and quiet_suppressed:
+            if hasattr(self.notifier, "pause"):
+                self.notifier.pause()
+            else:
+                self.notifier.acknowledge()
+        audible = (not self.alarm_settings.get("muted", False)
+                   and self.alarm_settings["volumePercent"] > 0
+                   and not quiet_suppressed)
         status = self.notifier.status() if hasattr(self.notifier, "status") else {
-            "sounding": self.alarm["active"] and self.snooze_deadline is None and self.alarm_settings["volumePercent"] > 0,
+            "sounding": self.alarm["active"] and self.snooze_deadline is None and audible,
             "soundError": None}
         self.alarm["soundError"] = status.get("soundError")
         self.alarm["notificationError"] = status.get("notificationError")
-        self.alarm["sounding"] = self.alarm["active"] and self.snooze_deadline is None and self.alarm_settings["volumePercent"] > 0
+        self.alarm["quietHoursActive"] = quiet_now
+        repeat_completed = bool(status.get("repeatCompleted"))
+        self.alarm["sounding"] = self.alarm["active"] and self.snooze_deadline is None and audible and not repeat_completed
         self.alarm["nativeSounding"] = bool(status.get("sounding")) and self.alarm["sounding"]
 
     def _alarm_tick(self):
@@ -898,6 +1048,8 @@ class Controller:
                 transient_first = self.failures == 1 and self.last_error and self.last_error["kind"] in {"dom", "network"}
                 if not transient_first:
                     delay = min(300, delay * 2 ** min(self.failures, 4))
+            else:
+                delay = self._jittered_delay(delay)
             self.next_sample = self.monotonic() + delay
             return True
 

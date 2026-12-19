@@ -30,7 +30,7 @@ function catalog() {
 function baseState() {
   return {token:'test-token',connected:true,compatible:true,running:true,activity:'monitor',session:{status:'valid'},catalog:catalog(),targets:{categoryIds:[],classIds:[],resolvedCount:0},
     detector:{indicators:[],coverage:{valid:0,total:0},warnings:[]},
-    config:{intervalSeconds:15,categoriesAll:true},alarmSettings:{volumePercent:85},events:[],
+    config:{intervalSeconds:15,jitterPercent:20,categoriesAll:true},alarmSettings:{volumePercent:80,muted:false,repeatCount:0,systemNotification:true,quietHoursEnabled:false,quietHoursStart:'23:00',quietHoursEnd:'07:00'},events:[],
     alarm:{active:false,kind:null,at:null,snoozedUntil:null,sounding:false,nativeSounding:false,soundError:null}};
 }
 function alert(overrides={}) {
@@ -42,7 +42,7 @@ async function harness(savedStorage={},initialState=null) {
   const systemThemeMock={matches:false,addEventListener(type,fn){this.listener=fn;}};
   let currentTime=1_000_000, server=initialState||baseState(), postFails=false, getFails=false, nextGetHold=null, nextPostHold=null;
   const get=id=>{if(!elements.has(id))elements.set(id,element());return elements.get(id);};
-  get('volume').value=85;
+  get('volume').value=80;
   class Clock extends Date {static now(){return currentTime;}}
   class AudioMock {
     constructor(url){this.url=url;this.paused=true;this.volume=1;this.plays=0;this.pauses=0;this.playVolumes=[];}
@@ -62,7 +62,7 @@ async function harness(savedStorage={},initialState=null) {
         if(postFails)throw Error('HTTP unavailable');
         const body=JSON.parse(options.body||'{}');
         if(url==='/api/config')server.config={...server.config,...body};
-        if(url==='/api/alarm-settings')server.alarmSettings.volumePercent=body.volumePercent;
+        if(url==='/api/alarm-settings')server.alarmSettings={...server.alarmSettings,...body};
         if(['/api/ack','/api/ack-open'].includes(url)&&server.alarm.kind==='availability'&&body.eventId===server.alarm.eventId){
           server.alarm={...server.alarm,active:false,sounding:false,nativeSounding:false};
           server.running=false;server.activity='idle';
@@ -124,8 +124,8 @@ test('console is the only destination for legacy tabs and the stage shows verifi
  assert.equal(h.get('startsAt').textContent,c.context.startsAt);
  for(const id of ['records','connection','console']){
   h.run("location.hash='#"+id+"';navigatePage()");
-  assert.equal(h.get('pageTitle').textContent,'控制台');
-  assert.equal(h.get('page-console').hidden,false);
+  assert.equal(h.get('pageTitle').textContent,'帮助');
+  assert.equal(h.get('page-help').hidden,false);
  }
  await h.render({active:false},{desktop:true,running:false,activity:'idle',session:{status:'expired'},catalog:c});
  assert.equal(h.get('phaseDates').hidden,true);
@@ -138,18 +138,15 @@ test('course rows survive selection and polling without replacing sibling nodes'
  assert.equal(first.children[0]['aria-pressed'],'true');
  assert.equal(first.children[1].textContent,'查看详情');
 });
-test('Help opens offline, and GitHub and desktop questions and answers agree',async()=>{
+test('Help opens offline with concise onboarding flow and discreet log drawer',async()=>{
  const h=await harness(), n=h.requests.length;
  h.run("location.hash='#help';navigatePage()");
  assert.equal(h.get('page-help').hidden,false);assert.equal(h.get('pageTitle').textContent,'帮助');
  assert.equal(h.get('page-monitor').hidden,true);assert.equal(h.requests.length,n);
  const html=fs.readFileSync(path.join(__dirname,'../src/sjtu_course_watch/resources/web/index.html'),'utf8');
- const md=fs.readFileSync(path.join(__dirname,'../docs/guides/HELP.md'),'utf8');
- const qa=[...html.split('id="page-help"')[1].matchAll(/<summary>(.*?)<\/summary><p>(.*?)<\/p>/g)].map(m=>m.slice(1));
- assert.ok(qa.length>=12);
- assert.deepEqual(qa,[...md.matchAll(/^### (.+)\n\n(.+)$/gm)].map(m=>m.slice(1)));
- const dict={};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/sjtu_course_watch/resources/web/locales.js'),'utf8'),dict);
- for(const value of qa.flat())assert.ok(dict.SJTU_MESSAGES.en[value]);
+ assert.match(html,/quickStartSteps/);
+ assert.match(html,/logDrawerSubtle/);
+ assert.ok(!/guideLead/.test(html));
 });
 test('settings opens as a separate modal and persists appearance',async()=>{
  const saved={},h=await harness(saved);
@@ -200,7 +197,7 @@ test('prefix and paired building/day filters normalize and do not confuse East U
 test('native success keeps browser silent; native soundError starts ready fallback',async()=>{
   const h=await harness();await h.enable();
   await h.render(alert({nativeSounding:true,soundError:null}));assert.equal(h.audio.paused,true);
-  await h.render(alert());assert.equal(h.audio.paused,false);assert.equal(h.audio.volume,.85);
+  await h.render(alert());assert.equal(h.audio.paused,false);assert.equal(h.audio.volume,.8);
 });
 test('stop pauses synchronously and failed ack cannot restart same event',async()=>{
   const h=await harness();await h.enable();await h.render(alert());h.failPost();
@@ -238,7 +235,7 @@ test('a delayed silent audio setup cannot mute a newer same-time event',async()=
  await h.get('confirmRefresh').onclick();
  await h.render(alert({eventId:'wave-2'}));
  h.audio.play=play;release();await h.flush();
- assert.equal(h.audio.paused,false);assert.equal(h.audio.volume,.85);
+ assert.equal(h.audio.paused,false);assert.equal(h.audio.volume,.8);
  assert.equal(h.run('dialogEvent'),'wave-2');
 });
 test('volume slider controls fallback immediately and server setting applies',async()=>{
@@ -393,7 +390,7 @@ test('next course event rings after a successful initially-unready confirmation'
   assert.deepEqual(h.audio.playVolumes,[0]);
   await h.render(alert({at:1001,eventId:'wave-2'}));
   assert.equal(h.audio.paused,false);
-  assert.deepEqual(h.audio.playVolumes,[0,.85]);
+  assert.deepEqual(h.audio.playVolumes,[0,.8]);
   assert.equal(h.get('refreshDialog').open,true);
 });
 
@@ -915,7 +912,7 @@ test('only known recovery types are shown, dismissal survives refresh',async()=>
  assert.equal(h.get('recoveryNotice').hidden,false);
  assert.equal(h.get('recoveryItems').children.length,2);
  assert.match(h.get('recoveryItems').children[1].textContent,/等待时间/);
- assert.match(h.get('recoveryItems').children[0].textContent,/85%/);
+ assert.match(h.get('recoveryItems').children[0].textContent,/80%/);
  h.get('dismissRecovery').onclick();await h.tick();
  assert.equal(h.get('recoveryNotice').hidden,true);
 });
@@ -948,10 +945,10 @@ test('identity strip and reuse process show live backend state',async()=>{
 test('page navigation preserves selected classes, alarm and performs no mutations',async()=>{
  const h=await harness();await h.render(alert(),{targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});
  const posts=h.requests.filter(r=>r.method==='POST').length;
- for(const page of ['monitor','console']){
+ for(const page of ['monitor','help']){
   h.run("location.hash='#"+page+"';navigatePage()");
   assert.equal(h.get('page-'+page).hidden,false);
-  for(const other of ['monitor','console'].filter(p=>p!==page))assert.equal(h.get('page-'+other).hidden,true);
+  for(const other of ['monitor','help'].filter(p=>p!==page))assert.equal(h.get('page-'+other).hidden,true);
   assert.equal(h.get('refreshDialog').open,true);assert.equal(h.run('chosenClasses.has("a")'),true);
  }
  assert.equal(h.requests.filter(r=>r.method==='POST').length,posts);
@@ -1000,7 +997,7 @@ test('a missing monitored class shows its previous reading as historical until c
  assert.equal(h.get('lastLabel').textContent,'历史读数');
  await h.render({active:false},{...s,unconfirmedIds:[]});
  assert.equal(h.get('monitorTargets').children[0],row);
- assert.equal(h.get('monitorTargets').children[0].children.length,6);
+ assert.equal(h.get('monitorTargets').children[0].children.some(el=>el.className==='unconfirmedSeat'),false);
  await h.render({active:false},{...s,observations:[{...s.observations[0],teachingChanges:{teachers:'李老师',schedule:'周四'}}]});
  assert.equal(h.get('monitorTargets').children[0],row);
  assert.equal(row.children[2].textContent,'李老师');
@@ -1093,6 +1090,192 @@ test('desktop outside period keeps local preferences and offers a fresh check wi
  assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/session/check').at(-1).body).action,'check');
  await h.render({active:false},{session:{status:'valid'}});
  assert.equal(h.get('syncCatalog').disabled,false);
+});
+test('mute toggle, repeat count, system notification toggle and banner shortcut work end-to-end',async()=>{
+ const h=await harness();await h.enable();
+ await h.render(alert(),{desktop:true,alarmSettings:{volumePercent:75,muted:false,repeatCount:3,systemNotification:true}});
+ assert.equal(h.get('volume').disabled,false);
+ assert.equal(h.get('muteToggle').textContent,'静音');
+ assert.equal(h.get('repeatCount').value,'3');
+ assert.equal(h.get('systemNotification').checked,true);
+ assert.equal(h.get('alarmOpenSelection').hidden,false);
+
+ await h.get('muteToggle').onclick();
+ assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/alarm-settings').at(-1).body).muted,true);
+ assert.equal(h.get('volume').disabled,true);
+ assert.equal(h.get('volumeLabel').textContent,'已静音');
+ assert.equal(h.audio.volume,0);
+
+ h.get('repeatCount').value='5';await h.get('repeatCount').onchange();
+ assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/alarm-settings').at(-1).body).repeatCount,5);
+
+ h.get('systemNotification').checked=false;await h.get('systemNotification').onchange();
+ assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/alarm-settings').at(-1).body).systemNotification,false);
+
+ await h.get('alarmOpenSelection').onclick();
+ const req=h.requests.filter(r=>r.method==='POST').at(-1);
+ assert.equal(req.url,'/api/ack-open');
+ assert.deepEqual(JSON.parse(req.body),{eventId:'wave-1'});
+});
+test('quiet hours controls persist and surface quiet status',async()=>{
+ const h=await harness();
+ await h.render({active:false,quietHoursActive:false},{running:false,activity:'idle'});
+ assert.equal(h.get('quietHoursEnabled').checked,false);
+ assert.equal(h.get('quietHoursRange').hidden,true);
+ assert.equal(h.get('quietHoursNotice').hidden,true);
+
+ h.get('quietHoursEnabled').checked=true;await h.get('quietHoursEnabled').onchange();
+ assert.equal(JSON.parse(h.requests.filter(r=>r.url==='/api/alarm-settings').at(-1).body).quietHoursEnabled,true);
+ assert.equal(h.get('quietHoursRange').hidden,false);
+
+ h.get('quietHoursStart').value='22:30';h.get('quietHoursEnd').value='06:30';
+ await h.get('quietHoursStart').onchange();
+ const savedWindow=JSON.parse(h.requests.filter(r=>r.url==='/api/alarm-settings').at(-1).body);
+ assert.deepEqual(savedWindow,{quietHoursStart:'22:30',quietHoursEnd:'06:30'});
+
+ await h.render(alert({quietHoursActive:true,sounding:false}),{desktop:true});
+ assert.equal(h.get('quietHoursNotice').hidden,false);
+ assert.match(h.get('confirmExplanation').textContent,/免打扰时段/);
+});
+test('seat filter, sort selector, reset and queue schedule conflict detection work',async()=>{
+ const h=await harness();
+ await h.render({active:false},{running:false,activity:'idle'});
+ // Seat filter: available only shows 'b' (12/20), full only shows 'a' (35/35).
+ h.get('seatFilter').value='available';h.get('seatFilter').onchange();
+ assert.equal(h.get('courses').children.length,1);
+ assert.equal(h.get('resetSearch').hidden,false);
+ h.get('seatFilter').value='full';h.get('seatFilter').onchange();
+ assert.equal(h.get('courses').children.length,1);
+ h.get('resetSearch').onclick();
+ assert.equal(h.get('seatFilter').value,'');
+ assert.equal(h.get('sortBy').value,'');
+ assert.equal(h.get('courses').children.length,3);
+
+ // Sort by weekday orders Tue -> Wed -> Fri.
+ h.get('sortBy').value='weekday';h.get('sortBy').onchange();
+ assert.equal(h.get('courses').children.length,3);
+ assert.equal(h.get('resetSearch').hidden,false);
+
+ // Queue conflict detection: parallel sections of the SAME course code do NOT conflict,
+ // while overlapping DIFFERENT courses report exact course codes and weekday.
+ const cat=catalog();
+ cat.courses.push({id:'d',code:'CS1001',name:'冲突课程',teachers:'老师丁',schedule:'周二 2–3 节',className:'冲突班',categoryIds:['major'],categoryLabels:['主修课'],detailsComplete:true,displayState:'full',selection:30,capacity:30});
+ cat.courses.push({id:'e',code:'ART1001',name:'艺术与生活',teachers:'老师戊',schedule:'周二 1–2 节',className:'艺术平行班',categoryIds:['general'],categoryLabels:['公共选修课'],detailsComplete:true,displayState:'full',selection:35,capacity:35});
+ // Period filter: multi-select numeric periods & no-early exclusion.
+ await h.render({active:false},{running:false,activity:'idle',catalog:cat,targets:{categoryIds:[],classIds:['a','e'],resolvedCount:2}});
+ h.get('periodFilter').value='no-early';h.get('periodFilter').onchange();
+ assert.equal(h.get('courses').children.length,1);
+ h.get('periodFilter').value='3';h.get('periodFilter').onchange();
+ assert.ok(h.get('courses').children.length>=1);
+ h.get('resetSearch').onclick();
+ assert.equal(h.get('periodFilter').value,'');
+
+ // Same-code parallel sections: no conflict, no redundant parallelBadge; seat badge remains inside .queueMeta.
+ assert.equal(h.get('queueConflictNotice').hidden,true);
+ const sameCodeRows=h.get('monitorTargets').children;
+ const sameMeta=sameCodeRows[0].children.find(el=>el.className==='queueMeta');
+ assert.ok(sameMeta);
+ assert.ok(!sameMeta.children.some(el=>el.className==='parallelBadge'));
+ assert.ok(sameMeta.children.some(el=>el.className.startsWith('queueSeatBadge')));
+
+ // Catalog pre-check: unselected CS1001 ('d') shows '与队列冲突' because 'a' (ART1001, 周二 1-2节) is queued.
+ const dCard=h.get('courses').children.find(card=>card.children[0].children[0].children[0].children[0].textContent.includes('CS1001'));
+ assert.ok(dCard.children[0].children[0].children[0].children.some(el=>el.className==='courseConflictHint'));
+
+ // Different-code overlapping sections: shows exact pair + period in notice and conflictBadge inside .queueMeta.
+ await h.render({active:false},{running:false,activity:'idle',catalog:cat,targets:{categoryIds:[],classIds:['a','d'],resolvedCount:2}});
+ assert.equal(h.get('queueConflictNotice').hidden,false);
+ assert.match(h.get('queueConflictNotice').textContent,/ART1001 与 CS1001（周二 2节）/);
+ const rows=h.get('monitorTargets').children;
+ const meta0=rows[0].children.find(el=>el.className==='queueMeta');
+ const meta1=rows[1].children.find(el=>el.className==='queueMeta');
+ assert.ok(meta0.children.some(el=>el.className==='conflictBadge'&&/CS1001/.test(el.title)));
+ assert.ok(meta1.children.some(el=>el.className==='conflictBadge'&&/ART1001/.test(el.title)));
+
+ // Week-aware conflict check: odd vs even weeks and disjoint half-semester weeks do NOT conflict.
+ const weekCourses=[
+  {id:'w1',code:'PHY1001',name:'大物实验A',schedule:'星期三第1-2节{1-15周(单)}'},
+  {id:'w2',code:'CHM1001',name:'化学实验B',schedule:'星期三第1-2节{2-16周(双)}'},
+  {id:'w3',code:'ENG1001',name:'英语前半',schedule:'星期一第3-4节{1-8周}'},
+  {id:'w4',code:'HIS1001',name:'历史后半',schedule:'星期一第3-4节{9-16周}'},
+ ];
+ assert.equal(h.run('findQueueConflicts('+JSON.stringify(weekCourses)+').ids.size'),0);
+ weekCourses.push({id:'w5',code:'BIO1001',name:'生物全周',schedule:'星期一第4-5节{1-16周}'});
+ const wConflict=h.run('findQueueConflicts('+JSON.stringify(weekCourses)+')');
+ assert.equal(wConflict.ids.has('w3'),true);
+ assert.equal(wConflict.ids.has('w4'),true);
+ assert.equal(wConflict.ids.has('w5'),true);
+
+ // Weekly schedule grid merges consecutive periods and highlights conflict blocks while 'a' and 'd' are queued.
+ const grid=h.get('queueScheduleGrid');
+ assert.equal(grid.hidden,false);
+ const conflictBlock=grid.children.find(el=>el.className==='miniGridCell conflict');
+ assert.ok(conflictBlock);
+ assert.equal(conflictBlock['data-day'],'2');
+ assert.equal(conflictBlock['data-period'],'2');
+ assert.ok(conflictBlock.children[0].children.some(chip=>chip.className==='miniGridChip conflict'&&/ART1001/.test(chip.children[0].textContent)));
+ assert.ok(conflictBlock.children[0].children.some(chip=>chip.className==='miniGridChip conflict'&&/CS1001/.test(chip.children[0].textContent)));
+
+ // Disjoint half-semester courses merge periods 3-4 into one block and render side-by-side with 周 suffix.
+ const halfCat={...cat,courses:[
+  {id:'h1',code:'ENG1001',name:'英语前半',teachers:'老师甲',schedule:'星期一第3-4节{1-8周}',className:'一班',categoryIds:['major'],categoryLabels:['主修课'],detailsComplete:true,displayState:'full',selection:30,capacity:30},
+  {id:'h2',code:'HIS1001',name:'历史后半',teachers:'老师乙',schedule:'星期一第3-4节{9-16周}',className:'一班',categoryIds:['major'],categoryLabels:['主修课'],detailsComplete:true,displayState:'full',selection:30,capacity:30},
+ ]};
+ await h.render({active:false},{running:false,activity:'idle',catalog:halfCat,targets:{categoryIds:[],classIds:['h1','h2'],resolvedCount:2}});
+ const sharedCell=h.get('queueScheduleGrid').children.find(el=>el['data-day']==='1'&&el['data-period']==='3');
+ assert.ok(sharedCell);
+ assert.equal(sharedCell.className,'miniGridCell occupied merged');
+ assert.equal(sharedCell['data-span'],'2');
+ assert.equal(sharedCell.children[0].className,'miniGridStack');
+ assert.equal(sharedCell.children[0].children.length,2);
+ assert.equal(sharedCell.children[0].children[0].children[0].textContent,'ENG1001');
+ assert.equal(sharedCell.children[0].children[0].children[1].textContent,'1-8周');
+ assert.equal(sharedCell.children[0].children[1].children[0].textContent,'HIS1001');
+ assert.equal(sharedCell.children[0].children[1].children[1].textContent,'9-16周');
+
+ // Over-capacity course with displayState:'unknown' is treated as full, under-capacity unknown as open, null counts stay unknown.
+ const seatCat=catalog();
+ seatCat.courses.push({id:'over',code:'EE1001',name:'电路海选',teachers:'老师己',schedule:'周四 5–6 节{1-16周}',className:'电路一班',categoryIds:['major'],categoryLabels:['主修课'],detailsComplete:true,displayState:'unknown',selection:42,capacity:35});
+ seatCat.courses.push({id:'under',code:'EE1002',name:'模电海选',teachers:'老师庚',schedule:'星期三第1-2节{1-15周(单)}',className:'模电一班',categoryIds:['major'],categoryLabels:['主修课'],detailsComplete:true,displayState:'unknown',selection:18,capacity:35});
+ await h.render({active:false},{running:false,activity:'idle',catalog:seatCat,targets:{categoryIds:[],classIds:['a'],resolvedCount:1}});
+ h.get('seatFilter').value='full';h.get('seatFilter').onchange();
+ assert.equal(h.get('courses').children.length,2);
+ h.get('seatFilter').value='available';h.get('seatFilter').onchange();
+ assert.equal(h.get('courses').children.length,2);
+ h.get('seatFilter').value='unknown';h.get('seatFilter').onchange();
+ assert.equal(h.get('courses').children.length,1);
+ h.get('seatFilter').value='';h.get('sortBy').value='seats';h.get('sortBy').onchange();
+ assert.match(h.get('courses').children[0].children[0].children[0].children[0].children[0].textContent,/EE1002/);
+ assert.match(h.get('seatSummary').textContent,/2 未满 · 2 已满/);
+});
+test('console event filter and sanitized diagnostic export work',async()=>{
+ const h=await harness();
+ await h.render({active:false},{events:[]});
+ assert.equal(h.get('exportEvents').disabled,true);
+
+ const events=[
+  {kind:'availability',id:'ev-1',at:100,title:'目标教学班出现未满名额',message:'课程 A 未满'},
+  {kind:'failure',id:'ev-2',at:101,title:'课程查询异常',message:'网络超时'},
+  {kind:'catalog_complete',id:'ev-3',at:102,title:'个人课程目录已就绪',message:'已读取 3 个教学班'},
+ ];
+ await h.render({active:false},{events});
+ assert.equal(h.get('exportEvents').disabled,false);
+ assert.equal(h.get('events').children.length,3);
+
+ h.get('eventFilter').value='availability';h.get('eventFilter').onchange();
+ assert.equal(h.get('events').children.length,1);
+
+ h.get('eventFilter').value='failure';h.get('eventFilter').onchange();
+ assert.equal(h.get('events').children.length,1);
+
+ h.get('eventFilter').value='system';h.get('eventFilter').onchange();
+ assert.equal(h.get('events').children.length,1);
+
+ const exported=h.run('buildDiagnosticExport(state)');
+ assert.equal(exported.events.length,3);
+ assert.equal('token' in exported,false);
+ assert.equal(exported.config.jitterPercent,20);
+ assert.equal(exported.alarmSettings.volumePercent,80);
 });
 (async()=>{
   let failures=0;

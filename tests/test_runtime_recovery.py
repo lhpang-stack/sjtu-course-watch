@@ -45,7 +45,10 @@ class RuntimeRecoveryTests(unittest.TestCase):
         self.assertFalse(c.running)
         self.assertEqual(c.session["status"], "unknown")
         self.assertEqual(c.config, DEFAULT_CONFIG)
-        self.assertEqual(c.alarm_settings, {"volumePercent": 85})
+        self.assertEqual(c.alarm_settings, {
+            "volumePercent": 80, "muted": False, "repeatCount": 0, "systemNotification": True,
+            "quietHoursEnabled": False, "quietHoursStart": "23:00", "quietHoursEnd": "07:00",
+        })
         self.assertEqual(set(c.state()["recoveredFiles"]), {"config", "alarm-settings", "pairing"})
         self.assertNotIn("not-an-object", json.dumps(c.state()))
         for name, data in invalid.items():
@@ -114,8 +117,8 @@ class RuntimeRecoveryTests(unittest.TestCase):
                     setter(value)
                 self.assertNotIn("sensitive-path", str(error.exception))
         self.assertEqual(c.config, DEFAULT_CONFIG)
-        self.assertEqual(c.alarm_settings["volumePercent"], 85)
-        self.assertEqual(c.notifier.volume, 85)
+        self.assertEqual(c.alarm_settings["volumePercent"], 80)
+        self.assertEqual(c.notifier.volume, 80)
 
     def test_failed_write_does_not_hide_login_expiry(self):
         c = self.launch()

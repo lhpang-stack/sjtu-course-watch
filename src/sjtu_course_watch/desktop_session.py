@@ -92,6 +92,15 @@ class DesktopSession(ProductController):
             self.acknowledge(event_id)
             self.peer.send_json({"type": "open_selection", "eventId": event_id})
 
+    def handle_notification_click(self):
+        """Wake handler for OS notifications: open selection if an availability alert is active."""
+        with self.lock:
+            if (self.peer and self.alarm["active"] and self.alarm.get("kind") == "availability"
+                    and isinstance(self.alarm.get("eventId"), str) and self.alarm["eventId"]):
+                self.acknowledge_and_open(self.alarm["eventId"])
+                return "opened_selection"
+            return "focused_dashboard"
+
     def check_session(self, action="check"):
         if action != "resume":
             return super().check_session(action)

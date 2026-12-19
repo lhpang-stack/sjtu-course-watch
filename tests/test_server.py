@@ -10,11 +10,15 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from sjtu_course_watch.server import BRIDGE_PROTOCOL, VERSION, Controller, DEFAULT_CONFIG, MAX_BODY, MAX_FRAME, MAX_OBSERVATIONS, NativeAlarm, WatchServer, validate_config
+from sjtu_course_watch.server import (
+    BRIDGE_PROTOCOL, VERSION, Controller, DEFAULT_CONFIG, MAX_BODY, MAX_FRAME,
+    MAX_OBSERVATIONS, NativeAlarm, WatchServer, apply_jitter, in_quiet_hours, validate_config,
+)
 
 
 class SilentNotifier:
@@ -22,7 +26,10 @@ class SilentNotifier:
         self.calls = []
         self.acknowledged = 0
         self.active = False
-        self.volume = 85
+        self.volume = 80
+        self.muted = False
+        self.repeat_count = 0
+        self.system_notification = True
         self.resumed = 0
         self.sound_error = None
 
@@ -83,7 +90,7 @@ class ControllerTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
         self.notifier = SilentNotifier()
-        self.controller = Controller(notifier=self.notifier, clock=self.clock, monotonic=self.clock)
+        self.controller = Controller(notifier=self.notifier, clock=self.clock, monotonic=self.clock, rng=lambda a, b: 0)
         self.peer = Peer()
 
     def tearDown(self):
@@ -453,13 +460,72 @@ class ControllerTests(unittest.TestCase):
                 c.set_alarm_settings({"volumePercent": value})
         with tempfile.TemporaryDirectory() as directory:
             a = Controller(runtime=directory, notifier=SilentNotifier())
-            self.assertEqual(85, a.state()["alarmSettings"]["volumePercent"])
+            self.assertEqual(80, a.state()["alarmSettings"]["volumePercent"])
+            self.assertFalse(a.state()["alarmSettings"]["muted"])
+            self.assertEqual(0, a.state()["alarmSettings"]["repeatCount"])
+            self.assertTrue(a.state()["alarmSettings"]["systemNotification"])
             a.set_alarm_settings({"volumePercent": 72})
+            a.set_alarm_settings({"muted": True, "repeatCount": 3, "systemNotification": False})
+            self.assertFalse(a.state()["alarm"]["sounding"])
             a.close()
             b = Controller(runtime=directory, notifier=SilentNotifier())
             self.assertEqual(72, b.state()["alarmSettings"]["volumePercent"])
+            self.assertTrue(b.state()["alarmSettings"]["muted"])
+            self.assertEqual(3, b.state()["alarmSettings"]["repeatCount"])
+            self.assertFalse(b.state()["alarmSettings"]["systemNotification"])
             self.assertNotIn("volumePercent", b.config)
             b.close()
+        for invalid in ({}, {"unknown": 1}, {"muted": 1}, {"repeatCount": -1},
+                        {"repeatCount": 21}, {"repeatCount": True}, {"systemNotification": "yes"},
+                        {"quietHoursEnabled": "yes"}, {"quietHoursStart": "24:00"}, {"quietHoursEnd": "7:00"}):
+            with self.assertRaises(ValueError):
+                c.set_alarm_settings(invalid)
+
+    def test_polling_jitter_validation_and_bounds(self):
+        self.assertEqual(DEFAULT_CONFIG["jitterPercent"], 20)
+        for bad in (-1, 51, True, 12.5, "20"):
+            with self.assertRaises(ValueError):
+                validate_config(DEFAULT_CONFIG, {"jitterPercent": bad})
+        self.assertEqual(validate_config(DEFAULT_CONFIG, {"jitterPercent": 0})["jitterPercent"], 0)
+        self.assertEqual(validate_config(DEFAULT_CONFIG, {"jitterPercent": 30})["jitterPercent"], 30)
+        # Deterministic RNG verifies +/- jitter bounds and 2s safety floor.
+        self.assertEqual(apply_jitter(10, 0, rng=lambda a, b: b), 10)
+        self.assertAlmostEqual(apply_jitter(10, 20, rng=lambda a, b: b), 12.0)
+        self.assertAlmostEqual(apply_jitter(10, 20, rng=lambda a, b: a), 8.0)
+        self.assertEqual(apply_jitter(2, 50, minimum=2, rng=lambda a, b: a), 2)
+
+    def test_quiet_hours_suppresses_sound_for_live_alerts_but_allows_test_alarm(self):
+        overnight = {"quietHoursEnabled": True, "quietHoursStart": "23:00", "quietHoursEnd": "07:00"}
+        daytime = {"quietHoursEnabled": True, "quietHoursStart": "08:00", "quietHoursEnd": "09:40"}
+        ts = lambda h, m: time.mktime((2026, 9, 1, h, m, 0, 0, 0, -1))
+        self.assertTrue(in_quiet_hours(overnight, ts(23, 30)))
+        self.assertTrue(in_quiet_hours(overnight, ts(6, 59)))
+        self.assertFalse(in_quiet_hours(overnight, ts(7, 0)))
+        self.assertTrue(in_quiet_hours(daytime, ts(8, 15)))
+        self.assertFalse(in_quiet_hours(daytime, ts(10, 0)))
+        self.assertFalse(in_quiet_hours({**overnight, "quietHoursEnd": "23:00"}, ts(23, 0)))
+
+        # Live alert during quiet hours keeps dialog/event active but suppresses notifier.
+        notifier = SilentNotifier()
+        controller = Controller(notifier=notifier, clock=lambda: ts(23, 30), monotonic=lambda: 100.0)
+        try:
+            controller.set_alarm_settings(overnight)
+            controller._alert("availability", "余位提醒", "测试课程未满")
+            state = controller.state()
+            self.assertTrue(state["alarm"]["active"])
+            self.assertTrue(state["alarm"]["quietHoursActive"])
+            self.assertFalse(state["alarm"]["sounding"])
+            self.assertEqual(notifier.calls, [])
+
+            # Test alarm still rings during quiet hours so user can verify audio in Settings.
+            controller.acknowledge()
+            controller.test_alarm()
+            test_state = controller.state()
+            self.assertTrue(test_state["alarm"]["active"])
+            self.assertTrue(test_state["alarm"]["sounding"])
+            self.assertEqual(len(notifier.calls), 1)
+        finally:
+            controller.close()
 
     def test_configuration_validation_and_runtime_persistence(self):
         for patch in ({"intervalSeconds": 1}, {"unknown": True}, {"selectionUrl": "https://evil.example/"},
@@ -922,6 +988,52 @@ class NativeAlarmTests(unittest.TestCase):
         process.poll.return_value = -15
         alarm.close()
         self.assertTrue(alarm.closed.is_set())
+
+    def test_mute_repeat_limit_and_desktop_notifier_priority(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sound = Path(directory) / "alarm.wav"
+            sound.write_bytes(b"test")
+            with patch("sjtu_course_watch.server.threading.Thread"):
+                alarm = NativeAlarm(sound_path=sound)
+            alarm.set_settings({"volumePercent": 75, "muted": False, "repeatCount": 2, "systemNotification": True})
+            received = []
+            alarm.desktop_notifier = lambda title, message: (received.append((title, message)), True)[1]
+            with patch("sjtu_course_watch.platform_services.start_notification") as os_notify:
+                alarm.activate("课程提醒", "测试消息")
+            self.assertEqual(received, [("课程提醒", "测试消息")])
+            os_notify.assert_not_called()
+
+            # Turning off systemNotification suppresses both desktop and OS notifications.
+            alarm.set_settings({"volumePercent": 75, "muted": False, "repeatCount": 2, "systemNotification": False})
+            with patch("sjtu_course_watch.platform_services.start_notification") as os_notify:
+                alarm.activate("课程提醒", "静音通知")
+            self.assertEqual(len(received), 1)
+            os_notify.assert_not_called()
+
+            # Repeat count stops audio after N completed playbacks.
+            plays = []
+            def fake_audio(path, percent):
+                plays.append(percent)
+                proc = Mock()
+                proc.wait.return_value = 0
+                proc.poll.return_value = 0
+                proc.stderr = None
+                return proc
+            waits = {"n": 0}
+            def stop_after_limit(seconds):
+                waits["n"] += 1
+                if waits["n"] >= 3:
+                    alarm.closed.set()
+                    return True
+                return False
+            with patch("sjtu_course_watch.server.sys.platform", "darwin"), \
+                    patch("sjtu_course_watch.platform_services.start_audio", side_effect=fake_audio), \
+                    patch.object(alarm.closed, "wait", side_effect=stop_after_limit):
+                alarm._loop()
+            self.assertEqual(plays, [75, 75])
+            self.assertTrue(alarm.status()["repeatCompleted"])
+            self.assertFalse(alarm.status()["sounding"])
+            alarm.close()
 
 
 class WebSocketClient:

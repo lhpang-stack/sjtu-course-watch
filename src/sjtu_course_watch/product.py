@@ -546,7 +546,9 @@ class ProductController(Controller):
             for field, value in (("已选人数", selection), ("容量", capacity)):
                 details[field] = str(value) if value is not None else "未能确认"
             self.observations[class_id] = item
-            if state == "unknown":
+            count_confirmed = (state == "unknown" and selection is not None
+                               and capacity is not None and capacity > 0)
+            if state == "unknown" and not count_confirmed:
                 self.sweep_ids.discard(class_id)
                 self.unconfirmed_ids.add(class_id)
                 self.pending["accepted_ids"].discard(class_id)
@@ -586,7 +588,7 @@ class ProductController(Controller):
     def _retry_delay(self, *, timeout=False):
         interval = 1 if self.activity == "catalog" else self.config["intervalSeconds"]
         if not self.failures:
-            return interval
+            return interval if self.activity == "catalog" else self._jittered_delay(interval)
         backoff = (15 * 2 ** min(self.failures, 4) if timeout else
                    max(15, interval) * 2 ** min(self.failures - 1, 4))
         return max(interval, min(300, backoff))

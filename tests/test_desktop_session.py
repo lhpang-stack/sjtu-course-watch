@@ -218,3 +218,14 @@ class DesktopRecoveryTests(unittest.TestCase):
         self.assertTrue(self.c.receive_result(self.peer, self.result(self.c.pending["id"], False)))
         self.assertTrue(self.c.running)
         self.assertIsNone(self.c.last_error)
+
+    def test_notification_click_opens_selection_for_active_availability_alert(self):
+        self.assertEqual(self.c.handle_notification_click(), "focused_dashboard")
+        self.assertEqual([m for m in self.peer.sent if m["type"] == "open_selection"], [])
+        self.c.receive_result(self.peer, self.result(self.sample()))
+        event = self.c.alarm["eventId"]
+        self.assertEqual(self.c.handle_notification_click(), "opened_selection")
+        self.assertEqual([m for m in self.peer.sent if m["type"] == "open_selection"],
+                         [{"type": "open_selection", "eventId": event}])
+        self.assertFalse(self.c.alarm["active"])
+        self.assertEqual(self.c.handle_notification_click(), "focused_dashboard")
