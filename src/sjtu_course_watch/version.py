@@ -1,5 +1,5 @@
 """Canonical application version; synchronize browser files with scripts/sync_version.py."""
-VERSION = "1.1.0"
-RELEASE_CHANNEL = "candidate"
-LATEST_RELEASED_VERSION = "1.0.1"
+VERSION = "1.0.0"
+RELEASE_CHANNEL = "stable"
+LATEST_RELEASED_VERSION = "1.0.0"
 PROTOCOL = "catalog_monitor_v4"

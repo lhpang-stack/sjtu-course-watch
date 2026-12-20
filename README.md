@@ -4,16 +4,18 @@
 
 Mac 与 Windows 共用源码，分别构建安装包。本项目是非官方工具，不自动选课或退课。
 
-## 安装独立桌面应用
+## 安装独立桌面应用（v1.0.0 · 2026-12-20）
 
-应用自带浏览引擎与离线翻译模型，无需安装浏览器扩展或开发环境。
+双系统独立桌面客户端已于 **2026-12-20** 正式封存发布 **v1.0.0**。应用自带浏览引擎与离线翻译模型，无需安装浏览器扩展或开发环境。
 
 | 电脑 | 安装方式 |
 | --- | --- |
-| Apple Silicon Mac，macOS 14 起 | 打开磁盘映像，将 **SJTU选课助手** 拖入 **Applications**。等复制完成，推出映像，从“应用程序”启动。 |
-| Windows 10 1809 起或 Windows 11，x64 | 运行 **SJTU选课助手-Windows-x64-Setup.exe**，完成后从开始菜单打开。使用免安装包时请完整解压 ZIP，保留同目录下的 `_internal` 文件夹，双击 **SJTU选课助手.exe**。 |
+| Apple Silicon Mac，macOS 14 起 | 下载 `SJTU-Course-Watch-1.0.0-macOS-arm64.zip`，解压后将 **SJTU选课助手.app** 拖入 **Applications**，从“应用程序”启动（首次如提示未公证，请在“系统设置 → 隐私与安全性”中放行）。 |
+| Windows 10 1809 起或 Windows 11，x64 | 下载 `SJTU-Course-Watch-1.0.0-Windows-x64.zip`，完整解压并保留同目录下的 `_internal` 文件夹，双击 **SJTU选课助手.exe**（可放置于 `%LOCALAPPDATA%\Programs\SJTU选课助手\` 并创建桌面/开始菜单快捷方式）。 |
 
-独立应用目前在本机构建和验证，仓库尚未提供对应的直接下载。GitHub 的源码压缩包不能直接安装。开发者可按[本机构建说明](packaging/README.md)生成安装包。
+安装包请从 [GitHub Releases (`v1.0.0`)](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) 下载；GitHub 自动生成的源码压缩包不能直接安装。开发者可按 [本机构建说明](packaging/README.md) 生成安装包。
+
+本项目当前由开发者独立维护与迭代。
 
 ## 第一次使用
 

@@ -3,13 +3,13 @@
 <!-- version-status:start -->
 | 状态 | 版本 | 获取方式 |
 | --- | --- | --- |
-| 已发布 | 1.0.1 | [GitHub Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) |
-| 当前源码（候选版，待验收） | 1.1.0 | [本机构建](../../packaging/README.md) · [实机验收](ACCEPTANCE.md) |
+| 已发布 | 1.0.0 | [GitHub Releases](https://github.com/lhpang-stack/sjtu-course-watch/releases/latest) |
+| 当前源码（正式构建） | 1.0.0 | [本机构建](../../packaging/README.md) · [实机验收](ACCEPTANCE.md) |
 <!-- version-status:end -->
 
 ## 版本来源
 
-版本起点为 1.0.0，历史开发编号保留在 Git 历史。已经发布的最新版本为 1.0.1；当前 1.1.0 是独立客户端候选版，不因有 CI 安装包就视为正式发布。
+双系统独立桌面客户端自 **2026-12-20** 起以 **1.0.0** 作为正式发布起点；此前历史版本已备份为 `legacy-v1.0.0`、`legacy-v1.0.1` 与 `legacy-v1.1.0-macos` 标签。
 
 `src/sjtu_course_watch/version.py` 是唯一的版本来源：
 
@@ -27,7 +27,7 @@
 python scripts/sync_version.py --check
 
 # 更新当前候选版的静态版本和说明；不会创建 Git 标签或发布
-python scripts/sync_version.py --set 1.1.0 --channel candidate
+python scripts/sync_version.py --set 1.0.0 --channel stable
 
 # 仅在修改已发布版本记录后刷新 本文档 状态表
 python scripts/sync_version.py --docs
