@@ -40,12 +40,15 @@ def settle(seconds=.6):
 
 def wait_document(window, view, origin):
     deadline = time.monotonic() + 8
+    host = origin.split("://", 1)[-1]
+    expected_text = ("🔒 " if origin.startswith("https://") else "") + host
     while time.monotonic() < deadline:
         settle(.05)
         if (window.tabs.currentWidget() is view and not view.page().isLoading()
-                and window.origin_label.text() == origin):
+                and window.origin_label.text() == expected_text
+                and window.origin_label.toolTip() == origin):
             return
-    raise AssertionError(("School origin not rendered", origin, window.origin_label.text()))
+    raise AssertionError(("School origin not rendered", origin, window.origin_label.text(), window.origin_label.toolTip()))
 
 
 def decide(window, leave=False, interrupt=None):
@@ -91,7 +94,7 @@ def check_home(window, controller):
 def check_tabs(window, controller):
     settle(1.5)
     assert window.school.url().isEmpty()
-    assert [window.navigation.tabText(i) for i in (0, 1)] == ["SJTU选课助手", "自主选课"]
+    assert [window.tab_pills[v].text() for v in (window.dashboard, window.school)] == ["SJTU选课助手", "自主选课"]
     window.tabs.setCurrentWidget(window.school)
     assert controller.activity == "session" and not controller.running
     controller.stop()
@@ -136,38 +139,38 @@ def check_tabs(window, controller):
     window.tabs.setCurrentWidget(window.school)
     window.update_toolbar()
     assert not window.reload_action.isEnabled() and not window.check_action.isEnabled()
-    assert not window.close_tab_action.isVisible()
+    assert window.tab_pills[window.school].close_button is None
     window.assistant_action.trigger()
     assert window.tabs.currentWidget() == window.dashboard
     for activity in ("monitor", "catalog"):
         with patch.object(controller, "activity", activity):
             from PySide6.QtWebEngineWidgets import QWebEngineView
             with patch.object(QWebEngineView, "setUrl") as opened:
-                window.navigation.setCurrentIndex(1)
+                window.tab_pills[window.school].clicked.emit()
                 opened.assert_called_once_with(QUrl(SELECTION_URL))
             settle(.2)
             existing = window.tabs.currentWidget()
             assert existing in window.extra_views and existing.page().manual
             existing.setHtml("<input value='pending'>", QUrl(SELECTION_URL))
             wait_document(window, existing, "https://i.sjtu.edu.cn")
-            assert not window.navigation.isTabVisible(1)
-            assert window.navigation.tabText(window.tabs.indexOf(existing)) == "自主选课"
-            assert window.navigation.isTabVisible(window.tabs.indexOf(existing))
+            assert not window.tab_pills[window.school].isVisible()
+            assert window.tab_pills[existing].text() == "自主选课"
+            assert window.tab_pills[existing].isVisible()
             # Ignore unrelated resources (e.g. a late favicon). No navigation
             # or reload of the manual document is permitted here.
             loads = []
             existing.loadStarted.connect(lambda: loads.append(True))
             before = offline.urls.count(SELECTION_URL)
-            window.navigation.setCurrentIndex(1)
+            window.select_workspace(1)
             settle(.1)
             assert window.tabs.currentWidget() is existing and not loads
             assert offline.urls.count(SELECTION_URL) == before
-            assert window.navigation.currentIndex() == window.tabs.currentIndex(), "Active tab no longer matches visible form"
-            window.navigation.setCurrentIndex(0)
-            window.navigation.setCurrentIndex(1)
+            assert bool(window.tab_pills[existing].property("active")), "Active tab pill no longer matches visible form"
+            window.tab_pills[window.dashboard].clicked.emit()
+            window.select_workspace(1)
             assert window.tabs.currentWidget() is existing and not loads
             assert offline.urls.count(SELECTION_URL) == before
-            if sys.platform == "darwin":
+            if sys.platform in {"darwin", "win32"}:
                 from PySide6.QtCore import Qt
                 from PySide6.QtTest import QTest
                 window.activateWindow()
@@ -189,8 +192,8 @@ def check_tabs(window, controller):
             else:
                 window.close_school_tab(existing)
             assert window.tabs.currentWidget() is window.dashboard
-            assert window.navigation.currentIndex() == 0 and window.tabs.count() == 2
-            assert window.navigation.isTabVisible(1)
+            assert bool(window.tab_pills[window.dashboard].property("active")) and window.tabs.count() == 2
+            assert window.tab_pills[window.school].isVisible()
     assert controller.running and controller.monitor_run_id == run
     print("PASS repeated portal navigation keeps the active manual form and tab selection aligned")
     for selector in ("#selectionLink", ".schoolShortcuts a:last-child"):
@@ -207,14 +210,14 @@ def check_tabs(window, controller):
         assert expected in offline.urls, offline.urls
         assert not manual.page().isLoading()
         window.update_toolbar()
-        assert window.close_tab_action.isVisible()
+        assert window.tab_pills[manual].close_button is not None and window.tab_pills[manual].close_button.isVisible()
         if selector == "#selectionLink":
-            assert window.verify_action.isVisible() and not window.reload_action.isVisible()
+            assert not window.reload_action.isVisible() and not window.check_action.isVisible()
             with patch.object(manual, "setUrl") as navigate:
                 window.open_official(SELECTION_URL)
                 assert window.tabs.currentWidget() is manual and window.tabs.count() == 3
                 navigate.assert_not_called()
-                window.verify_action.trigger()
+                window.verify_official()
                 navigate.assert_called_once_with(QUrl(SELECTION_URL))
                 controller.school_retry_at = controller.monotonic() + 30
                 window.verify_official()
@@ -252,7 +255,7 @@ def check_tabs(window, controller):
         window.back_action.trigger()
         settle()
         assert controller.running and controller.monitor_run_id == run
-        window.close_tab_action.trigger()
+        window.tab_pills[manual].close_button.click()
         settle()
         assert window.tabs.count() == 2 and not window.extra_views
         assert window.tabs.currentWidget() == window.dashboard
@@ -262,30 +265,36 @@ def check_tabs(window, controller):
     manual = window.tabs.currentWidget()
     manual.setHtml("<p>模拟认证</p>", QUrl("https://jaccount.sjtu.edu.cn/login?private=never-display"))
     wait_document(window, manual, "https://jaccount.sjtu.edu.cn")
+    # 1.1.0 debounces transient SSO bounces for 3.5s before interrupting.
+    assert controller.running and controller.session["status"] == "valid"
+    deadline = time.monotonic() + 5.5
+    while (controller.running or controller.session["status"] != "expired") and time.monotonic() < deadline:
+        settle(.05)
     assert not controller.running and not controller.pending and controller.targets["resolvedCount"] == 1
     assert controller.session["status"] == "expired" and controller.alarm["kind"] == "auth"
-    assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
-    if sys.platform == "darwin":
+    assert window.origin_label.text() == "🔒 jaccount.sjtu.edu.cn"
+    assert window.origin_label.toolTip() == "https://jaccount.sjtu.edu.cn"
+    if sys.platform in {"darwin", "win32"}:
         window.workspace_shortcut(-1)
         assert window.tabs.currentWidget() is manual
         assert manual in window.extra_views
     print("PASS login redirect invalidates the old identity and preserves the queue")
     window.update_toolbar()
     assert window.tabs.currentWidget() is manual and window.assistant_action.text() == "查看提醒"
-    for width in (680, 1280, 680):
+    for width in (900, 1280, 900):
         window.resize(width, 760)
         settle(.2)
-        assert window.tools_below_tabs == (width == 680)
-        assert window.navigation.tabRect(0).left() >= 0
-        assert window.navigation.tabRect(2).right() < window.navigation.width()
-        assert not window.navigation.geometry().intersects(window.school_toolbar.geometry())
+        assert window.tools_below_tabs == (width == 900)
+        assert window.tab_pills[window.dashboard].geometry().left() >= 0
+        assert window.tab_pills[manual].geometry().right() <= window.tab_track.width()
+        assert not window.tab_track.geometry().intersects(window.school_toolbar.geometry())
         assert window.school_toolbar.widgetForAction(window.assistant_action).isVisible()
-        assert window.origin_label.text() == "https://jaccount.sjtu.edu.cn"
+        assert window.origin_label.text() == "🔒 jaccount.sjtu.edu.cn"
         assert window.tabs.currentWidget() is manual and controller.alarm["active"]
     print("PASS narrow and wide portal layouts retain alert, origin, current tab and login form")
     window.assistant_action.trigger()
     assert window.tabs.currentWidget() is window.dashboard and controller.alarm["active"]
-    assert not window.tools_below_tabs and window.workspace_strip.height() == 60
+    assert not window.tools_below_tabs and window.workspace_strip.height() == 56
     window.resize(1280, 880)
     seen = decide(window)
     assert not window.close() and seen and controller.alarm["active"]
@@ -342,7 +351,9 @@ def check_tabs(window, controller):
             controller.tick()
             pending_id = controller.pending["id"]
             manual.setHtml("<p>模拟账号切换</p>", QUrl(url))
-            settle()
+            deadline = time.monotonic() + (5.5 if expected == "expired" else 1.5)
+            while (controller.pending is not None or manual.page().isLoading()) and time.monotonic() < deadline:
+                settle(.05)
         assert controller.activity == "idle" and controller.pending is None
         assert controller.session["status"] == expected and not window.follow_login
         assert controller.auth_paused == (expected == "expired")
@@ -356,7 +367,7 @@ def check_tabs(window, controller):
         assert controller.activity == "session"
     print("PASS manual sign-in and return retire pending checks without accepting the old account")
     controller.stop()
-    window.close_tab_action.trigger()
+    window.tab_pills[manual].close_button.click()
     assert window.tabs.currentWidget() == window.dashboard
     print("PASS manual check after sign-in and three language labels")
     controller.session.update(status="valid", contextKey=CONTEXT["key"])
@@ -368,7 +379,7 @@ def check_tabs(window, controller):
     print("PASS new alert supersedes pending quit, explicit exit closes native window")
 
 
-with tempfile.TemporaryDirectory() as temp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     runtime = Path(temp)
     controller = DesktopController(runtime=runtime, notifier=SilentNotifier())
     server = WatchServer(controller, port=0)

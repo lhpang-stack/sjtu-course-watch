@@ -1,6 +1,7 @@
 """Native desktop host with an isolated, application-owned school session."""
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import re
 import json
@@ -209,6 +210,9 @@ class TabPill(QFrame):
             row.addWidget(btn)
             self.close_button = btn
 
+    def text(self):
+        return self.text_label.text()
+
     def set_text(self, text):
         self.text_label.setText(text)
 
@@ -310,6 +314,44 @@ class DesktopController(DesktopSession):
         return self.translator.translate(payload["items"], payload["locale"])
 
 
+def _apply_windows_titlebar_theme(window, dark):
+    """Sync the native Win32 title bar with the active Light/Dark theme."""
+    if sys.platform != "win32":
+        return False
+    try:
+        hwnd = int(window.winId())
+        dwmapi = ctypes.windll.dwmapi
+        value = ctypes.c_int(1 if dark else 0)
+        for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (Win11/20H1+, Win10 1809+)
+            if dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attribute, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                return True
+    except (AttributeError, OSError, ValueError):
+        return False
+    return False
+
+
+def _desktop_font_families():
+    if sys.platform == "win32":
+        return ["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC"]
+    return [".AppleSystemUIFont", "PingFang SC", "SF Pro Text", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI"]
+
+
+def _desktop_font_css():
+    families = _desktop_font_families()
+    return ",".join(f'"{name}"' for name in families) + ",sans-serif"
+
+
+def _shortcut_label(key):
+    return f"⌘{key}" if sys.platform == "darwin" else f"Ctrl+{key}"
+
+
+def _school_cookie_file_exists(runtime):
+    if not runtime:
+        return False
+    school_dir = runtime / "webview/school"
+    return (school_dir / "Cookies").is_file() or (school_dir / "Network/Cookies").is_file()
+
+
 class DesktopWindow(QMainWindow):
     notification_requested = Signal(str, str)
 
@@ -336,7 +378,7 @@ class DesktopWindow(QMainWindow):
         self.resize(1280, 880)
         self.tabs = QTabWidget(self)
         font = QFont()
-        font.setFamilies([".AppleSystemUIFont", "PingFang SC", "SF Pro Text", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI"])
+        font.setFamilies(_desktop_font_families())
         font.setPixelSize(14)
         self.setFont(font)
         self.tabs.tabBar().hide()
@@ -526,9 +568,9 @@ class DesktopWindow(QMainWindow):
             if isinstance(controller.notifier, NativeAlarm):
                 controller.notifier.desktop_notifier = self.request_desktop_notification
         self.tabs.currentChanged.connect(self.open_empty_school)
-        if sys.platform == "darwin":
-            # Qt maps ControlModifier to Command on macOS. Avoid overriding
-            # editing commands or passing shortcuts into the school document.
+        if sys.platform in {"darwin", "win32"}:
+            # Qt maps ControlModifier to Command on macOS and Ctrl on Windows.
+            # Avoid overriding editing commands or passing shortcuts into the school document.
             for sequence, route in (("Ctrl+1", 0), ("Ctrl+2", 1), ("Ctrl+W", -1)):
                 shortcut = QShortcut(QKeySequence(sequence), self)
                 shortcut.setAutoRepeat(False)
@@ -696,7 +738,7 @@ class DesktopWindow(QMainWindow):
         if closable and pill.close_button is not None:
             close_label = PORTAL_LABELS[self.locale][1]
             pill.close_button.setIcon(self.nav_icon("close", dark))
-            pill.close_button.setToolTip(f"{close_label}   ⌘W" if sys.platform == "darwin" else close_label)
+            pill.close_button.setToolTip(f"{close_label}   {_shortcut_label('W')}" if sys.platform in {"darwin", "win32"} else close_label)
             pill.closed.connect(lambda target=view: self.close_school_tab(target))
         pill.clicked.connect(lambda target=view: self.select_workspace(self.tabs.indexOf(target)))
         self.tab_pills[view] = pill
@@ -946,13 +988,14 @@ class DesktopWindow(QMainWindow):
                 if getattr(page, 'manual', False):
                     self.set_manual_label(view)
             self.decorate_navigation(dark)
-            if sys.platform == "darwin":
+            _apply_windows_titlebar_theme(self, dark)
+            if sys.platform in {"darwin", "win32"}:
                 for index, view in ((0, self.dashboard), (1, self.school)):
                     if view in self.tab_pills:
-                        self.tab_pills[view].setToolTip(f"{labels[index]}   ⌘{index+1}")
+                        self.tab_pills[view].setToolTip(f"{labels[index]}   {_shortcut_label(index + 1)}")
             for view, pill in self.tab_pills.items():
                 if pill.close_button is not None:
-                    pill.close_button.setToolTip(f"{close}   ⌘W" if sys.platform == "darwin" else close)
+                    pill.close_button.setToolTip(f"{close}   {_shortcut_label('W')}" if sys.platform in {"darwin", "win32"} else close)
             toolbar_labels = {"zh-CN": ["返回", "刷新学校页面"], "zh-TW": ["返回", "重新整理學校頁面"],
                 "en": ["Back", "Reload school page"]}[locale]
             self.back_action.setText(toolbar_labels[0])
@@ -966,7 +1009,7 @@ class DesktopWindow(QMainWindow):
                     "#f8fafc", "#10243e", "#5a6e88", "#d7e0eb", "#ebf0f7", "#f0f4f8",
                     "#ffffff", "#0f3366", "#e4ebf5", "#fef3d6", "#9a5006", "#ecc05d", "#eaf0f6")
             self.setStyleSheet(f"""
-                QWidget {{font-family:".AppleSystemUIFont","PingFang SC","SF Pro Text","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;font-size:13.5px;}}
+                QWidget {{font-family:{_desktop_font_css()};font-size:13.5px;}}
                 QMainWindow,QTabWidget {{background:{surface};}}
                 QWidget#workspace {{background:{surface};border-bottom:1px solid {border};}}
                 QTabWidget::pane {{border:0;}}
@@ -1102,8 +1145,7 @@ class DesktopWindow(QMainWindow):
 
     def try_startup_reconnect(self):
         """Silently verify saved school session once on startup when cookies exist."""
-        cookies_path = self.controller.runtime / "webview/school/Cookies" if self.controller.runtime else None
-        if not cookies_path or not cookies_path.is_file():
+        if not _school_cookie_file_exists(self.controller.runtime):
             return
         with self.controller.lock:
             can_check = (self.controller.activity == "idle"
@@ -1158,8 +1200,16 @@ class DesktopWindow(QMainWindow):
         self.set_manual_label(view)
         page = view.page()
         if is_login_page(url):
+            if getattr(page, "login_confirmed", False):
+                with self.controller.lock:
+                    if (self.controller.activity in {"monitor", "catalog", "session"}
+                            or self.controller.session["status"] in {"valid", "outside_period"}):
+                        self.controller.school_interrupted(
+                            "学校页面要求登录。完成认证后请重新检查选课状态。", login_required=True)
+                return
             if not page.login_pending:
                 page.login_pending = True
+                page.login_confirmed = False
                 page.login_generation = getattr(page, "login_generation", 0) + 1
                 gen = page.login_generation
                 # Debounce transparent jAccount SSO bounces (typically <1s). Only interrupt
@@ -1168,6 +1218,7 @@ class DesktopWindow(QMainWindow):
                     if (view not in self.extra_views or getattr(page, "login_generation", 0) != gen
                             or not page.login_pending or not is_login_page(view.url())):
                         return
+                    page.login_confirmed = True
                     with self.controller.lock:
                         if (self.controller.activity in {"monitor", "catalog", "session"}
                                 or self.controller.session["status"] in {"valid", "outside_period"}):
@@ -1177,9 +1228,16 @@ class DesktopWindow(QMainWindow):
             return
         if (page.login_pending and url.scheme() == "https" and url.host() == "i.sjtu.edu.cn"
                 and url.port(443) == 443 and not url.userInfo()):
-            # Transparent SSO bounce returned cleanly within debounce window: keep session alive.
+            confirmed = getattr(page, "login_confirmed", False)
             page.login_pending = False
+            page.login_confirmed = False
             page.login_generation = getattr(page, "login_generation", 0) + 1
+            if confirmed:
+                with self.controller.lock:
+                    if (self.controller.activity in {"monitor", "catalog", "session"}
+                            or self.controller.session["status"] in {"valid", "outside_period"}):
+                        self.controller.school_interrupted(
+                            "登录状态已变化，请重新检查选课状态。", login_required=False)
             return
 
     def close_school_tab(self, view):
@@ -1563,6 +1621,8 @@ class DesktopWindow(QMainWindow):
         self.dashboard_loading()
         self.ui_timer.stop()
         self.dashboard_retry.stop()
+        if getattr(self, "tray_icon", None) is not None:
+            self.tray_icon.hide()
         # Delete pages before their app-owned profile (Qt requires this ordering).
         for view in [self.dashboard, self.school, *self.extra_views]:
             old_page = view.page()
@@ -1611,6 +1671,11 @@ def run_desktop(runtime, port, no_audio=False):
     flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
     if flag not in flags.split():
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + flag).strip()
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("edu.sjtu.CourseWatch")
+        except (AttributeError, OSError):
+            pass
     application = QApplication.instance() or QApplication([])
     application.setApplicationName("SJTU Course Watch")
     name = channel_name(runtime)

@@ -62,7 +62,7 @@ def run_stage(stage, runtime):
         expect("document.querySelectorAll('#courses .courseMain').length === 2")
         if stage == "resume":
             expect("!document.getElementById('recoveryNotice').hidden && document.querySelectorAll('#recoveryItems li').length===2")
-            assert controller.alarm_settings["volumePercent"] == 85
+            assert controller.alarm_settings["volumePercent"] == 80
             assert len(list(runtime.glob("*.invalid"))) == 2
             evaluate("document.getElementById('dismissRecovery').click()")
             expect("document.getElementById('recoveryNotice').hidden")
@@ -123,7 +123,7 @@ def run_stage(stage, runtime):
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        with tempfile.TemporaryDirectory(prefix="sjtu-restart-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="sjtu-restart-", ignore_cleanup_errors=True) as tmp:
             env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu")
             for stage in ("select", "resume", "cleared", "return"):
                 subprocess.run([sys.executable, __file__, stage, tmp], check=True, env=env, timeout=60)

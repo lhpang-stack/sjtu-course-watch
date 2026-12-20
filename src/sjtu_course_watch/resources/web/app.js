@@ -1812,6 +1812,14 @@ function enhanceSelects(){
  window.addEventListener?.('resize',closeActiveSelect);
  window.addEventListener?.('scroll',closeActiveSelect,true);
 }
+function initPlatformShortcuts(){
+ const mac=/Mac|iPhone|iPad|iPod/i.test(globalThis.navigator?.platform||globalThis.navigator?.userAgent||'');
+ if(mac)return;
+ for(const el of document.querySelectorAll?.('.shortcutKey')||[]){
+  if(el.textContent?.includes('⌘'))el.textContent=el.textContent.replaceAll('⌘','Ctrl+');
+ }
+}
+initPlatformShortcuts();
 initLogDrawer();
 enhanceSelects();
 syncCustomSelects();

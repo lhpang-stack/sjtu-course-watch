@@ -731,7 +731,7 @@ body .utilityRow #openSettings,body .utilityRow #quit{font-size:15px}
 
 /* Student-friendly visual polish: modern sans-serif typography, semantic status colors, toggle switches & micro-interactions */
 :root{
- --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+ --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
  --sem-green:#0f766e;--sem-green-bg:#e6f7f2;--sem-green-line:#8ad8c4;
  --sem-amber:#b45309;--sem-amber-bg:#fef6e6;--sem-amber-line:#f0c674;
  --sem-red:#be123c;--sem-red-bg:#fff1f2;--sem-red-line:#f5a3b3;
@@ -1453,3 +1453,20 @@ body #processPanel.liveMonitor:after{
 }
 
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+
+/* Cross-platform slim scrollbars so Windows Chromium matches macOS visual restraint */
+:root{
+ --sb-thumb:#9aaac070;--sb-thumb-hover:#647a98a8;--sb-track:transparent;
+}
+body.darkTheme{
+ --sb-thumb:#566f9278;--sb-thumb-hover:#829ec4ad;--sb-track:transparent;
+}
+*{scrollbar-width:thin;scrollbar-color:var(--sb-thumb) var(--sb-track)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:var(--sb-track)}
+::-webkit-scrollbar-thumb{
+ background:var(--sb-thumb);border-radius:999px;
+ border:2px solid transparent;background-clip:content-box;
+}
+::-webkit-scrollbar-thumb:hover{background:var(--sb-thumb-hover);background-clip:content-box}
+::-webkit-scrollbar-corner{background:transparent}

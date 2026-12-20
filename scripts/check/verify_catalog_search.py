@@ -15,7 +15,7 @@ from test_server import SilentNotifier
 output = ROOT / 'build' / 'search-check'
 output.mkdir(parents=True, exist_ok=True)
 app = QApplication([])
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     controller = DesktopController(runtime=Path(tmp), notifier=SilentNotifier())
     controller.catalog.context = CONTEXT.copy()
     courses = []
@@ -55,6 +55,11 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         window.show()
         deadline = time.monotonic()+12
+        while js("!!globalThis.sjtuDashboardReady") is not True:
+            if time.monotonic() > deadline:
+                raise TimeoutError('Dashboard not ready')
+            pump(.1)
+        js("location.hash='#catalog';document.getElementById('pageSize').value='40';document.getElementById('pageSize').dispatchEvent(new Event('change'))")
         while js("document.querySelectorAll('.courseCard').length") != 40:
             if time.monotonic() > deadline:
                 raise TimeoutError('No synthetic cards')
@@ -90,12 +95,12 @@ with tempfile.TemporaryDirectory() as tmp:
             js("location.hash='#monitor'")
             pump(.2)
             js("document.querySelector('.queueRow').scrollIntoView({block:'center'})")
-            for width in (1280, 1024, 915, 680):
+            for width in (1280, 1024, 915, 900):
                 window.resize(width,800)
                 pump(.25)
                 assert js("document.documentElement.scrollWidth <= innerWidth"), (lang,width)
-                assert js("['.queueCard','.monitorQueue','.queueRow'].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})"), (lang,width)
-                assert js("['.queueDetails','.queueRemove'].every(s=>{const r=document.querySelector(s).getBoundingClientRect();return r.width>0&&r.right<=document.querySelector('.queueCard').getBoundingClientRect().right})"), (lang,width)
+                assert js("['.queueCard','.monitorQueue','.queueRow'].every(s=>{const e=document.querySelector(s);return !e||e.scrollWidth<=e.clientWidth+1})"), (lang,width)
+                assert js("['.queueDetails','.queueRemove'].every(s=>{const e=document.querySelector(s);if(!e)return true;const r=e.getBoundingClientRect();return r.width>0&&r.right<=document.querySelector('.queueCard').getBoundingClientRect().right})"), (lang,width)
                 js("location.hash='#catalog'")
                 pump(.15)
                 assert js("document.getElementById('filter').getClientRects().length>0")

@@ -419,7 +419,7 @@ def test_cycle():
     controller.acknowledge()
     print('PASS simulated GUI gap, alert, recheck, manual restart and school interruption')
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     controller = DesktopController(runtime=Path(tmp), notifier=SilentNotifier())
     server = WatchServer(controller,port=0)
     threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -544,7 +544,7 @@ with tempfile.TemporaryDirectory() as tmp:
             wait(lambda: bool(values), 2)
             return values[0] == '重新检查'
         wait(rendered, 5)
-        for page in ['monitor','console']:
+        for page in ['monitor','help']:
             window.dashboard.page().runJavaScript("location.hash='#"+page+"'")
             settle()
             result = []
@@ -565,6 +565,7 @@ with tempfile.TemporaryDirectory() as tmp:
             controller.acknowledge(controller.alarm.get("eventId") if controller.alarm["kind"] == "availability" else None)
         window.close()
         window.dispose_pages()
+        app.processEvents()
         controller.close()
         server.shutdown()
         server.server_close()

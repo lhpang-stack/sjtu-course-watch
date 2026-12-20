@@ -12,7 +12,7 @@ class InstallationCheckTests(unittest.TestCase):
     def test_light_desktop_report_is_accepted_but_missing_or_legacy_shell_is_not(self):
         # Independent sample of the native report, not generated from _REQUIRED.
         names = [
-            "native transport connected", "school credentials are not persisted",
+            "native transport connected", "school session uses isolated private storage",
             "isolated reader installed", "school page untouched during check",
             "offline models bundled", "native traditional translation bundled",
             "only the English model is bundled", "English inference works locally",

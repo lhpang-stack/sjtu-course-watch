@@ -119,3 +119,54 @@ class WindowsAudioTests(unittest.TestCase):
         process.terminate.assert_called_once()
         self.assertIsNone(alarm.notification_process)
         alarm.close()
+
+    def test_alarm_mute_repeat_and_ack_with_windows_playback(self):
+        with patch("sjtu_course_watch.server.threading.Thread"):
+            alarm = NativeAlarm(sound_path=self.path)
+        alarm.set_settings({"volumePercent": 45, "muted": True, "repeatCount": 2, "systemNotification": False})
+        self.assertEqual(alarm._effective_volume(), 0)
+        alarm.resume()
+        self.assertEqual(alarm.status()["sounding"], False)
+        alarm.set_settings({"volumePercent": 60, "muted": False, "repeatCount": 2, "systemNotification": False})
+        self.assertEqual(alarm._effective_volume(), 60)
+        playback = WindowsWavePlayback(self.path, alarm._effective_volume(), self.api)
+        alarm.audio_process = playback
+        alarm.resume()
+        self.assertTrue(alarm.status()["sounding"])
+        alarm.acknowledge()
+        self.assertFalse(alarm.active.is_set())
+        self.assertFalse(alarm.status()["sounding"])
+        self.assertEqual(playback.returncode, 0)
+        self.api.waveOutReset.assert_called_once()
+        self.api.waveOutUnprepareHeader.assert_called_once()
+        self.api.waveOutClose.assert_called_once()
+        alarm.close()
+
+    def test_windows_cookie_detection_and_titlebar_theme_helper(self):
+        import importlib.util
+        if importlib.util.find_spec("PySide6") is None:
+            self.skipTest("PySide6 not installed")
+        from sjtu_course_watch.desktop import _apply_windows_titlebar_theme, _school_cookie_file_exists
+
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root)
+            self.assertFalse(_school_cookie_file_exists(None))
+            self.assertFalse(_school_cookie_file_exists(runtime))
+            legacy = runtime / "webview/school/Cookies"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_bytes(b"sqlite")
+            self.assertTrue(_school_cookie_file_exists(runtime))
+            legacy.unlink()
+            self.assertFalse(_school_cookie_file_exists(runtime))
+            nested = runtime / "webview/school/Network/Cookies"
+            nested.parent.mkdir(parents=True)
+            nested.write_bytes(b"sqlite")
+            self.assertTrue(_school_cookie_file_exists(runtime))
+
+        class BadWindow:
+            def winId(self):
+                raise ValueError("no handle")
+
+        self.assertFalse(_apply_windows_titlebar_theme(BadWindow(), True))
+        with patch("sjtu_course_watch.desktop.sys.platform", "darwin"):
+            self.assertFalse(_apply_windows_titlebar_theme(BadWindow(), True))

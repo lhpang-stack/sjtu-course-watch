@@ -21,7 +21,7 @@ def run_check(output):
     thread = None
     model_thread = None
     try:
-        with tempfile.TemporaryDirectory(prefix="sjtu-native-check-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="sjtu-native-check-", ignore_cleanup_errors=True) as temporary:
             controller = DesktopController(runtime=Path(temporary), notifier=NativeAlarm(no_audio=True))
             server = WatchServer(controller, port=0)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -62,7 +62,7 @@ def run_check(output):
                     check("dashboard renders monitoring view", isinstance(value, list) and value[0] == "监测中心")
                     check("dashboard cannot access school native channel", isinstance(value, list) and value[1] == "undefined")
                     def shell_checked():
-                        check("native tabs follow English interface", window.tabs.tabText(1) == "Course enrollment" and window.navigation.tabText(1) == "Course enrollment")
+                        check("native tabs follow English interface", window.tabs.tabText(1) == "Course enrollment" and window.tab_pills[window.school].text() == "Course enrollment")
                         check(LIGHT_SHELL_CHECK, window.chrome_state == ["en", False])
                         ui_done.set()
                     window.dashboard.page().runJavaScript(
@@ -71,7 +71,13 @@ def run_check(output):
                 window.dashboard.page().runJavaScript("JSON.stringify([document.getElementById('pageTitle')?.textContent,typeof qt])", inspected)
             window.dashboard.loadFinished.connect(loaded)
             check("native transport connected", controller.peer is window.peer)
-            check("school credentials are not persisted", window.school_profile.isOffTheRecord())
+            school_dir = (Path(temporary) / "webview/school").resolve()
+            check(
+                "school session uses isolated private storage",
+                not window.school_profile.isOffTheRecord()
+                and window.school_profile.storageName() == "school-session"
+                and Path(window.school_profile.persistentStoragePath()).resolve() == school_dir,
+            )
             check("isolated reader installed", window.school.page().scripts().count() == 1)
             check("school page untouched during check", window.school.url().isEmpty())
             model_thread = threading.Thread(target=models, daemon=True)
@@ -91,6 +97,7 @@ def run_check(output):
             app.exec()
             window.close()
             window.dispose_pages()
+            app.processEvents()
             controller.close()
             server.shutdown()
             server.server_close()

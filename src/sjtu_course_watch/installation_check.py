@@ -23,7 +23,7 @@ LIGHT_SHELL_CHECK = "native chrome uses light background"
 
 _REQUIRED = {
     "connection": {"native transport connected", "isolated reader installed",
-                   "school credentials are not persisted", "school page untouched during check"},
+                   "school session uses isolated private storage", "school page untouched during check"},
     "dashboard": {"embedded dashboard loads without external browser", "dashboard renders monitoring view",
                   "dashboard cannot access school native channel", "native tabs follow English interface",
                   LIGHT_SHELL_CHECK},
@@ -69,7 +69,7 @@ def diagnose_installation(binary):
     env.update(QT_QPA_PLATFORM="offscreen", QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu",
                PYINSTALLER_RESET_ENVIRONMENT="1")
     try:
-        with tempfile.TemporaryDirectory(prefix="sjtu-offline-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="sjtu-offline-", ignore_cleanup_errors=True) as tmp:
             report = Path(tmp) / "check.json"
             process = subprocess.run([str(binary), "--desktop-check", str(report)], cwd=tmp,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
